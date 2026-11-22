@@ -1,0 +1,74 @@
+@import "tailwindcss";
+@import "./murabbi/legacy-style.css";
+@source "../public/murabbi";
+
+@theme {
+  --font-sans: "Tajawal", "Segoe UI", sans-serif;
+  --color-field: #f8fafc;
+  --color-ink: #0f172a;
+  --color-pine: #065f46;
+  --color-honey: #f59e0b;
+}
+
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  html {
+    background: var(--color-field);
+    color: var(--color-ink);
+  }
+}
+
+nav .nav-btn {
+  min-width: 0;
+  padding-inline: 1px;
+}
+
+nav .nav-btn span:last-child {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (min-width: 1100px) {
+  #appMain,
+  nav > div {
+    max-width: 64rem;
+  }
+}
+
+html[data-murabbi-theme="night"] {
+  background: #0b1220;
+  color: #e5e7eb;
+}
+html[data-murabbi-theme="night"] body {
+  background: #0b1220;
+  color: #e5e7eb;
+}
+html[data-murabbi-theme="night"] #appMain .bg-white,
+html[data-murabbi-theme="night"] #modalContainer .bg-white {
+  background: #111827;
+  color: #e5e7eb;
+  border-color: #334155;
+}
+html[data-murabbi-theme="night"] #appMain .text-slate-900,
+html[data-murabbi-theme="night"] #appMain .text-slate-800,
+html[data-murabbi-theme="night"] #appMain .text-slate-700 {
+  color: #f1f5f9;
+}
+html[data-murabbi-theme="night"] #appMain .text-slate-500,
+html[data-murabbi-theme="night"] #appMain .text-slate-600 {
+  color: #94a3b8;
+}
+html[data-murabbi-theme="night"] nav.bg-white {
+  background: #0f172a;
+  border-color: #1e293b;
+}
+html[data-murabbi-theme="honey"] body,
+html[data-murabbi-theme="honey"] {
+  background: #fffbeb;
+}

@@ -1,0 +1,1039 @@
+/* صفحات الإعدادات، قاموس الترجمة، وصلاحيات العامل */
+(function () {
+  if (!window.APP || !window.MURABBI_I18N) return;
+
+  const I18N = window.MURABBI_I18N;
+  const PAGE_DEFS = [
+    ["home", "الرئيسية"],
+    ["hives", "الخلايا"],
+    ["tasks", "المهام"],
+    ["messages", "الرسائل"],
+    ["expenses", "المصروفات"],
+    ["reports", "التقارير"],
+  ];
+  const ACTION_GROUPS = [
+    {
+      id: "hives",
+      title: "الخلايا",
+      items: [
+        ["hive_open", "فتح الخلية"],
+        ["hive_inspect", "تسجيل فحص"],
+        ["hive_boost", "دعم وسحب براويز"],
+        ["hive_add", "إضافة خلية"],
+        ["hive_migrate", "ترحيل"],
+        ["hive_ocr", "قارئ الكاميرا"],
+        ["hive_classify", "تعديل نوع الصندوق"],
+        ["queen_ops", "فتح التقسيم والنقل"],
+        ["line_split", "خيار التقسيم"],
+        ["line_swarm", "خيار التطريد"],
+        ["line_brood", "نقل حضنة"],
+        ["line_cell", "نقل بيت ملكي"],
+        ["line_virgin", "نقل ملكة عذراء"],
+        ["line_mated", "نقل ملكة ملقحة"],
+        ["hive_honey", "تقييم الملكة"],
+        ["queen_mark_add", "إضافة بنود تقييم جديدة"],
+      ],
+    },
+    {
+      id: "transfer",
+      title: "صفحة النقل",
+      items: [
+        ["xfer_boost", "دعم الخلية"],
+        ["xfer_withdraw", "سحب من الخلية"],
+        ["xfer_brood", "نقل حضنة"],
+        ["xfer_honey", "نقل عسل"],
+        ["xfer_bees", "نقل نحل"],
+        ["xfer_comb", "نقل قرص بلدي"],
+      ],
+    },
+    {
+      id: "inspect",
+      title: "خيارات الفحص",
+      items: [
+        ["inspect_queen", "حالة الملكة"],
+        ["inspect_varroa", "علاج الفاروا"],
+        ["inspect_voice", "ملاحظة صوتية"],
+        ["inspect_photo", "صور الفحص"],
+        ["inspect_notes", "ملاحظات الفحص"],
+        ["inspect_ai", "تقييم الذكاء الاصطناعي"],
+        ["inspect_fill", "مليانة أو فارغة"],
+        ["inspect_strength", "قوة الطائفة"],
+        ["inspect_brood", "صف الحضنة"],
+        ["inspect_bees", "تغطية النحل"],
+        ["inspect_honey", "صف العسل"],
+        ["inspect_pollen", "حبوب اللقاح"],
+        ["inspect_precise", "التقييم الدقيق"],
+      ],
+    },
+    {
+      id: "tasks",
+      title: "المهام",
+      items: [
+        ["task_create", "إنشاء مهمة"],
+        ["task_complete", "تعليم المهمة منجزة"],
+      ],
+    },
+    {
+      id: "messages",
+      title: "الرسائل",
+      items: [
+        ["msg_send", "إرسال رسالة"],
+        ["msg_assignment", "تكليف ميداني"],
+        ["msg_appreciation", "بطاقة شكر"],
+        ["msg_alert", "تعميم"],
+        ["msg_voice", "رسالة صوتية"],
+        ["msg_templates", "قوالب الرسائل"],
+      ],
+    },
+    {
+      id: "money",
+      title: "المال والتقارير",
+      items: [
+        ["expense_add", "إضافة مصروف أو دفعة"],
+        ["report_ai", "استوديو الذكاء"],
+        ["prod_export", "تصدير كشف الشركاء"],
+      ],
+    },
+  ];
+  const ALL_ACTIONS = ACTION_GROUPS.flatMap((group) => group.items.map((item) => item[0]));
+  const FIELD_PAGES = ["home", "hives", "tasks", "messages"];
+  const FIELD_ACTIONS = [
+    "hive_open", "hive_inspect", "hive_boost", "hive_ocr", "task_complete",
+    "msg_send", "msg_assignment", "msg_voice",
+    "inspect_queen", "inspect_varroa", "inspect_voice", "inspect_photo", "inspect_notes",
+  ];
+  const INSPECT_ACTIONS = ["hive_open", "hive_inspect", "inspect_notes", "inspect_photo", "inspect_queen"];
+
+  const EXTRA = {
+    set_appearance: ["المظهر", "Appearance", "ገጽታ"],
+    set_users: ["المستخدمون", "Users", "ተጠቃሚዎች"],
+    set_access: ["صلاحيات العمل", "Work permissions", "የሥራ ፈቃድ"],
+    set_messages: ["الرسائل والقوالب", "Messages and templates", "መልዕክቶች እና ቅጾች"],
+    set_lexicon: ["الترجمة واللغات", "Translation", "ትርጉም"],
+    set_ai: ["الذكاء الاصطناعي", "Artificial intelligence", "አርቴፊሻል ኢንተለጀንስ"],
+    set_backup: ["النسخ والسحابة", "Backup and cloud", "መጠባበቂያ"],
+    set_install: ["تثبيت التطبيق", "Install the app", "መተግበሪያ ጫን"],
+    set_back: ["رجوع للإعدادات", "Back to settings", "ወደ ቅንብር ተመለስ"],
+    hive_letter: ["حرف المالك", "Owner letter", "የባለቤት ፊደል"],
+    hive_serial: ["رقم التسلسل", "Serial number", "ተከታታይ ቁጥር"],
+  };
+
+  Object.keys(EXTRA).forEach((key) => {
+    ["ar", "en", "am"].forEach((lang, index) => {
+      if (!I18N[lang]) I18N[lang] = { dir: lang === "ar" ? "rtl" : "ltr" };
+      if (!I18N[lang][key]) I18N[lang][key] = EXTRA[key][index];
+    });
+  });
+
+  function esc(value) {
+    return String(value ?? "").replace(/[&<>"']/g, (char) => {
+      if (char === "&") return "&" + "amp;";
+      if (char === "<") return "&" + "lt;";
+      if (char === ">") return "&" + "gt;";
+      if (char === '"') return "&" + "quot;";
+      return "&" + "#39;";
+    });
+  }
+
+  function ensureLexicon(state) {
+    if (!state.i18nOverrides || typeof state.i18nOverrides !== "object") state.i18nOverrides = {};
+    if (!Array.isArray(state.languages) || !state.languages.length) {
+      state.languages = [
+        { code: "ar", name: "العربية", dir: "rtl", builtin: true },
+        { code: "en", name: "English", dir: "ltr", builtin: true },
+        { code: "am", name: "አማርኛ", dir: "ltr", builtin: true },
+      ];
+    }
+  }
+
+  APP.canPage = function (tab) {
+    if (!tab || tab === "settings") return true;
+    const user = this.getCurrentUser();
+    if (!user || user.role === "admin") return true;
+    if (user.access && user.access.pages) return user.access.pages[tab] === true;
+    return FIELD_PAGES.includes(tab);
+  };
+
+  APP.canAction = function (key) {
+    const user = this.getCurrentUser();
+    if (!user || user.role === "admin") return true;
+    if (user.access && user.access.actions) return user.access.actions[key] === true;
+    return FIELD_ACTIONS.includes(key);
+  };
+
+  APP.settingsStack = APP.settingsStack || [];
+
+  APP.openSettingsPage = function (id) {
+    const adminOnly = ["users", "access", "messages", "lexicon", "ai", "backup", "kindops"];
+    if (!this.isAdmin() && adminOnly.includes(id) && id !== "users") {
+      this.toast("هذه الصفحة للمدير");
+      return;
+    }
+    if (id === "users" && !this.isAdmin()) id = "account";
+    this.settingsStack = this.settingsStack || [];
+    this.settingsStack.push(id);
+    this.renderHeader();
+    this.render();
+  };
+
+  APP.closeSettingsPage = function () {
+    if (this.settingsStack && this.settingsStack.length) this.settingsStack.pop();
+    this.renderHeader();
+    this.render();
+  };
+
+  APP.applyChrome = function () {
+    const settings = this.state?.settings || {};
+    document.documentElement.dataset.murabbiTheme = settings.theme || "field";
+    const scale = settings.fontScale === "large" ? "18px" : settings.fontScale === "xlarge" ? "20px" : "";
+    document.documentElement.style.fontSize = scale;
+    this.syncLangSwitcher();
+  };
+
+  APP.syncLangSwitcher = function () {
+    const box = document.getElementById("langSwitcher");
+    if (!box || !this.state) return;
+    ensureLexicon(this.state);
+    const current = this.state.lang || "ar";
+    box.innerHTML = this.state.languages
+      .map((lang) => {
+        const active = lang.code === current;
+        const label = lang.code === "ar" ? "عربي" : lang.code === "en" ? "EN" : lang.code === "am" ? "አማ" : lang.code.toUpperCase();
+        return `<button type="button" onclick="APP.setLang('${lang.code}')" data-lang-btn="${lang.code}" class="px-1.5 py-1 rounded-lg transition shrink-0 ${active ? "bg-amber-400 text-emerald-950 font-black" : "text-emerald-200"}">${label}</button>`;
+      })
+      .join("");
+  };
+
+  function blankAccess(flags) {
+    const pages = {};
+    PAGE_DEFS.forEach(([key]) => {
+      pages[key] = flags.pages === "all" || (Array.isArray(flags.pages) && flags.pages.includes(key));
+    });
+    const actions = {};
+    ALL_ACTIONS.forEach((key) => {
+      actions[key] = flags.actions === "all" || (Array.isArray(flags.actions) && flags.actions.includes(key));
+    });
+    return { pages, actions };
+  }
+
+  APP.stageWorkerAccess = function (workerId, preset) {
+    const flags =
+      preset === "all"
+        ? { pages: "all", actions: "all" }
+        : preset === "none"
+          ? { pages: [], actions: [] }
+          : preset === "inspect"
+            ? { pages: ["home", "hives"], actions: INSPECT_ACTIONS }
+            : preset === "simple"
+              ? { pages: ["home", "hives", "tasks"], actions: ["hive_open", "hive_inspect", "inspect_photo", "inspect_notes", "task_complete"] }
+              : { pages: FIELD_PAGES, actions: FIELD_ACTIONS };
+    this._accessDraft = this._accessDraft || {};
+    this._accessDraft[workerId] = blankAccess(flags);
+    this.permissionUserId = workerId;
+    this.render();
+  };
+
+  APP.toggleAccessDraft = function (workerId, bucket, key, checked) {
+    const user = this.state.users.find((item) => item.id === workerId);
+    if (!this._accessDraft) this._accessDraft = {};
+    if (!this._accessDraft[workerId]) this._accessDraft[workerId] = user?.access ? JSON.parse(JSON.stringify(user.access)) : blankAccess({ pages: FIELD_PAGES, actions: FIELD_ACTIONS });
+    this._accessDraft[workerId][bucket][key] = checked;
+  };
+
+  APP.toggleAccessGroup = function (workerId, groupId, on) {
+    const group = ACTION_GROUPS.find((item) => item.id === groupId);
+    if (!group) return;
+    group.items.forEach(([key]) => this.toggleAccessDraft(workerId, "actions", key, on));
+    this.render();
+  };
+
+  APP.saveWorkerAccess = function (workerId) {
+    const user = this.state.users.find((item) => item.id === workerId);
+    const draft = this._accessDraft && this._accessDraft[workerId];
+    if (!user || !draft) return;
+    if (!Object.values(draft.pages).some(Boolean)) draft.pages.home = true;
+    user.access = draft;
+    this.saveState();
+    this.updateNavStyles();
+    this.toast("حُفظ نطاق عمل " + user.name.split(" ")[0]);
+    this.render();
+  };
+
+  function accessFor(app, worker) {
+    if (app._accessDraft && app._accessDraft[worker.id]) return app._accessDraft[worker.id];
+    if (worker.access && worker.access.pages && worker.access.actions) return worker.access;
+    return blankAccess({ pages: FIELD_PAGES, actions: FIELD_ACTIONS });
+  }
+
+  function checkRow(workerId, bucket, key, label, on) {
+    return (
+      `<label class="flex items-center gap-2 rounded-xl border px-2.5 py-2 text-xs font-bold ${on ? "border-emerald-300 bg-emerald-50 text-emerald-950" : "border-slate-200 bg-white text-slate-500"}">` +
+      `<input type="checkbox" class="accent-emerald-700" ${on ? "checked" : ""} onchange="APP.toggleAccessDraft('${workerId}','${bucket}','${key}',this.checked)" />` +
+      `<span>${esc(label)}</span></label>`
+    );
+  }
+
+  function pageHead(title, hint) {
+    return (
+      `<div class="flex items-center gap-2 bg-white rounded-2xl border border-slate-200 p-3 shadow-sm">` +
+      `<button type="button" onclick="APP.closeSettingsPage()" class="px-3 py-2 rounded-xl bg-emerald-800 text-white text-xs font-extrabold shrink-0">→ ${esc(APP.t("set_back"))}</button>` +
+      `<div class="min-w-0"><h2 class="font-black text-base text-slate-900 truncate">${esc(title)}</h2>` +
+      `<p class="text-[11px] text-slate-500">${esc(hint || "")}</p></div></div>`
+    );
+  }
+
+  function tile(id, icon, title, desc) {
+    return (
+      `<button type="button" onclick="APP.openSettingsPage('${id}')" class="w-full text-right bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm flex items-center gap-3">` +
+      `<span class="w-11 h-11 rounded-xl bg-emerald-50 flex items-center justify-center text-xl shrink-0">${icon}</span>` +
+      `<span class="min-w-0 flex-1"><span class="block font-extrabold text-sm text-slate-900">${esc(title)}</span>` +
+      `<span class="block text-[11px] text-slate-500">${esc(desc)}</span></span>` +
+      `<span class="text-slate-300 text-lg">‹</span></button>`
+    );
+  }
+
+  function renderHub(app) {
+    const admin = app.isAdmin();
+    const tiles = [
+      tile("appearance", "🎨", app.t("set_appearance"), "اللغة، ألوان الواجهة، وحجم الخط"),
+      tile("activity", "📒", "سجل العمليات", "من أدخل أو عدّل الفحص والمصروف والرسالة والمهمة"),
+      admin ? tile("users", "👤", app.t("set_users"), "تبديل الحساب ونطاق كل مستخدم") : tile("account", "👤", "الحساب", "الحساب النشط الآن"),
+      admin ? tile("access", "👷", app.t("set_access"), "إظهار أو إخفاء الصفحات وخيارات العمل") : "",
+      admin ? tile("messages", "💬", app.t("set_messages"), "قوالب الرسائل والمهام") : "",
+      admin ? tile("lexicon", "🌐", app.t("set_lexicon"), "كل كلمات التطبيق وترجمتها") : "",
+      admin ? tile("kindops", "🐝", "فحص ودعم حسب النوع", "نظام للحديثة وآخر للبلدي، ويمكن تعديله") : "",
+      admin ? tile("ai", "🤖", app.t("set_ai"), "مفتاح التحليل والترجمة") : "",
+      admin ? tile("backup", "☁️", app.t("set_backup"), "نسخة JSON والربط السحابي") : "",
+      admin ? tile("ops", "🍯", "التشغيل والإنتاج", "صحة، ملكات، جني، مخزون ومبيعات") : "",
+      tile("roadmap", "✅", "خارطة التطوير", "ما اكتمل من المرجع وما لم يبدأ"),
+      tile("install", "📲", app.t("set_install"), "تثبيت على أندرويد أو استخدام الكمبيوتر"),
+    ].filter(Boolean);
+    return `<div class="space-y-2.5 animate-fade-in"><div class="px-1"><h2 class="font-black text-lg text-slate-900">${esc(app.t("nav_settings"))}</h2><p class="text-[11px] text-slate-500">كل قسم في صفحة. زر الرجوع يعيدك إلى هذه القائمة ثم يخرج من الإعدادات.</p></div>${tiles.join("")}</div>`;
+  }
+
+  function renderAppearance(app) {
+    const settings = app.state.settings;
+    const themeBtn = (id, label) =>
+      `<button type="button" onclick="APP.setAppearance('${id}', null, null)" class="py-3 rounded-xl border text-xs font-extrabold ${settings.theme === id ? "bg-emerald-800 text-white border-emerald-800" : "bg-white border-slate-200"}">${label}</button>`;
+    const fontBtn = (id, label) =>
+      `<button type="button" onclick="APP.setAppearance(null, '${id}', null)" class="py-3 rounded-xl border text-xs font-extrabold ${settings.fontScale === id ? "bg-emerald-800 text-white border-emerald-800" : "bg-white border-slate-200"}">${label}</button>`;
+    const colBtn = (n) =>
+      `<button type="button" onclick="APP.setAppearance(null, null, ${n})" class="py-3 rounded-xl border text-xs font-extrabold ${Number(settings.hivesGridCols || app.hivesGridCols) === n ? "bg-emerald-800 text-white border-emerald-800" : "bg-white border-slate-200"}">${n}</button>`;
+    const langs = app.state.languages
+      .map((lang) => `<button type="button" onclick="APP.setLang('${lang.code}')" class="py-2.5 rounded-xl border text-xs font-extrabold ${app.state.lang === lang.code ? "bg-amber-400 border-amber-500 text-emerald-950" : "bg-white border-slate-200"}">${esc(lang.name)}</button>`)
+      .join("");
+    return (
+      `<div class="space-y-3 animate-fade-in">${pageHead(app.t("set_appearance"), "يُحفظ المظهر على هذا الجهاز")}` +
+      `<div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2"><h3 class="font-extrabold text-sm">اللغة</h3><div class="grid grid-cols-3 gap-2">${langs}</div></div>` +
+      `<div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2"><h3 class="font-extrabold text-sm">الألوان</h3><div class="grid grid-cols-3 gap-2">${themeBtn("field", "نهاري")}${themeBtn("honey", "عسلي")}${themeBtn("night", "ليلي")}</div></div>` +
+      `<div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2"><h3 class="font-extrabold text-sm">حجم الخط</h3><div class="grid grid-cols-3 gap-2">${fontBtn("normal", "عادي")}${fontBtn("large", "كبير")}${fontBtn("xlarge", "أكبر")}</div></div>` +
+      `<div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2"><h3 class="font-extrabold text-sm">الخلايا في الصف</h3><p class="text-[11px] text-slate-500">عند أربع خلايا يظهر حرف المالك ورقم التسلسل فقط حتى يسهل الاختيار.</p><div class="grid grid-cols-3 gap-2">${colBtn(2)}${colBtn(3)}${colBtn(4)}</div></div></div>`
+    );
+  }
+
+  APP.setAppearance = function (theme, font, cols) {
+    const settings = this.state.settings;
+    if (theme) settings.theme = theme;
+    if (font) settings.fontScale = font;
+    if (cols) {
+      settings.hivesGridCols = cols;
+      this.hivesGridCols = cols;
+      this.hivesViewMode = "grid";
+    }
+    this.saveState();
+    this.applyChrome();
+    this.render();
+  };
+
+  function renderUsers(app, accountOnly) {
+    const cards = app.state.users
+      .map((user) => {
+        const active = app.state.currentUserId === user.id;
+        return (
+          `<button type="button" onclick="APP.switchActiveUser('${user.id}')" class="w-full text-right p-3 rounded-xl border ${active ? "bg-emerald-50 border-emerald-500" : "bg-white border-slate-200"}">` +
+          `<div class="font-extrabold text-sm">${esc(user.name)}</div>` +
+          `<div class="text-[11px] text-slate-500">${user.role === "admin" ? "مدير" : user.role === "regional" ? "مدير نطاق" : "عامل • " + esc(user.scopeType)}</div></button>`
+        );
+      })
+      .join("");
+    const scopes = accountOnly
+      ? ""
+      : app.state.users
+          .filter((user) => user.role !== "admin")
+          .map(
+            (user) =>
+              `<div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200"><div class="min-w-0"><div class="text-xs font-extrabold">${esc(user.name)}</div><div class="text-[11px] text-emerald-800 truncate">${user.loginName ? "مستخدم: " + esc(user.loginName) + " • " : ""}${user.role === "regional" ? "مدير نطاق" : "عامل"} • ${esc(user.scopeType)}: ${esc((user.scopeValues || []).join("، ") || "غير محدد")}${user.pinHash ? " • له رمز" : ""}</div></div><div class="flex gap-1 shrink-0"><button type="button" onclick="APP.setUserCredentials('${user.id}')" class="px-2 py-1.5 rounded-lg bg-white border text-[10px] font-bold">دخول</button><button type="button" onclick="APP.setAccountPin('${user.id}')" class="px-2 py-1.5 rounded-lg bg-white border text-[10px] font-bold">رمز</button><button type="button" onclick="APP.setUserRole('${user.id}','${user.role === "regional" ? "worker" : "regional"}')" class="px-2 py-1.5 rounded-lg bg-white border text-[10px] font-bold">${user.role === "regional" ? "اجعله عاملاً" : "مدير نطاق"}</button><button type="button" onclick="APP.openWorkerScopeModal('${user.id}')" class="px-2.5 py-1.5 rounded-lg bg-white border text-[11px] font-bold">نطاق الخلايا</button></div></div>`,
+          )
+          .join("");
+    return (
+      `<div class="space-y-3 animate-fade-in">${pageHead(accountOnly ? "الحساب" : app.t("set_users"), "التبديل لا يحذف البيانات")}` +
+      `<div class="grid grid-cols-1 gap-2">${cards}</div>` +
+      (accountOnly ? "" : `<button type="button" onclick="APP.openCreateUser()" class="w-full py-3 rounded-2xl bg-emerald-800 text-white text-sm font-extrabold">إضافة مستخدم</button>`) +
+      `<button type="button" onclick="APP.setUserCredentials('${app.state.currentUserId}')" class="w-full py-2.5 rounded-xl bg-slate-900 text-white text-xs font-extrabold">اسم الدخول وكلمة المرور للحساب الحالي</button>` +
+      (scopes ? `<div class="bg-white rounded-2xl border border-slate-200 p-3 space-y-2"><h3 class="font-extrabold text-sm">نطاق الخلايا</h3><p class="text-[11px] text-slate-500">يحدد أي خلايا يراها العامل. خيارات الأزرار في صفحة الصلاحيات.</p>${scopes}</div>` : "") +
+      `</div>`
+    );
+  }
+
+  APP.switchActiveUser = function (id) {
+    this.state.currentUserId = id;
+    this.saveState();
+    this.updateNavStyles();
+    this.renderHeader();
+    this.render();
+    const user = this.getCurrentUser();
+    this.toast("تم التبديل إلى " + (user ? user.name : ""));
+  };
+
+  function renderAccess(app) {
+    const workers = app.state.users.filter((user) => user.role !== "admin");
+    const selected = workers.find((user) => user.id === app.permissionUserId) || workers[0];
+    if (!selected) return `<div class="space-y-3">${pageHead(app.t("set_access"), "")}<p class="text-sm">لا يوجد عمال.</p></div>`;
+    app.permissionUserId = selected.id;
+    const access = accessFor(app, selected);
+    const chips = workers
+      .map((user) => `<button type="button" onclick="APP.permissionUserId='${user.id}'; APP.render()" class="px-3 py-2 rounded-xl text-xs font-extrabold border ${user.id === selected.id ? "bg-emerald-800 text-white border-emerald-800" : "bg-white"}">${esc(user.name.split("-")[0].trim())}</button>`)
+      .join("");
+    const pages = PAGE_DEFS.map(([key, label]) => checkRow(selected.id, "pages", key, label, access.pages[key] === true)).join("");
+    const groups = ACTION_GROUPS.map((group) => {
+      const rows = group.items.map(([key, label]) => checkRow(selected.id, "actions", key, label, access.actions[key] === true)).join("");
+      return (
+        `<div class="bg-white rounded-2xl border border-slate-200 p-3 space-y-2"><div class="flex items-center justify-between gap-2"><h3 class="font-extrabold text-sm">${esc(group.title)}</h3>` +
+        `<div class="flex gap-1"><button type="button" onclick="APP.toggleAccessGroup('${selected.id}','${group.id}',true)" class="px-2 py-1 rounded-lg bg-emerald-50 text-[10px] font-bold">تحديد الكل</button>` +
+        `<button type="button" onclick="APP.toggleAccessGroup('${selected.id}','${group.id}',false)" class="px-2 py-1 rounded-lg bg-slate-100 text-[10px] font-bold">إلغاء</button></div></div>` +
+        `<div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">${rows}</div></div>`
+      );
+    }).join("");
+    const cameraOn = access.actions.hive_ocr === true;
+    return (
+      `<div class="space-y-3 animate-fade-in">${pageHead("صلاحيات " + selected.name.split("-")[0].trim(), "أخفِ الصفحات أو أوقف خيارات الفحص والرسائل ليسهل العمل")}` +
+      `<div class="flex gap-1.5 overflow-x-auto">${chips}</div>` +
+      `<button type="button" onclick="APP.toggleAccessDraft('${selected.id}','actions','hive_ocr', ${cameraOn ? "false" : "true"}); APP.render()" class="w-full rounded-2xl border p-3 flex items-center justify-between ${cameraOn ? "bg-emerald-50 border-emerald-300" : "bg-rose-50 border-rose-200"}">` +
+      `<span class="text-sm font-extrabold">قارئ الكاميرا لرقم الخلية</span>` +
+      `<span class="text-xs font-black ${cameraOn ? "text-emerald-800" : "text-rose-700"}">${cameraOn ? "مسموح" : "ممنوع"}</span></button>` +
+      `<div class="grid grid-cols-2 gap-2">` +
+      `<button type="button" onclick="APP.stageWorkerAccess('${selected.id}','all')" class="py-2.5 rounded-xl bg-emerald-700 text-white text-xs font-extrabold">إظهار الكل</button>` +
+      `<button type="button" onclick="APP.stageWorkerAccess('${selected.id}','none')" class="py-2.5 rounded-xl bg-slate-200 text-slate-800 text-xs font-extrabold">إلغاء الكل</button>` +
+      `<button type="button" onclick="APP.stageWorkerAccess('${selected.id}','field')" class="py-2.5 rounded-xl bg-amber-100 text-amber-950 text-xs font-extrabold">عامل ميداني</button>` +
+      `<button type="button" onclick="APP.stageWorkerAccess('${selected.id}','inspect')" class="py-2.5 rounded-xl bg-sky-100 text-sky-950 text-xs font-extrabold">فحص فقط</button>` +
+      `<button type="button" onclick="APP.stageWorkerAccess('${selected.id}','simple')" class="col-span-2 py-2.5 rounded-xl bg-white border text-xs font-extrabold">أزرار قليلة على الخلية فقط</button></div>` +
+      `<div class="bg-white rounded-2xl border border-slate-200 p-3 space-y-2"><div class="flex items-center justify-between"><h3 class="font-extrabold text-sm">الصفحات</h3><span class="text-[10px] text-slate-400">الإعدادات تبقى ظاهرة</span></div><div class="grid grid-cols-2 gap-1.5">${pages}</div>` +
+      `<button type="button" onclick="APP.openWorkerScopeModal('${selected.id}')" class="w-full py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-extrabold text-emerald-900">تحديد الخلايا أو الموقع الذي يراه</button></div>` +
+      groups +
+      `<button type="button" onclick="APP.saveWorkerAccess('${selected.id}')" class="w-full py-3 rounded-xl bg-emerald-800 text-white font-extrabold">حفظ صلاحيات هذا العامل</button></div>`
+    );
+  }
+
+  function templateRows(kind) {
+    const list = kind === "task" ? APP.state.taskTemplates : APP.state.messageTemplates;
+    if (!list || !list.length) return `<p class="text-[11px] text-slate-400">لا توجد قوالب.</p>`;
+    return list
+      .map((item) => {
+        const action = item.approved
+          ? `<span class="text-[10px] font-bold text-emerald-700">جاهز</span>`
+          : `<button type="button" onclick="APP.approveTemplate('${kind}','${item.id}')" class="px-2 py-1 rounded-lg bg-emerald-700 text-white text-[10px] font-bold">اعتماد</button>`;
+        return `<div class="flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-50 border"><div class="min-w-0"><div class="text-xs font-extrabold truncate">${esc(item.name)}</div><div class="text-[10px] text-slate-500 truncate">${esc(item.ar)}</div></div>${action}</div>`;
+      })
+      .join("");
+  }
+
+  function renderMessages(app) {
+    return (
+      `<div class="space-y-3 animate-fade-in">${pageHead(app.t("set_messages"), "اكتب العربية ثم ترجم القالب قبل الاعتماد")}` +
+      `<div class="grid grid-cols-2 gap-2"><button type="button" onclick="APP.openTemplateEditor('message')" class="py-3 rounded-xl bg-emerald-700 text-white text-xs font-extrabold">+ قالب رسالة</button>` +
+      `<button type="button" onclick="APP.openTemplateEditor('task')" class="py-3 rounded-xl bg-amber-500 text-emerald-950 text-xs font-extrabold">+ قالب مهمة</button></div>` +
+      `<div class="bg-white rounded-2xl border p-3 space-y-1.5"><h3 class="font-extrabold text-sm">الرسائل</h3>${templateRows("message")}</div>` +
+      `<div class="bg-white rounded-2xl border p-3 space-y-1.5"><h3 class="font-extrabold text-sm">المهام</h3>${templateRows("task")}</div></div>`
+    );
+  }
+
+  function lexiconKeys() {
+    const keys = new Set(Object.keys(I18N.ar || {}));
+    Object.values(APP.state.i18nOverrides || {}).forEach((map) => {
+      Object.keys(map || {}).forEach((key) => keys.add(key));
+    });
+    return [...keys];
+  }
+
+  function lexiconText(lang, key) {
+    const custom = APP.state.i18nOverrides?.[lang]?.[key];
+    if (custom) return custom;
+    return (I18N[lang] && I18N[lang][key]) || "";
+  }
+
+  function renderLexicon(app) {
+    ensureLexicon(app.state);
+    const q = (app.lexiconQuery || "").trim();
+    const missingOnly = app.lexiconMissingOnly === true;
+    const langs = app.state.languages;
+    const target = langs.some((lang) => lang.code === app.lexiconTarget) ? app.lexiconTarget : langs.find((lang) => lang.code !== "ar")?.code || "en";
+    app.lexiconTarget = target;
+    const keys = lexiconKeys().filter((key) => {
+      const ar = lexiconText("ar", key);
+      if (q && !ar.includes(q) && !key.includes(q)) return false;
+      if (!missingOnly) return true;
+      return langs.some((lang) => lang.code !== "ar" && !String(lexiconText(lang.code, key)).trim());
+    });
+    const counts = langs
+      .filter((lang) => lang.code !== "ar")
+      .map((lang) => {
+        const total = lexiconKeys().length;
+        const done = lexiconKeys().filter((key) => String(lexiconText(lang.code, key)).trim()).length;
+        return `${esc(lang.name)} ${done}/${total}`;
+      })
+      .join(" • ");
+    const rows = keys
+      .slice(0, 80)
+      .map((key) => {
+        const ar = lexiconText("ar", key) || key;
+        const gaps = langs.filter((lang) => lang.code !== "ar" && !String(lexiconText(lang.code, key)).trim()).length;
+        return `<button type="button" onclick="APP.openLexiconEditor('${key}')" class="w-full text-right p-2.5 rounded-xl border ${gaps ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-white"}"><div class="text-xs font-extrabold">${esc(ar)}</div><div class="text-[10px] text-slate-500">${esc(langs.filter((lang) => lang.code !== "ar").map((lang) => lang.code + ": " + (lexiconText(lang.code, key) || "—")).join("  |  "))}</div></button>`;
+      })
+      .join("");
+    const langButtons = langs
+      .filter((lang) => lang.code !== "ar")
+      .map((lang) => `<button type="button" onclick="APP.lexiconTarget='${lang.code}'; APP.render()" class="px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold border ${target === lang.code ? "bg-emerald-800 text-white" : "bg-white"}">${esc(lang.name)}</button>`)
+      .join("");
+    return (
+      `<div class="space-y-3 animate-fade-in">${pageHead("ترجمة كلمات التطبيق", counts)}` +
+      `<div class="bg-white rounded-2xl border p-3 space-y-2"><p class="text-[11px] text-slate-500">اضغط أي كلمة لتعديل ترجمتها. أضف لغة ثم اطلب من الذكاء ترجمة كل الناقص دفعة واحدة.</p>` +
+      `<div class="flex gap-2"><input id="lexiconSearch" value="${esc(q)}" oninput="APP.lexiconQuery=this.value" placeholder="بحث في الكلمات" class="flex-1 border rounded-xl p-2.5 text-xs font-bold" />` +
+      `<button type="button" onclick="APP.lexiconQuery=document.getElementById('lexiconSearch').value; APP.render()" class="px-3 rounded-xl bg-slate-800 text-white text-xs font-extrabold">بحث</button></div>` +
+      `<label class="flex items-center gap-2 text-xs font-bold"><input type="checkbox" class="accent-emerald-700" ${missingOnly ? "checked" : ""} onchange="APP.lexiconMissingOnly=this.checked; APP.render()" /> إظهار غير المكتمل فقط</label>` +
+      `<div class="flex gap-1.5 overflow-x-auto">${langButtons}</div>` +
+      `<div class="grid grid-cols-2 gap-2"><button type="button" onclick="APP.translateLexicon(false)" class="py-2.5 rounded-xl bg-sky-700 text-white text-xs font-extrabold">ترجمة الناقص</button>` +
+      `<button type="button" onclick="APP.translateLexicon(true)" class="py-2.5 rounded-xl bg-white border text-xs font-extrabold">إعادة ترجمة اللغة</button></div>` +
+      `<div id="lexiconStatus" class="text-[11px] font-bold text-sky-900"></div></div>` +
+      `<form onsubmit="APP.addLanguage(event)" class="bg-white rounded-2xl border p-3 space-y-2"><h3 class="font-extrabold text-sm">ابحث وأضف لغة</h3>` +
+      `<p class="text-[11px] text-slate-500">الأساسية: العربية والإنجليزية والأمهرية. اكتب اسم اللغة ليُبحث عنها في الإنترنت ثم أضفها. عند اختيارها تُترجم صفحات التطبيق.</p>` +
+      `<div class="flex gap-2"><input id="langCatalogQuery" oninput="APP.filterLanguageCatalog(this.value)" placeholder="مثال: أورومو، فرنسية، Oromo" class="flex-1 border rounded-xl p-2.5 text-xs font-bold" />` +
+      `<button type="button" onclick="APP.searchLanguageOnline(document.getElementById('langCatalogQuery').value, true)" class="px-3 rounded-xl bg-sky-700 text-white text-xs font-extrabold">بحث</button></div>` +
+      `<div id="langCatalogHits" class="space-y-1"></div>` +
+      `<div class="grid grid-cols-2 gap-2"><input id="newLangCode" placeholder="رمز مثل fr" class="border rounded-xl p-2 text-xs font-bold" dir="ltr" /><input id="newLangName" placeholder="اسم اللغة" class="border rounded-xl p-2 text-xs font-bold" /></div>` +
+      `<select id="newLangDir" class="w-full border rounded-xl p-2 text-xs font-bold"><option value="ltr">من اليسار</option><option value="rtl">من اليمين</option></select>` +
+      `<button class="w-full py-2.5 rounded-xl bg-emerald-700 text-white text-xs font-extrabold" type="submit">إضافة اللغة التي اخترتها</button></form>` +
+      `<form onsubmit="APP.addLexiconWord(event)" class="bg-white rounded-2xl border p-3 space-y-2"><h3 class="font-extrabold text-sm">كلمة جديدة</h3><input id="newWordAr" placeholder="الكلمة بالعربية" class="w-full border rounded-xl p-2 text-xs font-bold" /><button class="w-full py-2 rounded-xl border text-xs font-extrabold" type="submit">أضفها إلى القاموس</button></form>` +
+      `<div class="space-y-1.5">${rows || `<p class="text-xs text-slate-400">لا توجد كلمات مطابقة.</p>`}${keys.length > 80 ? `<p class="text-[11px] text-slate-400">يُعرض أول 80. ضيّق البحث لرؤية الباقي.</p>` : ""}</div>` +
+      (langs.some((lang) => !lang.builtin) ? `<div class="space-y-1">${langs.filter((lang) => !lang.builtin).map((lang) => `<button type="button" onclick="APP.removeLanguage('${lang.code}')" class="w-full py-2 rounded-xl bg-rose-50 text-rose-800 text-xs font-bold">حذف لغة ${esc(lang.name)}</button>`).join("")}</div>` : "") +
+      `</div>`
+    );
+  }
+
+  APP.openLexiconEditor = function (key) {
+    ensureLexicon(this.state);
+    const modal = document.getElementById("modalContainer");
+    const fields = this.state.languages
+      .map((lang) => {
+        const value = lexiconText(lang.code, key);
+        return `<label class="block text-[11px] font-bold text-slate-600">${esc(lang.name)}</label><textarea id="lex_${lang.code}" rows="2" dir="${lang.dir}" class="w-full border rounded-xl p-2 text-xs mb-2">${esc(value)}</textarea>`;
+      })
+      .join("");
+    modal.innerHTML =
+      `<div class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-2 max-h-[90vh] overflow-y-auto"><div class="flex items-center justify-between"><h3 class="font-extrabold text-sm">ترجمة الكلمة</h3><button type="button" onclick="APP.forceCloseModal()" class="w-8 h-8 rounded-full bg-slate-100 font-bold">✕</button></div>` +
+      fields +
+      `<button type="button" onclick="APP.aiTranslateOne('${key}')" class="w-full py-2.5 rounded-xl bg-sky-700 text-white text-xs font-extrabold">ترجمة هذه الكلمة بالذكاء</button>` +
+      `<button type="button" onclick="APP.saveLexiconEntry('${key}')" class="w-full py-3 rounded-xl bg-emerald-700 text-white font-extrabold text-sm">حفظ الترجمة</button></div>`;
+    modal.classList.remove("hidden");
+  };
+
+  APP.saveLexiconEntry = function (key) {
+    ensureLexicon(this.state);
+    this.state.languages.forEach((lang) => {
+      const input = document.getElementById("lex_" + lang.code);
+      if (!input) return;
+      if (!this.state.i18nOverrides[lang.code]) this.state.i18nOverrides[lang.code] = {};
+      this.state.i18nOverrides[lang.code][key] = input.value.trim();
+    });
+    this.saveState();
+    this.applyLanguage();
+    this.forceCloseModal();
+    this.render();
+    this.toast("حُفظت ترجمة الكلمة");
+  };
+
+  function parseJsonObject(text) {
+    const cleaned = String(text || "").replace(/```json|```/gi, "").trim();
+    const start = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
+    if (start < 0 || end <= start) return null;
+    try {
+      const obj = JSON.parse(cleaned.slice(start, end + 1));
+      return obj && typeof obj === "object" ? obj : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  async function translateBatch(app, lang, pairs) {
+    const meta = app.state.languages.find((item) => item.code === lang);
+    const prompt =
+      "Translate these Arabic beekeeping app labels into " +
+      (meta ? meta.name : lang) +
+      ". Return ONLY a JSON object mapping the same keys to translated strings. Keys:\n" +
+      JSON.stringify(Object.fromEntries(pairs));
+    const result = await app.askAi({ mode: "chat", prompt });
+    if (!result || !result.ok) return null;
+    return parseJsonObject(result.text);
+  }
+
+  APP.aiTranslateOne = async function (key) {
+    const ar = (document.getElementById("lex_ar")?.value || lexiconText("ar", key)).trim();
+    if (!ar) return;
+    this.toast("جارٍ ترجمة الكلمة…");
+    const langs = this.state.languages.filter((lang) => lang.code !== "ar");
+    for (const lang of langs) {
+      const translated = await translateBatch(this, lang.code, [[key, ar]]);
+      const field = document.getElementById("lex_" + lang.code);
+      if (field && translated && translated[key]) field.value = String(translated[key]);
+    }
+    this.toast("راجِع الترجمة ثم احفظ");
+  };
+
+  APP.translateLexicon = async function (overwrite) {
+    if (this._lexiconBusy) return;
+    ensureLexicon(this.state);
+    const lang = this.lexiconTarget || "en";
+    if (lang === "ar") return;
+    const pending = lexiconKeys().filter((key) => {
+      const ar = String(lexiconText("ar", key)).trim();
+      if (!ar) return false;
+      if (overwrite) return true;
+      return !String(lexiconText(lang, key)).trim();
+    });
+    const status = document.getElementById("lexiconStatus");
+    if (!pending.length) {
+      if (status) status.textContent = "هذه اللغة مكتملة.";
+      return;
+    }
+    this._lexiconBusy = true;
+    if (!this.state.i18nOverrides[lang]) this.state.i18nOverrides[lang] = {};
+    let done = 0;
+    for (let index = 0; index < pending.length; index += 12) {
+      const slice = pending.slice(index, index + 12);
+      if (status) status.textContent = "ترجمة " + Math.min(index + slice.length, pending.length) + " من " + pending.length + "…";
+      const pairs = slice.map((key) => [key, lexiconText("ar", key)]);
+      const translated = await translateBatch(this, lang, pairs);
+      if (!translated) {
+        this._lexiconBusy = false;
+        if (status) status.textContent = "توقفت الترجمة. تحقق من مفتاح الذكاء ثم أكمل الناقص.";
+        this.saveState();
+        return;
+      }
+      slice.forEach((key) => {
+        if (translated[key]) {
+          this.state.i18nOverrides[lang][key] = String(translated[key]).slice(0, 240);
+          done += 1;
+        }
+      });
+      this.saveState();
+    }
+    this._lexiconBusy = false;
+    this.applyLanguage();
+    this.render();
+    this.toast("تُرجمت " + done + " كلمة");
+  };
+
+  APP.langCatalog = [
+    ["fr", "Français", "ltr", "الفرنسية"],
+    ["ur", "اردو", "rtl", "الأردية"],
+    ["hi", "हिन्दी", "ltr", "الهندية"],
+    ["bn", "বাংলা", "ltr", "البنغالية"],
+    ["ne", "नेपाली", "ltr", "النيبالية"],
+    ["so", "Soomaali", "ltr", "الصومالية"],
+    ["fil", "Filipino", "ltr", "الفلبينية"],
+    ["id", "Indonesia", "ltr", "الإندونيسية"],
+    ["tr", "Türkçe", "ltr", "التركية"],
+    ["fa", "فارسی", "rtl", "الفارسية"],
+    ["ps", "پښتو", "rtl", "البشتو"],
+    ["om", "Oromoo", "ltr", "الأورومية"],
+    ["ti", "ትግርኛ", "ltr", "التغرينية"],
+    ["sw", "Kiswahili", "ltr", "السواحيلية"],
+    ["ha", "Hausa", "ltr", "الهوسا"],
+    ["es", "Español", "ltr", "الإسبانية"],
+    ["ru", "Русский", "ltr", "الروسية"],
+    ["zh", "中文", "ltr", "الصينية"],
+  ];
+
+  APP.renderLanguageHits = function (query, remote) {
+    const box = document.getElementById("langCatalogHits");
+    if (!box) return;
+    const q = String(query || "").trim().toLowerCase();
+    const have = new Set((this.state.languages || []).map((lang) => lang.code));
+    const local = this.langCatalog
+      .filter((item) => {
+        if (have.has(item[0])) return false;
+        if (!q) return true;
+        return item[0].includes(q) || item[1].toLowerCase().includes(q) || item[3].includes(query || "");
+      })
+      .slice(0, 6);
+    const localHtml = local
+      .map(
+        (item) =>
+          '<button type="button" onclick="APP.addInternetLanguage(\'' +
+          item[0] +
+          "','" +
+          String(item[3]).replace(/'/g, "") +
+          "','" +
+          item[2] +
+          '\')" class="w-full text-right px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold">' +
+          item[3] +
+          " — " +
+          item[1] +
+          "</button>",
+      )
+      .join("");
+    const remoteHits = (remote || []).filter((item) => item && item.code && !have.has(item.code));
+    this._langHits = remoteHits;
+    const remoteHtml = remoteHits
+      .map(
+        (item, index) =>
+          '<button type="button" onclick="APP.addInternetLanguage(APP._langHits[' +
+          index +
+          "].code, APP._langHits[" +
+          index +
+          "].name, APP._langHits[" +
+          index +
+          '].dir)" class="w-full text-right px-3 py-2 rounded-xl border border-sky-200 bg-sky-50 text-xs font-bold"><span class="text-sky-800">من الإنترنت</span> · ' +
+          (item.name || item.native) +
+          " · " +
+          item.code +
+          (item.description ? '<span class="block text-[10px] font-normal text-slate-500">' + String(item.description).replace(/[&<>]/g, "") + "</span>" : "") +
+          "</button>",
+      )
+      .join("");
+    box.innerHTML = localHtml + remoteHtml || '<p class="text-[11px] text-slate-400">لا توجد لغة مطابقة. جرّب اسماً آخر أو اكتب الرمز بالأسفل.</p>';
+  };
+
+  APP.filterLanguageCatalog = function (query) {
+    clearTimeout(this._langSearchTimer);
+    this.renderLanguageHits(query, []);
+    const q = String(query || "").trim();
+    if (q.length < 2) return;
+    this._langSearchTimer = setTimeout(() => this.searchLanguageOnline(q, false), 500);
+  };
+
+  APP.searchLanguageOnline = async function (query, manual) {
+    const q = String(query || "").trim();
+    const box = document.getElementById("langCatalogHits");
+    if (q.length < 2) {
+      this.renderLanguageHits("", []);
+      return;
+    }
+    if (box) box.insertAdjacentHTML("afterbegin", '<p id="langSearchWait" class="text-[11px] font-bold text-sky-800">جارٍ البحث في الإنترنت…</p>');
+    let items = [];
+    try {
+      if (typeof window.murabbiLookupLanguage === "function") {
+        const result = await window.murabbiLookupLanguage({ query: q });
+        if (result && result.ok && Array.isArray(result.items)) items = result.items;
+      }
+    } catch (error) {
+      items = [];
+    }
+    if ((document.getElementById("langCatalogQuery")?.value || "").trim() !== q) return;
+    this.renderLanguageHits(q, items);
+    if (manual && !items.length) this.toast("لم يُعثر على لغة بهذا الاسم في الإنترنت");
+  };
+
+  APP.addInternetLanguage = function (code, name, dir) {
+    const clean = String(code || "")
+      .toLowerCase()
+      .replace(/[^a-z]/g, "")
+      .slice(0, 3);
+    const label = String(name || clean).trim().slice(0, 40);
+    if (clean.length < 2 || !label) {
+      this.toast("هذه النتيجة ليست لغة يمكن إضافتها");
+      return;
+    }
+    if (this.state.languages.some((lang) => lang.code === clean)) {
+      this.setLang(clean);
+      this.toast("اللغة مضافة، وتم التبديل إليها");
+      return;
+    }
+    this.state.languages.push({ code: clean, name: label, dir: dir === "rtl" ? "rtl" : "ltr", builtin: false });
+    if (!window.MURABBI_I18N[clean]) window.MURABBI_I18N[clean] = { dir: dir === "rtl" ? "rtl" : "ltr" };
+    this.saveState();
+    this.setLang(clean);
+    this.toast("أُضيفت " + label + ". تُترجم الصفحة الآن، وبقية الصفحات عند فتحها.");
+  };
+
+  APP.pickCatalogLanguage = function (code) {
+    const item = this.langCatalog.find((lang) => lang[0] === code);
+    if (!item) return;
+    const codeInput = document.getElementById("newLangCode");
+    const nameInput = document.getElementById("newLangName");
+    const dirInput = document.getElementById("newLangDir");
+    if (codeInput) codeInput.value = item[0];
+    if (nameInput) nameInput.value = item[1];
+    if (dirInput) dirInput.value = item[2];
+    this.toast("تم اختيار " + item[3] + ". اضغط إضافة اللغة");
+  };
+
+  APP.addLanguage = async function (event) {
+    event.preventDefault();
+    ensureLexicon(this.state);
+    const code = String(document.getElementById("newLangCode")?.value || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z]/g, "")
+      .slice(0, 8);
+    const name = String(document.getElementById("newLangName")?.value || "").trim().slice(0, 40);
+    const dir = document.getElementById("newLangDir")?.value === "rtl" ? "rtl" : "ltr";
+    if (code.length < 2 || !name) {
+      this.toast("اكتب رمزاً من حرفين واسم اللغة");
+      return;
+    }
+    if (this.state.languages.some((lang) => lang.code === code)) {
+      this.toast("هذه اللغة مضافة");
+      return;
+    }
+    this.state.languages.push({ code, name, dir, builtin: false });
+    if (!I18N[code]) I18N[code] = { dir };
+    this.saveState();
+    this.lexiconTarget = code;
+    this.toast("أُضيفت اللغة. اضغط «ترجمة الناقص» ليترجم الذكاء كلمات الصفحات.");
+    this.render();
+  };
+
+  APP.removeLanguage = function (code) {
+    this.state.languages = this.state.languages.filter((lang) => lang.builtin || lang.code !== code);
+    if (this.state.i18nOverrides) delete this.state.i18nOverrides[code];
+    if (this.state.lang === code) this.state.lang = "ar";
+    this.saveState();
+    this.applyLanguage();
+    this.render();
+  };
+
+  APP.addLexiconWord = function (event) {
+    event.preventDefault();
+    const ar = String(document.getElementById("newWordAr")?.value || "").trim();
+    if (!ar) return;
+    ensureLexicon(this.state);
+    const key = "custom_" + Date.now();
+    if (!this.state.i18nOverrides.ar) this.state.i18nOverrides.ar = {};
+    this.state.i18nOverrides.ar[key] = ar;
+    this.saveState();
+    this.openLexiconEditor(key);
+  };
+
+  function renderAi(app) {
+    const panel = typeof app.aiKeyPanelHtml === "function" ? app.aiKeyPanelHtml() : "<p>مفتاح الذكاء غير متاح.</p>";
+    return `<div class="space-y-3 animate-fade-in">${pageHead(app.t("set_ai"), "المفتاح يبقى على هذا الجهاز ويُستخدم للتحليل وترجمة الكلمات")}${panel}</div>`;
+  }
+
+  function renderBackup(app) {
+    const settings = app.state.settings || {};
+    return (
+      `<div class="space-y-3 animate-fade-in">${pageHead(app.t("set_backup"), "صدّر نسخة قبل تغيير الجهاز")}` +
+      `<div class="bg-white rounded-2xl border p-4 space-y-2 text-xs"><label class="font-bold">Supabase URL</label><input value="${esc(settings.supabaseUrl || "")}" onchange="APP.state.settings.supabaseUrl=this.value.trim(); APP.saveState(); APP.updateSyncBadge();" class="w-full border rounded-xl p-2.5" dir="ltr" />` +
+      `<label class="font-bold">Supabase Key</label><input type="password" value="${esc(settings.supabaseKey || "")}" onchange="APP.state.settings.supabaseKey=this.value.trim(); APP.saveState(); APP.updateSyncBadge();" class="w-full border rounded-xl p-2.5" dir="ltr" />` +
+      `<div class="grid grid-cols-2 gap-2 pt-1"><button type="button" onclick="APP.pushStateToSupabase()" class="py-2.5 rounded-xl bg-indigo-50 border font-extrabold">رفع</button><button type="button" onclick="APP.pullStateFromSupabase()" class="py-2.5 rounded-xl bg-teal-50 border font-extrabold">جلب</button></div>` +
+      `<div class="grid grid-cols-2 gap-2"><button type="button" onclick="APP.exportJsonBackup()" class="py-2.5 rounded-xl bg-emerald-50 border font-extrabold">تصدير JSON</button>` +
+      `<label class="py-2.5 rounded-xl bg-amber-50 border font-extrabold text-center">استيراد JSON<input type="file" accept=".json,application/json" class="hidden" onchange="APP.importJsonBackup(event)" /></label></div>` +
+      `<button type="button" onclick="APP.openLegacyMigrationModal()" class="w-full py-3 rounded-xl bg-sky-50 border font-extrabold">سحب القاعدة القديمة</button>` +
+      `<button type="button" onclick="APP.openResetConfirmModal()" class="w-full py-2.5 rounded-xl bg-rose-50 border text-rose-700 font-bold">استعادة البيانات الافتراضية</button></div></div>`
+    );
+  }
+
+  function renderInstall() {
+    return (
+      `<div class="space-y-3 animate-fade-in">${pageHead("تثبيت التطبيق", "نفس الرابط يعمل على الكمبيوتر وعلى أندرويد")}` +
+      `<div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 space-y-2 text-xs text-emerald-950"><p>من الكمبيوتر افتح الموقع مباشرة في المتصفح.</p><p>على أندرويد افتح Chrome ثم القائمة ⋮ واختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».</p>` +
+      `<button type="button" onclick="installMurabbiPwa()" class="w-full py-3 rounded-xl bg-emerald-800 text-white font-extrabold">تثبيت الآن إن كان المتصفح جاهزاً</button></div></div>`
+    );
+  }
+
+  APP.renderSettingsTab = function () {
+    ensureLexicon(this.state);
+    if (!this.state.settings.fontScale) this.state.settings.fontScale = "normal";
+    if (!this.state.settings.theme) this.state.settings.theme = "field";
+    const page = (this.settingsStack || [])[this.settingsStack.length - 1];
+    if (!page) return renderHub(this);
+    if (page === "appearance") return renderAppearance(this);
+    if (page === "users") return renderUsers(this, false);
+    if (page === "account") return renderUsers(this, true);
+    if (page === "access") return this.isAdmin() ? renderAccess(this) : renderHub(this);
+    if (page === "messages") return this.isAdmin() ? renderMessages(this) : renderHub(this);
+    if (page === "lexicon") return this.isAdmin() ? renderLexicon(this) : renderHub(this);
+    if (page === "kindops" && this.isAdmin() && typeof this.renderKindOpsPage === "function") return this.renderKindOpsPage();
+    if (page === "ai") return this.isAdmin() ? renderAi(this) : renderHub(this);
+    if (page === "backup") return this.isAdmin() ? renderBackup(this) : renderHub(this);
+    if (page === "install") return renderInstall();
+    if (page === "activity" && typeof this.renderActivityPage === "function") return this.renderActivityPage();
+    if (page === "ops" && this.isAdmin() && typeof this.renderOpsPage === "function") return this.renderOpsPage();
+    if (page === "roadmap" && typeof this.renderRoadmapPage === "function") return this.renderRoadmapPage();
+    return renderHub(this);
+  };
+
+  const originalBack = APP.handleHardwareBack;
+  APP.handleHardwareBack = function () {
+    if (this.activeTab === "settings" && this.settingsStack && this.settingsStack.length) {
+      this.settingsStack.pop();
+      this.renderHeader();
+      this.render();
+      return;
+    }
+    return originalBack.call(this);
+  };
+
+  const originalSwitch = APP.switchTab;
+  APP.switchTab = function (tab) {
+    if (tab !== "settings" && !this.canPage(tab)) {
+      this.toast("هذه الصفحة غير ظاهرة لهذا الحساب");
+      return;
+    }
+    this.settingsStack = [];
+    return originalSwitch.call(this, tab);
+  };
+
+  const originalNav = APP.updateNavStyles;
+  APP.updateNavStyles = function () {
+    originalNav.call(this);
+    const buttons = [...document.querySelectorAll(".nav-btn")];
+    let visible = 0;
+    buttons.forEach((btn) => {
+      const show = this.canPage(btn.dataset.nav);
+      btn.classList.toggle("hidden", !show);
+      if (show) visible += 1;
+    });
+    const grid = document.querySelector("nav .grid");
+    if (grid && visible) grid.style.gridTemplateColumns = "repeat(" + visible + ", minmax(0, 1fr))";
+  };
+
+  const originalRender = APP.render;
+  APP.render = function () {
+    if (this.activeTab !== "settings" && !this.canPage(this.activeTab)) this.activeTab = "home";
+    this.applyChrome();
+    const html = originalRender.call(this);
+    this.updateNavStyles();
+    const page = (this.settingsStack || [])[this.settingsStack.length - 1];
+    if (page === "lexicon") setTimeout(() => this.filterLanguageCatalog(document.getElementById("langCatalogQuery")?.value || ""), 0);
+    return html;
+  };
+
+  const originalInit = APP.init;
+  APP.init = function () {
+    originalInit.call(this);
+    const cols = Number(this.state?.settings?.hivesGridCols);
+    if (cols === 2 || cols === 3 || cols === 4) this.hivesGridCols = cols;
+    this.applyChrome();
+    this.updateNavStyles();
+    this.render();
+  };
+
+  const originalPush = APP.pushView;
+  APP.pushView = function (view) {
+    if (view && view.name === "inspection_form" && !this.canAction("hive_inspect")) {
+      this.toast("الفحص غير متاح لهذا الحساب");
+      return;
+    }
+    if (view && view.name === "hive_detail" && !this.canAction("hive_open")) {
+      this.toast("فتح الخلية غير متاح لهذا الحساب");
+      return;
+    }
+    return originalPush.call(this, view);
+  };
+
+  function guard(name, key) {
+    const original = APP[name];
+    if (typeof original !== "function") return;
+    APP[name] = function () {
+      if (!this.canAction(key)) {
+        this.toast("هذا الخيار غير متاح لهذا الحساب");
+        return;
+      }
+      return original.apply(this, arguments);
+    };
+  }
+
+  guard("openOcrScannerModal", "hive_ocr");
+  guard("openBoostWithdrawModal", "hive_boost");
+  guard("openAddHiveModal", "hive_add");
+  guard("openMigrationWizardModal", "hive_migrate");
+  guard("openCreateTaskModal", "task_create");
+  guard("markTaskHiveExecuted", "task_complete");
+  guard("openAddExpenseModal", "expense_add");
+  guard("openAddPaymentModal", "expense_add");
+  guard("runAiHiveEvaluation", "inspect_ai");
+
+  const originalMessage = APP.openNewMessageModal;
+  if (typeof originalMessage === "function") {
+    APP.openNewMessageModal = function (type) {
+      const kind = type || "assignment";
+      if (!this.canAction("msg_send") || !this.canAction("msg_" + kind)) {
+        this.toast("هذا النوع من الرسائل غير متاح لهذا الحساب");
+        return;
+      }
+      return originalMessage.apply(this, arguments);
+    };
+  }
+
+  function stripPerm(html) {
+    let next = html;
+    ["inspect_queen", "inspect_varroa", "inspect_voice", "inspect_photo", "inspect_notes", "inspect_ai"].forEach((key) => {
+      if (APP.canAction(key)) return;
+      next = next.replace(new RegExp("<!--perm:" + key + "-->[\\s\\S]*?<!--/perm:" + key + "-->", "g"), "");
+    });
+    if (!APP.canAction("inspect_photo")) {
+      next = next.replace(/<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-2">[\s\S]*?<\/div><\/div>/, "");
+    }
+    return next;
+  }
+
+  const originalInspection = APP.renderInspectionFormView;
+  APP.renderInspectionFormView = function (hiveId) {
+    return stripPerm(originalInspection.call(this, hiveId));
+  };
+
+  function hideButtons(html, pattern) {
+    return html.replace(pattern, "");
+  }
+
+  const originalHome = APP.renderHomeTab;
+  APP.renderHomeTab = function () {
+    let html = originalHome.call(this);
+    if (!this.canAction("hive_ocr")) html = hideButtons(html, /<button onclick="APP\.openOcrScannerModal\(\)"[\s\S]*?<\/button>/);
+    if (!this.canAction("hive_boost")) html = hideButtons(html, /<button onclick="APP\.openBoostWithdrawModal\([^"]*\)"[\s\S]*?<\/button>/);
+    if (!this.canAction("hive_migrate")) html = hideButtons(html, /<button onclick="APP\.openMigrationWizardModal\(\)"[\s\S]*?<\/button>/);
+    if (!this.canAction("msg_send") || !this.canAction("msg_voice")) html = hideButtons(html, /<button onclick="APP\.openNewMessageModal\('voice'\)"[\s\S]*?<\/button>/);
+    if (!this.canAction("report_ai")) html = hideButtons(html, /<button onclick="APP\.reportsSubTab='ai_studio';[\s\S]*?<\/button>/);
+    return html;
+  };
+
+  const originalTasks = APP.renderTasksTab;
+  APP.renderTasksTab = function () {
+    let html = originalTasks.call(this);
+    if (!this.canAction("task_create")) {
+      html = hideButtons(html, /<button onclick="APP\.openCreateTaskModal\(\)"[\s\S]*?<\/button>/);
+      html = hideButtons(html, /<button type="button" onclick="APP\.composeFromTemplate\('task'[\s\S]*?<\/button>/g);
+    }
+    if (!this.canAction("task_complete")) {
+      html = hideButtons(html, /<button type="button" onclick="APP\.markTaskHiveExecuted\([\s\S]*?<\/button>/g);
+      html = hideButtons(html, /<button type="button" onclick="APP\.undoTaskHive\([\s\S]*?<\/button>/g);
+    }
+    return html;
+  };
+
+  const originalMessages = APP.renderMessagesTab;
+  APP.renderMessagesTab = function () {
+    let html = originalMessages.call(this);
+    ["assignment", "appreciation", "alert", "voice"].forEach((type) => {
+      if (!this.canAction("msg_send") || !this.canAction("msg_" + type)) {
+        html = hideButtons(html, new RegExp('<button onclick="APP\\.openNewMessageModal\\(\'' + type + "'\\)\"[\\s\\S]*?<\\/button>", "g"));
+      }
+    });
+    if (!this.canAction("msg_send")) html = hideButtons(html, /<button type="button" onclick="APP\.composeFromTemplate\([\s\S]*?<\/button>/g);
+    return html;
+  };
+
+  const originalExpenses = APP.renderExpensesTab;
+  if (typeof originalExpenses === "function") {
+    APP.renderExpensesTab = function () {
+      let html = originalExpenses.call(this);
+      if (!this.canAction("expense_add")) {
+        html = hideButtons(html, /<button onclick="APP\.openAddExpenseModal\(\)"[\s\S]*?<\/button>/);
+        html = hideButtons(html, /<button onclick="APP\.openAddPaymentModal\(\)"[\s\S]*?<\/button>/);
+      }
+      return html;
+    };
+  }
+})();

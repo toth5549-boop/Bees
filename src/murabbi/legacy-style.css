@@ -1,0 +1,22 @@
+* { font-family: 'Tajawal', sans-serif; -webkit-tap-highlight-color: transparent; }
+    body { background-color: #f8fafc; color: #0f172a; overscroll-behavior-y: contain; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-in { animation: fadeIn 0.2s ease-out forwards; }
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(1.2); }
+    }
+    .recording-pulse { animation: pulseDot 1s infinite; }
+    @font-face {
+      font-family: "WesternDigits";
+      src: local("Roboto"), local("Segoe UI"), local("Arial"), local("Helvetica Neue"), local("Noto Sans");
+      unicode-range: U+0030-0039;
+    }
+    html, body, button, input, select, textarea, option, label, span, div, p, b, strong, h1, h2, h3, h4, td, th, li {
+      font-family: "WesternDigits", "Tajawal", sans-serif;
+    }

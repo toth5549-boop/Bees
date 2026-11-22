@@ -1,0 +1,87 @@
+<!-- ===================================================================== -->
+  <!-- 1. الشريط العلوي (Header) + مؤشر سجل الرجوع واللغة والمستخدم          -->
+  <!-- ===================================================================== -->
+  <header class="sticky top-0 z-40 bg-emerald-900 text-white shadow-md px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2">
+    <div class="flex items-center gap-2 min-w-0">
+      <button id="headerBackBtn" onclick="APP.triggerBack()"
+        class="hidden w-9 h-9 rounded-xl bg-emerald-800 hover:bg-emerald-700 active:scale-95 flex items-center justify-center text-lg font-black shrink-0 transition"
+        title="رجوع للخلف داخل التطبيق">
+        →
+      </button>
+      <div class="min-w-0">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <h1 id="headerTitle" class="font-extrabold text-sm sm:text-base tracking-tight truncate">منحل شوكة النماص</h1>
+          <span id="dirtyBadgeIndicator" class="hidden text-[9px] font-extrabold px-1.5 py-0.5 rounded-md bg-rose-500 text-white animate-pulse">تعديل غير محفوظ</span>
+        </div>
+        <p id="headerSubtitle" class="text-[10px] sm:text-[11px] text-emerald-200 truncate">المُربّي الذكي • النظام الميداني المتكامل</p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-1.5 shrink-0">
+      <button id="installPwaBtn" onclick="installMurabbiPwa()" aria-label="تثبيت التطبيق" title="تثبيت المُربّي الذكي"
+        class="hidden w-8 h-8 rounded-xl bg-amber-400 text-emerald-950 active:scale-95 items-center justify-center text-sm font-black shrink-0 transition">⬇</button>
+      <!-- مبدل اللغات الفوري للعمالة (العربية | English | አማርኛ) -->
+      <div id="langSwitcher" class="flex items-center bg-emerald-950/60 border border-emerald-700/70 rounded-xl p-0.5 text-[10px] font-extrabold max-w-[46vw] overflow-x-auto no-scrollbar">
+        <button onclick="APP.setLang('ar')" data-lang-btn="ar" class="px-1.5 py-1 rounded-lg bg-amber-400 text-emerald-950">عربي</button>
+        <button onclick="APP.setLang('en')" data-lang-btn="en" class="px-1.5 py-1 rounded-lg text-emerald-200">EN</button>
+        <button onclick="APP.setLang('am')" data-lang-btn="am" class="px-1.5 py-1 rounded-lg text-emerald-200">አማ</button>
+      </div>
+
+      <!-- شارة المزامنة السحابية -->
+      <span id="syncStatusBadge" class="hidden sm:inline-block text-[10px] px-2 py-1 rounded-lg bg-emerald-800/80 text-emerald-100 border border-emerald-700/60">
+        محلي فقط
+      </span>
+
+      <button type="button" onclick="APP.logout()" class="text-[10px] font-bold bg-white/10 hover:bg-white/20 px-2 py-1.5 rounded-xl">خروج</button>
+      <!-- زر تبديل الحساب النشط -->
+      <button onclick="APP.switchTab('settings')" id="currentUserBadge"
+        class="text-xs font-bold bg-white/15 hover:bg-white/25 active:scale-95 px-2.5 py-1.5 rounded-xl flex items-center gap-1 transition">
+        <span>👤</span><span id="currentUserName" class="max-w-[65px] truncate">أبو هلا</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- ===================================================================== -->
+  <!-- 2. حاوية المحتوى الرئيسي (Main Content)                               -->
+  <!-- ===================================================================== -->
+  <main id="appMain" class="max-w-3xl mx-auto p-3.5 sm:p-4 space-y-4"></main>
+
+  <!-- ===================================================================== -->
+  <!-- 3. شريط التنقل السفلي من 7 تبويبات رئيسية                             -->
+  <!-- ===================================================================== -->
+  <nav class="fixed bottom-0 inset-x-0 z-40 bg-white border-t border-slate-200 shadow-lg">
+    <div class="max-w-3xl mx-auto grid grid-cols-7 h-16">
+      <button onclick="APP.switchTab('home')" data-nav="home" class="nav-btn flex flex-col items-center justify-center gap-0.5 text-emerald-700 font-extrabold">
+        <span class="text-lg">🏠</span><span id="navLblHome" class="text-[10px] leading-tight">الرئيسية</span>
+      </button>
+      <button onclick="APP.switchTab('hives')" data-nav="hives" class="nav-btn flex flex-col items-center justify-center gap-0.5 text-slate-500">
+        <span class="text-lg">🐝</span><span id="navLblHives" class="text-[10px] leading-tight">الخلايا</span>
+      </button>
+      <button onclick="APP.switchTab('tasks')" data-nav="tasks" class="nav-btn flex flex-col items-center justify-center gap-0.5 text-slate-500">
+        <span class="text-lg">📅</span><span id="navLblTasks" class="text-[10px] leading-tight">المهام</span>
+      </button>
+      <button onclick="APP.switchTab('messages')" data-nav="messages" class="nav-btn flex flex-col items-center justify-center gap-0.5 text-slate-500">
+        <span class="text-lg">💬</span><span id="navLblMessages" class="text-[10px] leading-tight">الرسائل</span>
+      </button>
+      <button onclick="APP.switchTab('expenses')" data-nav="expenses" class="nav-btn flex flex-col items-center justify-center gap-0.5 text-slate-500">
+        <span class="text-lg">💰</span><span id="navLblExpenses" class="text-[10px] leading-tight">المصروفات</span>
+      </button>
+      <button onclick="APP.switchTab('reports')" data-nav="reports" class="nav-btn flex flex-col items-center justify-center gap-0.5 text-slate-500">
+        <span class="text-lg">📊</span><span id="navLblReports" class="text-[10px] leading-tight">التقارير</span>
+      </button>
+      <button onclick="APP.switchTab('settings')" data-nav="settings" class="nav-btn flex flex-col items-center justify-center gap-0.5 text-slate-500">
+        <span class="text-lg">⚙️</span><span id="navLblSettings" class="text-[10px] leading-tight">الإعدادات</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- ===================================================================== -->
+  <!-- 4. حاوية النوافذ المنبثقة (Modals) + نافذة حماية التعديلات (V4 Guard) -->
+  <!-- ===================================================================== -->
+  <div id="modalContainer" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"></div>
+
+  <!-- نافذة السؤال الثلاثي عند محاولة الخروج من شاشة بها بيانات غير محفوظة -->
+  <div id="unsavedGuardModal" class="hidden fixed inset-0 z-[9999] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"></div>
+
+  <!-- شريط الإشعارات الميدانية السريعة (Toast) -->
+  <div id="toastBanner" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-[10000] bg-slate-900 text-white px-4 py-2.5 rounded-2xl shadow-xl text-xs font-bold border border-amber-400/70 text-center max-w-[92vw]"></div>
