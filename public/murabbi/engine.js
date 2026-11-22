@@ -129,8 +129,10 @@
     // تهيئة حاجز زر الرجوع في الجوال (PWA Hardware Back Button)
     window.addEventListener('load', () => {
       try {
-        window.history.replaceState({ appRoute: 'root' }, '', '#home');
-        window.history.pushState({ appRoute: 'guard' }, '', '#home');
+        const tab = (window.APP && window.APP.activeTab) || 'home';
+        const hash = window.location.hash && window.location.hash.length > 1 ? window.location.hash : '#' + tab;
+        window.history.replaceState({ appRoute: tab }, '', hash);
+        window.history.pushState({ appRoute: 'guard' }, '', hash);
       } catch (e) {}
     });
 
@@ -595,6 +597,7 @@
         }
 
         if (typeof window.murabbiNormalizeState === 'function') window.murabbiNormalizeState(this.state);
+        this.restoreRoute();
         this.applyLanguage();
         this.updateSyncBadge();
         this.renderHeader();
@@ -660,15 +663,44 @@
         });
       },
 
+      restoreRoute() {
+        const tabs = ['home', 'hives', 'tasks', 'messages', 'expenses', 'reports', 'settings'];
+        let saved = {};
+        try { saved = JSON.parse(sessionStorage.getItem('murabbi_route') || '{}'); } catch (e) {}
+        const hash = (window.location.hash || '').replace('#', '').split('?')[0];
+        const tab = tabs.includes(hash) ? hash : (tabs.includes(saved.tab) ? saved.tab : 'home');
+        this.activeTab = tab;
+        if (saved.tab === tab) {
+          if (Array.isArray(saved.viewStack)) this.viewStack = saved.viewStack.filter(item => item && item.name);
+          if (Array.isArray(saved.settingsStack)) this.settingsStack = saved.settingsStack.filter(item => typeof item === 'string');
+          if (saved.reportsSubTab) this.reportsSubTab = saved.reportsSubTab;
+          if (saved.opsTab) this.opsTab = saved.opsTab;
+        }
+      },
+
+      rememberRoute() {
+        try {
+          sessionStorage.setItem('murabbi_route', JSON.stringify({
+            tab: this.activeTab,
+            viewStack: this.viewStack || [],
+            settingsStack: this.settingsStack || [],
+            reportsSubTab: this.reportsSubTab || '',
+            opsTab: this.opsTab || ''
+          }));
+          const hash = '#' + (this.activeTab || 'home');
+          if (window.location.hash !== hash) window.history.replaceState({ appRoute: this.activeTab }, '', hash);
+        } catch (e) {}
+      },
+
       updateSyncBadge() {
         const badge = document.getElementById('syncStatusBadge');
         if (!badge) return;
-        if (this.state.settings.supabaseUrl && this.state.settings.supabaseKey) {
-          badge.textContent = 'Supabase + محلي';
-          badge.className = 'hidden sm:inline-block text-[10px] px-2 py-1 rounded-lg bg-emerald-500/25 text-emerald-100 border border-emerald-400/50';
+        if (this.state.settings.supabaseUrl && this.state.settings.supabaseKey || window.__murabbiCloudOn) {
+          badge.textContent = window.__murabbiCloudOn ? 'سحابة + محلي' : 'Supabase + محلي';
+          badge.className = 'inline-block text-[10px] px-2 py-1 rounded-lg bg-emerald-500/25 text-emerald-100 border border-emerald-400/50';
         } else {
           badge.textContent = 'محلي فقط';
-          badge.className = 'hidden sm:inline-block text-[10px] px-2 py-1 rounded-lg bg-emerald-800/80 text-emerald-100 border border-emerald-700/60';
+          badge.className = 'inline-block text-[10px] px-2 py-1 rounded-lg bg-emerald-800/80 text-emerald-100 border border-emerald-700/60';
         }
       },
 
@@ -827,6 +859,7 @@
       },
 
       render() {
+        this.rememberRoute();
         const main = document.getElementById('appMain');
         if (this.viewStack.length > 0) {
           const top = this.viewStack[this.viewStack.length - 1];
@@ -4118,6 +4151,7 @@
           return;
         }
         window.__murabbiDidBoot = true;
+        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
         APP.init();
         window.dispatchEvent(new Event('murabbi:app-ready'));
       } catch (err) {

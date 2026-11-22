@@ -367,7 +367,9 @@
       ops.push(op);
       heads.set(key, { ...link, contentHash, clientOpId, baseRevision: link.baseRevision });
     }
+    if (ops.length) touchChanged(ops);
     if (!ops.length) return { wrote: 0 };
+    scheduleCloud();
     let db = null;
     try {
       db = await openDb();
@@ -424,11 +426,147 @@
     return "legacy";
   }
 
-  function pushPending() {
-    return Promise.resolve({ sent: 0, reason: "cloud-write-refused-until-server-session" });
+  const TOUCH_KEY = "murabbi_sync_times";
+  const LISTS = ["hives", "tasks", "messages", "expenses", "payments", "queens", "harvests", "extractions", "inventoryMoves", "sales", "relocationEvents", "notices", "careLogs", "seasons", "users", "partners", "messageTemplates", "taskTemplates", "activity", "conflicts", "devices"];
+
+  function readTimes() {
+    try {
+      return JSON.parse((root.localStorage && root.localStorage.getItem(TOUCH_KEY)) || "{}");
+    } catch (error) {
+      return {};
+    }
   }
 
-  root.MurabbiSync = Object.assign(api, { journal, recoverMirror, noteLag, storageMode, pushPending, lag, heads });
+  function writeTimes(times) {
+    if (!root.localStorage) return;
+    root.localStorage.setItem(TOUCH_KEY, JSON.stringify(times));
+  }
+
+  function recordKey(item, index) {
+    if (!item || typeof item !== "object") return "i:" + index;
+    if (item.id) return "id:" + item.id;
+    if (item.code) return "code:" + item.code;
+    return "raw:" + canonical(item).slice(0, 180);
+  }
+
+  function mergeList(left, right, times) {
+    const items = [].concat(Array.isArray(left) ? left : [], Array.isArray(right) ? right : []);
+    const map = new Map();
+    const score = new Map();
+    items.forEach((item, index) => {
+      if (!item || typeof item !== "object") return;
+      const key = recordKey(item, index);
+      const when = typeof times[key] === "number" ? times[key] : Date.parse(item.updatedAt || item.createdAt || item.date || "") || 0;
+      const prev = map.get(key);
+      if (!prev || when >= (score.get(key) || 0)) {
+        const next = Object.assign({}, prev || {}, item);
+        if (prev && (Array.isArray(prev.inspections) || Array.isArray(item.inspections))) next.inspections = mergeList(prev.inspections, item.inspections, times);
+        if (prev && (Array.isArray(prev.photos) || Array.isArray(item.photos))) next.photos = mergeList(prev.photos, item.photos, times);
+        if (prev && (Array.isArray(prev.transfers) || Array.isArray(item.transfers))) next.transfers = mergeList(prev.transfers, item.transfers, times);
+        map.set(key, next);
+        score.set(key, Math.max(when, score.get(key) || 0));
+      } else if (prev) {
+        if (Array.isArray(prev.inspections) || Array.isArray(item.inspections)) prev.inspections = mergeList(prev.inspections, item.inspections, times);
+        if (Array.isArray(prev.photos) || Array.isArray(item.photos)) prev.photos = mergeList(prev.photos, item.photos, times);
+      }
+    });
+    return Array.from(map.values());
+  }
+
+  function mergeApiary(local, remote, times) {
+    const out = Object.assign({}, remote || {}, local || {});
+    LISTS.forEach((name) => {
+      if ((local && local[name]) || (remote && remote[name])) out[name] = mergeList(remote && remote[name], local && local[name], times || {});
+    });
+    const localSettings = local && local.settings || {};
+    const remoteSettings = remote && remote.settings || {};
+    out.settings = Object.assign({}, remoteSettings, localSettings, { deviceId: localSettings.deviceId || remoteSettings.deviceId || "" });
+    return out;
+  }
+
+  function stripState(state) {
+    return stripMedia(state || {});
+  }
+
+  function touchChanged(ops) {
+    const times = readTimes();
+    const now = Date.now();
+    ops.forEach((op) => {
+      times[recordKey(op.payload, 0)] = now;
+    });
+    writeTimes(times);
+  }
+
+  let cloudTimer = 0;
+  let cloudBusy = false;
+
+  function setBadge(on, text) {
+    root.__murabbiCloudOn = on;
+    const badge = root.document && root.document.getElementById("syncStatusBadge");
+    if (!badge) return;
+    badge.textContent = text;
+    badge.className = "inline-block text-[10px] px-2 py-1 rounded-lg " + (on ? "bg-emerald-500/25 text-emerald-100 border border-emerald-400/50" : "bg-amber-500/30 text-amber-50 border border-amber-200/40");
+  }
+
+  async function cloudCycle() {
+    if (cloudBusy || !root.murabbiCloud || !root.APP || !root.APP.state) return;
+    if (root.navigator && root.navigator.onLine === false) {
+      setBadge(false, "محلي بلا شبكة");
+      return;
+    }
+    cloudBusy = true;
+    try {
+      const pulled = await root.murabbiCloud({ action: "pull" });
+      if (!pulled || pulled.configured === false) {
+        setBadge(false, "السحابة غير مهيأة");
+        return;
+      }
+      if (!pulled.ok) {
+        setBadge(false, "تعذر السحابة");
+        return;
+      }
+      const times = Object.assign({}, readTimes(), pulled.times || {});
+      const merged = mergeApiary(root.APP.state, pulled.state || {}, times);
+      const before = canonical(stripState(root.APP.state));
+      if (canonical(stripState(merged)) !== before) {
+        root.APP.state = merged;
+        if (typeof root.murabbiNormalizeState === "function") root.murabbiNormalizeState(root.APP.state);
+        const save = root.APP.saveState;
+        try { save.call(root.APP); } catch (error) { noteLag("save"); }
+        if (typeof root.APP.render === "function") root.APP.render();
+      }
+      const pushed = await root.murabbiCloud({ action: "push", state: stripState(root.APP.state), times });
+      if (pushed && pushed.ok && pushed.state) {
+        const finalTimes = Object.assign({}, times, pushed.times || {});
+        writeTimes(finalTimes);
+        const finalState = mergeApiary(root.APP.state, pushed.state, finalTimes);
+        if (canonical(stripState(finalState)) !== canonical(stripState(root.APP.state))) {
+          root.APP.state = finalState;
+          if (typeof root.murabbiNormalizeState === "function") root.murabbiNormalizeState(root.APP.state);
+          const save = root.APP.saveState;
+          try { save.call(root.APP); } catch (error) { noteLag("save"); }
+          if (typeof root.APP.render === "function") root.APP.render();
+        }
+        setBadge(true, "تمت المزامنة");
+      } else setBadge(false, "تعذر الرفع");
+    } catch (error) {
+      setBadge(false, "محلي بلا شبكة");
+    } finally {
+      cloudBusy = false;
+    }
+  }
+
+  function scheduleCloud() {
+    if (cloudTimer) root.clearTimeout(cloudTimer);
+    cloudTimer = root.setTimeout(() => { cloudTimer = 0; cloudCycle(); }, 1500);
+  }
+
+  function pushPending() {
+    scheduleCloud();
+    return Promise.resolve({ sent: 0, reason: "scheduled" });
+  }
+
+  root.MurabbiSync = Object.assign(api, { journal, recoverMirror, noteLag, storageMode, pushPending, mergeApiary, lag, heads });
 
   function install() {
     const app = root.APP;
@@ -447,7 +585,9 @@
     if (typeof previousInit === "function") {
       app.init = function () {
         const result = previousInit.apply(this, arguments);
-        Promise.resolve().then(() => recoverMirror()).catch(() => noteLag("recover"));
+        Promise.resolve().then(() => recoverMirror()).then(() => scheduleCloud()).catch(() => noteLag("recover"));
+        if (root.setInterval) root.setInterval(() => scheduleCloud(), 20000);
+        if (root.addEventListener) root.addEventListener("online", () => scheduleCloud());
         return result;
       };
     }

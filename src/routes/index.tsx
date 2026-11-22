@@ -16,6 +16,7 @@ import programSource from "../../public/murabbi/program-build.js?raw";
 import fieldOpsSource from "../../public/murabbi/field-ops.js?raw";
 import syncSource from "../../public/murabbi/sync-engine.js?raw";
 import { murabbiAiComplete } from "@/lib/murabbi-ai";
+import { murabbiCloud } from "@/lib/murabbi-cloud";
 import { murabbiLookupLanguage } from "@/lib/language-lookup";
 
 const FIELD_BUILD = "20261122-sync";
@@ -50,9 +51,11 @@ function Home() {
       __murabbiScriptsReady?: boolean;
       bootMurabbi?: () => void;
       murabbiAskAi?: (payload: unknown) => Promise<unknown>;
+      murabbiCloud?: (payload: unknown) => Promise<unknown>;
       murabbiLookupLanguage?: (payload: unknown) => Promise<unknown>;
     };
     win.murabbiAskAi = (payload) => murabbiAiComplete({ data: payload as never });
+    win.murabbiCloud = (payload) => murabbiCloud({ data: payload as never });
     win.murabbiLookupLanguage = (payload) => murabbiLookupLanguage({ data: payload as never });
     if (win.__murabbiScriptsReady) {
       win.bootMurabbi?.();

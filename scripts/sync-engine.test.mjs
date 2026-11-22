@@ -20,6 +20,7 @@ const sandbox = {
   String,
   Error,
   Array,
+  Date,
 };
 sandbox.globalThis = sandbox;
 sandbox.window = sandbox;
@@ -147,4 +148,17 @@ test("sql stays out of the auto-migration folder and locks change_log", () => {
   assert.doesNotMatch(sql, /grant insert on murabbi_sync\.change_log/i);
   const root = readFileSync(new URL("../scripts/migrate.mjs", import.meta.url), "utf8");
   assert.match(root, /non-recursive/);
+});
+
+test("two phones keep both hives and the newer inspection", () => {
+  const phoneA = { hives: [{ id: "h1", code: "T-1", inspections: [{ id: "i1", notes: "قديم" }] }], expenses: [{ id: "e1", amount: 10 }] };
+  const phoneB = { hives: [{ id: "h2", code: "A-1" }, { id: "h1", code: "T-1", inspections: [{ id: "i1", notes: "جديد" }, { id: "i2", notes: "إضافة" }] }] };
+  const times = { "id:i1": 20, "id:h1": 20 };
+  const merged = sync.mergeApiary(phoneB, phoneA, times);
+  const hives = merged.hives.map((hive) => hive.id).sort();
+  assert.deepEqual(hives, ["h1", "h2"]);
+  const hive = merged.hives.find((item) => item.id === "h1");
+  assert.equal(hive.inspections.find((item) => item.id === "i1").notes, "جديد");
+  assert.equal(hive.inspections.some((item) => item.id === "i2"), true);
+  assert.equal(merged.expenses.length, 1);
 });
