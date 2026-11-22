@@ -1639,6 +1639,10 @@
     if (result && result.ok) box.textContent = "الاتصال ناجح. التحليل المباشر جاهز.";
     else if (result && result.error === "no_builtin") box.textContent = "التحليل المدمج غير متاح هنا. اختر Gemini أو Grok والصق مفتاحك.";
     else if (result && result.error === "missing_key") box.textContent = "ألصق المفتاح أولاً.";
+    else if (result && /^provider_(401|403)$/.test(result.error || "")) box.textContent = "المفتاح مرفوض أو غير مفعل لهذا المزود. تحقق من المفتاح ونطاق الصلاحيات وتفعيل الفوترة إن طلب المزود ذلك.";
+    else if (result && /^provider_429/.test(result.error || "")) box.textContent = "تم تجاوز حد الطلبات. انتظر قليلاً ثم أعد المحاولة.";
+    else if (result && /^provider_/.test(result.error || "")) box.textContent = "المزود رفض الطلب (" + String(result.error).replace("provider_", "") + "). تحقق من المفتاح والنموذج.";
+    else if (result && result.error === "unreachable") box.textContent = "تعذر الوصول إلى مزود الذكاء. تحقق من الإنترنت أو إعداد الشبكة.";
     else box.textContent = "تعذر الاتصال. تحقق من المفتاح ثم أعد المحاولة.";
   };
 

@@ -5,13 +5,16 @@ type CloudOp = {
   action: "pull" | "push";
   state?: Record<string, unknown>;
   times?: Record<string, number>;
+  mediaPull?: string[];
+  mediaPush?: Record<string, string>;
 };
 
 type CloudResult = {
   ok: boolean;
   configured: boolean;
-  state?: Record<string, unknown>;
+  state?: Record<string, any>;
   times?: Record<string, number>;
+  media?: Record<string, string>;
   error?: string;
 };
 
@@ -94,7 +97,15 @@ export function mergeApiary(local: Record<string, unknown>, remote: Record<strin
   });
   const localSettings = (local.settings && typeof local.settings === "object" ? local.settings : {}) as Record<string, unknown>;
   const remoteSettings = (remote.settings && typeof remote.settings === "object" ? remote.settings : {}) as Record<string, unknown>;
-  out.settings = { ...remoteSettings, ...localSettings, deviceId: localSettings.deviceId || remoteSettings.deviceId || "" };
+  const safeRemoteSettings = { ...remoteSettings } as Record<string, unknown>;
+  const safeLocalSettings = { ...localSettings } as Record<string, unknown>;
+  delete safeRemoteSettings.geminiApiKey;
+  delete safeRemoteSettings.xaiApiKey;
+  delete safeRemoteSettings.openaiApiKey;
+  delete safeLocalSettings.geminiApiKey;
+  delete safeLocalSettings.xaiApiKey;
+  delete safeLocalSettings.openaiApiKey;
+  out.settings = { ...safeRemoteSettings, ...safeLocalSettings, deviceId: safeLocalSettings.deviceId || safeRemoteSettings.deviceId || "" };
   return out;
 }
 
@@ -151,6 +162,39 @@ async function writeCloud(state: Record<string, unknown>, times: Record<string, 
   if (result.status >= 300) throw new Error("r2_" + result.status);
 }
 
+function safeMediaId(value: unknown): string {
+  return typeof value === "string" ? value.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 160) : "";
+}
+
+async function readMedia(ids: string[]) {
+  const media: Record<string, string> = {};
+  for (const id of ids.slice(0, 40)) {
+    const safeId = safeMediaId(id);
+    if (!safeId) continue;
+    const result = await r2("GET", `sync/media/${safeId}.json`);
+    if (result.status === 404) continue;
+    if (result.status >= 300) throw new Error("r2_media_" + result.status);
+    try {
+      const parsed = JSON.parse(result.text || "{}") as { dataUrl?: unknown };
+      if (typeof parsed.dataUrl === "string") media[id] = parsed.dataUrl;
+    } catch {}
+  }
+  return media;
+}
+
+async function writeMedia(media: Record<string, string>) {
+  let count = 0;
+  for (const [id, dataUrl] of Object.entries(media)) {
+    if (count >= 40) break;
+    if (typeof dataUrl !== "string" || dataUrl.length > 12 * 1024 * 1024) continue;
+    const safeId = safeMediaId(id);
+    if (!safeId) continue;
+    const result = await r2("PUT", `sync/media/${safeId}.json`, JSON.stringify({ dataUrl, savedAt: new Date().toISOString() }));
+    if (result.status >= 300) throw new Error("r2_media_" + result.status);
+    count += 1;
+  }
+}
+
 function asOp(input: unknown): CloudOp {
   const raw = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
   const times: Record<string, number> = {};
@@ -159,10 +203,21 @@ function asOp(input: unknown): CloudOp {
       if (typeof value === "number" && Number.isFinite(value)) times[key.slice(0, 160)] = value;
     });
   }
+  const mediaPull = Array.isArray(raw.mediaPull)
+    ? raw.mediaPull.filter((value): value is string => typeof value === "string").slice(0, 40)
+    : [];
+  const mediaPush: Record<string, string> = {};
+  if (raw.mediaPush && typeof raw.mediaPush === "object") {
+    Object.entries(raw.mediaPush as Record<string, unknown>).slice(0, 40).forEach(([id, dataUrl]) => {
+      if (typeof dataUrl === "string" && dataUrl.length <= 12 * 1024 * 1024) mediaPush[id.slice(0, 160)] = dataUrl;
+    });
+  }
   return {
     action: raw.action === "push" ? "push" : "pull",
     state: raw.state && typeof raw.state === "object" ? (raw.state as Record<string, unknown>) : undefined,
     times,
+    mediaPull,
+    mediaPush,
   };
 }
 
@@ -170,7 +225,9 @@ async function run(op: CloudOp): Promise<CloudResult> {
   if (!configured()) return { ok: false, configured: false, error: "missing_r2" };
   try {
     const current = await readCloud();
-    if (op.action === "pull" || !op.state) return { ok: true, configured: true, state: current.state, times: current.times };
+    const media = await readMedia(op.mediaPull || []);
+    if (op.action === "pull" || !op.state) return { ok: true, configured: true, state: current.state, times: current.times, media };
+    if (op.mediaPush) await writeMedia(op.mediaPush);
     const times = { ...current.times, ...op.times };
     const merged = mergeApiary(op.state, current.state, times);
     await writeCloud(merged, times);
