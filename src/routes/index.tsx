@@ -14,10 +14,11 @@ import kindSource from "../../public/murabbi/kind-ops.js?raw";
 import activitySource from "../../public/murabbi/activity-log.js?raw";
 import programSource from "../../public/murabbi/program-build.js?raw";
 import fieldOpsSource from "../../public/murabbi/field-ops.js?raw";
+import syncSource from "../../public/murabbi/sync-engine.js?raw";
 import { murabbiAiComplete } from "@/lib/murabbi-ai";
 import { murabbiLookupLanguage } from "@/lib/language-lookup";
 
-const FIELD_BUILD = "20261121-inline";
+const FIELD_BUILD = "20261122-sync";
 const SOURCES = [
   engineSource,
   domainSource,
@@ -32,6 +33,7 @@ const SOURCES = [
   activitySource,
   programSource,
   fieldOpsSource,
+  syncSource,
 ];
 
 function runClassic(source: string) {
