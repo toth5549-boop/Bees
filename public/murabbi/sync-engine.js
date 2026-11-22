@@ -38,7 +38,7 @@
     if (!value || typeof value !== "object") return value;
     const copy = {};
     Object.keys(value).forEach((key) => {
-      if (key === "dataUrl" || key === "recordedAudioUrl") return;
+      if (["dataUrl", "audioDataUrl", "recordedAudioUrl"].includes(key)) return;
       copy[key] = stripMedia(value[key]);
     });
     return copy;
@@ -488,6 +488,54 @@
     return stripMedia(state || {});
   }
 
+  function collectMediaIds(state) {
+    const ids = [];
+    const seen = new Set();
+    const walk = (value) => {
+      if (Array.isArray(value)) { value.forEach(walk); return; }
+      if (!value || typeof value !== "object") return;
+      if (value.mediaId && typeof value.mediaId === "string" && !seen.has(value.mediaId)) {
+        seen.add(value.mediaId);
+        ids.push(value.mediaId);
+      }
+      Object.keys(value).forEach((key) => walk(value[key]));
+    };
+    walk(state);
+    return ids.slice(0, 40);
+  }
+
+  function collectMediaPush(state) {
+    const media = {};
+    const seen = new Set();
+    const walk = (value) => {
+      if (Array.isArray(value)) { value.forEach(walk); return; }
+      if (!value || typeof value !== "object") return;
+      if (value.mediaId && typeof value.mediaId === "string" && typeof value.dataUrl === "string" && value.dataUrl.startsWith("data:") && !seen.has(value.mediaId)) {
+        seen.add(value.mediaId);
+        if (Object.keys(media).length < 40) media[value.mediaId] = value.dataUrl;
+      }
+      Object.keys(value).forEach((key) => walk(value[key]));
+    };
+    walk(state);
+    return media;
+  }
+
+  async function attachCloudMedia(state, media) {
+    if (!media || !state) return;
+    const walk = (value) => {
+      if (Array.isArray(value)) { value.forEach(walk); return; }
+      if (!value || typeof value !== "object") return;
+      if (value.mediaId && typeof value.mediaId === "string" && !value.dataUrl && media[value.mediaId]) {
+        value.dataUrl = media[value.mediaId];
+      }
+      Object.keys(value).forEach((key) => walk(value[key]));
+    };
+    walk(state);
+    if (root.APP && Array.isArray(state.hives) && typeof root.APP.offloadHivePhotos === "function") {
+      state.hives.forEach((hive) => root.APP.offloadHivePhotos(hive.id));
+    }
+  }
+
   function touchChanged(ops) {
     const times = readTimes();
     const now = Date.now();
@@ -516,7 +564,8 @@
     }
     cloudBusy = true;
     try {
-      const pulled = await root.murabbiCloud({ action: "pull" });
+      const mediaPull = collectMediaIds(root.APP.state);
+      const pulled = await root.murabbiCloud({ action: "pull", mediaPull });
       if (!pulled || pulled.configured === false) {
         setBadge(false, "السحابة غير مهيأة");
         return;
@@ -525,21 +574,38 @@
         setBadge(false, "تعذر السحابة");
         return;
       }
+      await attachCloudMedia(root.APP.state, pulled.media || {});
+      const remoteMediaIds = collectMediaIds(pulled.state || {});
+      if (remoteMediaIds.length) {
+        const remoteMedia = await root.murabbiCloud({ action: "pull", mediaPull: remoteMediaIds });
+        if (remoteMedia && remoteMedia.ok) {
+          await attachCloudMedia(pulled.state || {}, remoteMedia.media || {});
+        }
+      }
       const times = Object.assign({}, readTimes(), pulled.times || {});
       const merged = mergeApiary(root.APP.state, pulled.state || {}, times);
       const before = canonical(stripState(root.APP.state));
       if (canonical(stripState(merged)) !== before) {
         root.APP.state = merged;
         if (typeof root.murabbiNormalizeState === "function") root.murabbiNormalizeState(root.APP.state);
+        if (typeof root.APP.offloadHivePhotos === "function") {
+          root.APP.state.hives.forEach((hive) => root.APP.offloadHivePhotos(hive.id));
+        }
         const save = root.APP.saveState;
         try { save.call(root.APP); } catch (error) { noteLag("save"); }
         if (typeof root.APP.render === "function") root.APP.render();
       }
-      const pushed = await root.murabbiCloud({ action: "push", state: stripState(root.APP.state), times });
+      const mediaPush = collectMediaPush(root.APP.state);
+      const pushed = await root.murabbiCloud({ action: "push", state: stripState(root.APP.state), times, mediaPush });
       if (pushed && pushed.ok && pushed.state) {
         const finalTimes = Object.assign({}, times, pushed.times || {});
         writeTimes(finalTimes);
         const finalState = mergeApiary(root.APP.state, pushed.state, finalTimes);
+        const finalMediaIds = collectMediaIds(finalState);
+        if (finalMediaIds.length) {
+          const finalMedia = await root.murabbiCloud({ action: "pull", mediaPull: finalMediaIds });
+          if (finalMedia && finalMedia.ok) await attachCloudMedia(finalState, finalMedia.media || {});
+        }
         if (canonical(stripState(finalState)) !== canonical(stripState(root.APP.state))) {
           root.APP.state = finalState;
           if (typeof root.murabbiNormalizeState === "function") root.murabbiNormalizeState(root.APP.state);
