@@ -103,7 +103,7 @@ var HEADERS = { TSS_SHELL: "X-TSS_SHELL" };
 * the dev styles URL for route-scoped CSS collection.
 */
 async function getStartManifest(matchedRoutes) {
-	const { tsrStartManifest } = await import("../_tanstack-start-manifest_v-BNaXp_dV.mjs");
+	const { tsrStartManifest } = await import("../_tanstack-start-manifest_v-DsOcTtVt.mjs");
 	const startManifest = tsrStartManifest();
 	let routes = startManifest.routes;
 	routes[rootRouteId];
@@ -125,7 +125,7 @@ async function getStartManifest(matchedRoutes) {
 var manifest = {
 	"21dcf7a9d694c6aca2f3003c67e8f268257c433b33812179414be7db2bdf889f": {
 		functionName: "murabbiCloud_createServerFn_handler",
-		importer: () => import("./murabbi-cloud-uA25e8yv.mjs")
+		importer: () => import("./murabbi-cloud-U8Rd3U7I.mjs")
 	},
 	"6dcd2af20995048dbed7f602ff9b3252510153d09276c7b23f017238edb9d671": {
 		functionName: "murabbiLookupLanguage_createServerFn_handler",
@@ -1538,7 +1538,7 @@ var getBaseManifest = getProdBaseManifest;
 var createEarlyHintsForRequest = createEarlyHintsCollector;
 async function loadEntries() {
 	const [routerEntry, startEntry, pluginAdapters] = await Promise.all([
-		import("./router-Dy2kciEp.mjs"),
+		import("./router-fNNrBUFp.mjs"),
 		import("./start-5Z2QO8AU.mjs"),
 		import("./empty-plugin-adapters-D9UWiqvJ.mjs")
 	]);

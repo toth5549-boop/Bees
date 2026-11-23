@@ -38,7 +38,7 @@
     if (!value || typeof value !== "object") return value;
     const copy = {};
     Object.keys(value).forEach((key) => {
-      if (["dataUrl", "audioDataUrl", "recordedAudioUrl", "geminiApiKey", "xaiApiKey", "openaiApiKey", "aiModel"].includes(key)) return;
+      if (["dataUrl", "audioDataUrl", "recordedAudioUrl"].includes(key)) return;
       copy[key] = stripMedia(value[key]);
     });
     return copy;

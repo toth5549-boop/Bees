@@ -2,19 +2,19 @@ import { createHash, createHmac } from "node:crypto";
 import { createServerFn } from "@tanstack/react-start";
 
 type CloudOp = {
-  action: "pull" | "push" | "putMedia" | "getMedia";
+  action: "pull" | "push";
   state?: Record<string, unknown>;
   times?: Record<string, number>;
-  id?: string;
-  dataUrl?: string;
+  mediaPull?: string[];
+  mediaPush?: Record<string, string>;
 };
 
 type CloudResult = {
   ok: boolean;
   configured: boolean;
-  state?: Record<string, unknown>;
+  state?: Record<string, any>;
   times?: Record<string, number>;
-  dataUrl?: string;
+  media?: Record<string, string>;
   error?: string;
 };
 
@@ -154,9 +154,37 @@ async function writeCloud(state: Record<string, unknown>, times: Record<string, 
   if (result.status >= 300) throw new Error("r2_" + result.status);
 }
 
-function mediaId(value: string | undefined): string {
-  const id = String(value || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 80);
-  return id.length >= 4 ? id : "";
+function safeMediaId(value: unknown): string {
+  return typeof value === "string" ? value.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 160) : "";
+}
+
+async function readMedia(ids: string[]) {
+  const media: Record<string, string> = {};
+  for (const id of ids.slice(0, 40)) {
+    const safeId = safeMediaId(id);
+    if (!safeId) continue;
+    const result = await r2("GET", `sync/media/${safeId}.json`);
+    if (result.status === 404) continue;
+    if (result.status >= 300) throw new Error("r2_media_" + result.status);
+    try {
+      const parsed = JSON.parse(result.text || "{}") as { dataUrl?: unknown };
+      if (typeof parsed.dataUrl === "string") media[id] = parsed.dataUrl;
+    } catch {}
+  }
+  return media;
+}
+
+async function writeMedia(media: Record<string, string>) {
+  let count = 0;
+  for (const [id, dataUrl] of Object.entries(media)) {
+    if (count >= 40) break;
+    if (typeof dataUrl !== "string" || dataUrl.length > 12 * 1024 * 1024) continue;
+    const safeId = safeMediaId(id);
+    if (!safeId) continue;
+    const result = await r2("PUT", `sync/media/${safeId}.json`, JSON.stringify({ dataUrl, savedAt: new Date().toISOString() }));
+    if (result.status >= 300) throw new Error("r2_media_" + result.status);
+    count += 1;
+  }
 }
 
 function asOp(input: unknown): CloudOp {
@@ -167,35 +195,31 @@ function asOp(input: unknown): CloudOp {
       if (typeof value === "number" && Number.isFinite(value)) times[key.slice(0, 160)] = value;
     });
   }
-  const action = raw.action === "push" || raw.action === "putMedia" || raw.action === "getMedia" ? raw.action : "pull";
-  const dataUrl = typeof raw.dataUrl === "string" && raw.dataUrl.startsWith("data:image/") ? raw.dataUrl.slice(0, 8_000_000) : "";
+  const mediaPull = Array.isArray(raw.mediaPull)
+    ? raw.mediaPull.filter((value): value is string => typeof value === "string").slice(0, 40)
+    : [];
+  const mediaPush: Record<string, string> = {};
+  if (raw.mediaPush && typeof raw.mediaPush === "object") {
+    Object.entries(raw.mediaPush as Record<string, unknown>).slice(0, 40).forEach(([id, dataUrl]) => {
+      if (typeof dataUrl === "string" && dataUrl.length <= 12 * 1024 * 1024) mediaPush[id.slice(0, 160)] = dataUrl;
+    });
+  }
   return {
-    action,
+    action: raw.action === "push" ? "push" : "pull",
     state: raw.state && typeof raw.state === "object" ? (raw.state as Record<string, unknown>) : undefined,
     times,
-    id: mediaId(typeof raw.id === "string" ? raw.id : ""),
-    dataUrl,
+    mediaPull,
+    mediaPush,
   };
 }
 
 async function run(op: CloudOp): Promise<CloudResult> {
   if (!configured()) return { ok: false, configured: false, error: "missing_r2" };
   try {
-    if (op.action === "putMedia") {
-      if (!op.id || !op.dataUrl) return { ok: false, configured: true, error: "bad_media" };
-      const saved = await r2("PUT", "media/" + op.id, op.dataUrl);
-      if (saved.status >= 300) return { ok: false, configured: true, error: "r2_" + saved.status };
-      return { ok: true, configured: true };
-    }
-    if (op.action === "getMedia") {
-      if (!op.id) return { ok: false, configured: true, error: "bad_media" };
-      const loaded = await r2("GET", "media/" + op.id);
-      if (loaded.status === 404) return { ok: false, configured: true, error: "missing" };
-      if (loaded.status >= 300 || !loaded.text.startsWith("data:image/")) return { ok: false, configured: true, error: "r2_" + loaded.status };
-      return { ok: true, configured: true, dataUrl: loaded.text };
-    }
     const current = await readCloud();
-    if (op.action === "pull" || !op.state) return { ok: true, configured: true, state: current.state, times: current.times };
+    const media = await readMedia(op.mediaPull || []);
+    if (op.action === "pull" || !op.state) return { ok: true, configured: true, state: current.state, times: current.times, media };
+    if (op.mediaPush) await writeMedia(op.mediaPush);
     const times = { ...current.times, ...op.times };
     const merged = mergeApiary(op.state, current.state, times);
     await writeCloud(merged, times);
