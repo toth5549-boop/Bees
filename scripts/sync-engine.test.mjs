@@ -162,3 +162,10 @@ test("two phones keep both hives and the newer inspection", () => {
   assert.equal(hive.inspections.some((item) => item.id === "i2"), true);
   assert.equal(merged.expenses.length, 1);
 });
+
+test("a photo with bytes is uploaded and a cloud photo is downloaded", () => {
+  assert.equal(sync.photoNeedsUpload({ dataUrl: "data:image/webp;base64,aaa" }), true);
+  assert.equal(sync.photoNeedsUpload({ dataUrl: "data:image/webp;base64,aaa", cloud: true }), false);
+  assert.equal(sync.photoNeedsDownload({ cloud: true, mediaId: "media_1" }), true);
+  assert.equal(sync.photoNeedsDownload({ cloud: true, mediaId: "media_1", dataUrl: "data:image/webp;base64,aaa" }), false);
+});

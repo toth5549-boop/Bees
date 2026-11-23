@@ -139,7 +139,7 @@
   };
 
   APP.detectAndStoreAiKey = function (raw) {
-    let key = String(raw || "").trim().replace(/^Bearer\s+/i, "").replace(/["']/g, "").replace(/\s+/g, "");
+    const key = String(raw || "").trim().replace(/\s+/g, "");
     if (key.length < 16) return "";
     let provider = "";
     if (key.indexOf("AIza") === 0) provider = "gemini";
