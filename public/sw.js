@@ -1,13 +1,17 @@
-const CACHE = "murabbi-shell-v3";
+const CACHE = "murabbi-shell-20261124";
+const BUILD = "20261124-ui";
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(["/", "/favicon.svg"]).catch(() => undefined)));
   self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key)))).then(() => self.clients.claim()),
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))))
+      .then(() => self.clients.claim())
+      .then(() => self.clients.matchAll({ type: "window", includeUncontrolled: true }))
+      .then((clients) => Promise.all(clients.map((client) => client.navigate(client.url)))),
   );
 });
 
@@ -21,7 +25,14 @@ self.addEventListener("fetch", (event) => {
     caches.open(CACHE).then(async (cache) => {
       try {
         const fresh = await fetch(request);
-        if (fresh && fresh.ok && fresh.type === "basic") cache.put(request, fresh.clone());
+        if (fresh && fresh.ok && fresh.type === "basic") {
+          if (request.mode !== "navigate") cache.put(request, fresh.clone());
+          else {
+            const copy = fresh.clone();
+            const text = await copy.text();
+            if (text.includes(BUILD)) cache.put(request, fresh.clone());
+          }
+        }
         return fresh;
       } catch (error) {
         const cached = await cache.match(request);
