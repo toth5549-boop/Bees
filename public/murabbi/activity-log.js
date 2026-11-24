@@ -158,7 +158,11 @@
     const hive = hiveId ? "'" + hiveId + "'" : "''";
     let html = '<div class="flex gap-1.5 pt-1">';
     if (APP.canEditRecord(record)) {
-      html += '<button type="button" onclick="APP.openReviseModal(\'' + kind + "','" + id + "'," + hive + ')" class="px-2 py-1 rounded-lg bg-sky-50 text-sky-900 text-[10px] font-extrabold">تعديل</button>';
+      if (kind === "inspection" && hiveId) {
+        html += '<button type="button" onclick="APP.openInspectionEditor(\'' + hiveId + "','" + id + '\')" class="px-2 py-1 rounded-lg bg-sky-50 text-sky-900 text-[10px] font-extrabold">تعديل</button>';
+      } else {
+        html += '<button type="button" onclick="APP.openReviseModal(\'' + kind + "','" + id + "'," + hive + ')" class="px-2 py-1 rounded-lg bg-sky-50 text-sky-900 text-[10px] font-extrabold">تعديل</button>';
+      }
     }
     if (kind !== "task" && APP.canDeleteRecord(record)) {
       html += '<button type="button" onclick="APP.deleteRecord(\'' + kind + "','" + id + "'," + hive + ')" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-800 text-[10px] font-extrabold">حذف</button>';
@@ -201,6 +205,11 @@
     const record = found.record;
     if (!record || !this.canEditRecord(record)) {
       this.toast("لا يمكنك تعديل هذا الإدخال");
+      return;
+    }
+    if (kind === "inspection" && hiveId && typeof APP.openInspectionEditor === "function") {
+      this.forceCloseModal();
+      APP.openInspectionEditor(hiveId, id);
       return;
     }
     const modal = document.getElementById("modalContainer");
@@ -383,8 +392,9 @@
       const ids = Array.isArray(task.assignedToIds) && task.assignedToIds.length ? task.assignedToIds : [task.assignedTo];
       return this.isAdmin() || ids.includes(userId);
     }).slice(0, 4);
-    const notices = (this.state.notices || []).filter((notice) => (notice.userIds || []).includes(userId)).slice(0, 5);
-    const unread = notices.filter((notice) => !notice.read || !notice.read[userId]).length;
+    const notices = (this.state.notices || []).filter((notice) => (notice.userIds || []).includes(userId)).slice(0, 6);
+    const unread = (this.state.notices || []).filter((notice) => (notice.userIds || []).includes(userId) && !(notice.read && notice.read[userId])).length;
+    const tones = { task: "مهمة", late: "متأخر", message: "رسالة", inspect: "فحص", weak: "ضعيفة", care: "علاج" };
     const taskCards = tasks.map((task) => {
       const waiting = this.taskWaitingLabel(task);
       const ticks = this.taskReceiptBits(task)
@@ -398,10 +408,11 @@
       );
     }).join("");
     const noticeCards = notices.map((notice) => {
-      const seen = notice.read && notice.read[userId];
+      const taskOpen = notice.tone === "task" || notice.tone === "late" || notice.go === "task";
+      const seen = !taskOpen && notice.read && notice.read[userId];
       return (
         '<button type="button" onclick="APP.openWorkNotice(\'' + notice.id + '\')" class="w-full text-right rounded-xl border px-3 py-2 ' + (seen ? "bg-slate-50 border-slate-200" : "bg-sky-50 border-sky-200") + '">' +
-        '<div class="text-xs font-extrabold">' + esc(notice.kind === "task" ? "مهمة جديدة" : "تكليف جديد") + "</div>" +
+        '<div class="text-xs font-extrabold">' + esc(tones[notice.tone] || (notice.kind === "task" ? "مهمة جديدة" : notice.kind === "smart" ? "تنبيه" : "تكليف جديد")) + "</div>" +
         '<div class="text-[11px] text-slate-600 truncate">' + esc(notice.title) + "</div></button>"
       );
     }).join("");
@@ -409,7 +420,7 @@
       '<section class="space-y-2">' +
       '<div class="flex items-center justify-between"><h3 class="font-extrabold text-sm text-slate-800">المهام والإشعارات' +
       (unread ? ' <span class="inline-flex min-w-5 h-5 px-1 rounded-full bg-rose-600 text-white text-[10px] items-center justify-center">' + unread + "</span>" : "") +
-      '</h3><button type="button" onclick="APP.enableWorkNotices()" class="text-[11px] font-bold text-emerald-700">تفعيل إشعار الجهاز</button></div>' +
+      '</h3><button type="button" onclick="APP.openSmartNotices()" class="text-[11px] font-bold text-emerald-700">كل التنبيهات</button></div>' +
       (noticeCards || '<p class="text-[11px] text-slate-400">لا توجد إشعارات جديدة.</p>') +
       (taskCards || '<p class="text-[11px] text-slate-400">لا توجد مهام ظاهرة.</p>') +
       "</section>"
@@ -423,6 +434,29 @@
     notice.read = notice.read || {};
     notice.read[userId] = new Date().toISOString();
     this.saveState();
+    if (typeof this.paintSmartBell === "function") this.paintSmartBell();
+    if (notice.go === "follow") {
+      this.followSpan = "custom";
+      this.followDays = 14;
+      this.followSeen = "missed";
+      this.pushView({ name: "daily_follow" });
+      return;
+    }
+    if (notice.go === "weak") {
+      this.filters = this.filters || {};
+      this.filters.status = "active";
+      this.filters.light = "weak";
+      this.switchTab("hives");
+      return;
+    }
+    if (notice.go === "care") {
+      this.toast(notice.title || "راجع سجل الصحة");
+      return;
+    }
+    if (notice.go === "message") {
+      this.switchTab("messages");
+      return;
+    }
     if (notice.taskId) this.markTaskRead(notice.taskId);
     else this.switchTab("messages");
   };

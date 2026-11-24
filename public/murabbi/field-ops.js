@@ -59,13 +59,16 @@
     const item = list[Number(button.getAttribute("data-index"))];
     const input = document.getElementById(id);
     if (!input || !item) return;
-    input.value = item.value;
+    const same = input.value === item.value;
+    input.value = same ? "" : item.value;
     button.parentElement.querySelectorAll("[data-pick='" + id + "']").forEach((node) => {
       node.style.borderColor = "#e2e8f0";
       node.style.boxShadow = "none";
     });
-    button.style.borderColor = "#065f46";
-    button.style.boxShadow = "inset 0 -3px 0 #d4a017";
+    if (!same) {
+      button.style.borderColor = "#065f46";
+      button.style.boxShadow = "inset 0 -3px 0 #d4a017";
+    }
   };
 
   function visualChoices(id, value, items, cols) {
@@ -80,6 +83,18 @@
         return '<button type="button" data-pick="' + id + '" data-index="' + index + '" onclick="APP.pickVisual(this)" class="rounded-2xl border bg-white px-2 py-3 text-center shadow-sm" style="border-color:' + (on ? "#065f46" : "#e2e8f0") + ";box-shadow:" + (on ? "inset 0 -3px 0 #d4a017" : "none") + '"><span class="mx-auto mb-1 block h-2 w-8 rounded-full" style="background:' + item.bg + '"></span><span class="block text-sm font-black text-slate-900">' + esc(item.title) + "</span></button>";
       }).join("") +
       "</div>";
+  }
+
+  function visualRow(id, value, items, cols, count) {
+    const choices = visualChoices(id, value, items, cols);
+    if (!count) return choices;
+    const current = count.value == null || count.value === "" ? "" : count.value;
+    return '<div class="flex items-stretch gap-2">' +
+      '<div class="flex-1 min-w-0">' + choices + "</div>" +
+      '<label class="w-[4.5rem] shrink-0 rounded-2xl border-2 border-emerald-200 bg-white px-1 py-2 text-center flex flex-col justify-center">' +
+      '<span class="block text-[10px] font-extrabold text-emerald-800">' + esc(count.unit) + "</span>" +
+      '<input id="' + count.id + '" type="number" min="0" max="20" inputmode="numeric" value="' + esc(current) + '" placeholder="—" class="w-full bg-transparent text-center font-black text-xl text-slate-900" />' +
+      "</label></div>";
   }
 
   function hiveTiles(id, selected, extra, excludeId) {
@@ -566,94 +581,390 @@
 
   const originalDetail = APP.renderHiveDetailView;
   APP.renderHiveDetailView = function (hiveId) {
+    const hiveEarly = this.state.hives.find((item) => item.id === hiveId);
+    const filters = hiveEarly && hiveEarly.hiveCategory === "traditional"
+      ? [["all", "الكل"], ["front", "أمام"], ["back", "خلف"]]
+      : [["all", "الكل"], ["hive", "الخلية"], ["frame", "براويز"]];
+    if (hiveEarly && !filters.some(([id]) => id === (this.photoSideFilter || "all"))) this.photoSideFilter = "all";
     let html = originalDetail.apply(this, arguments);
-    const hive = this.state.hives.find((item) => item.id === hiveId);
+    const hive = hiveEarly;
     if (!hive) return html;
+    html = html.replace(/(<div class="flex items-center gap-1">)([\s\S]*?)(<\/div>)/g, function (all, open, inner, close) {
+      if (inner.indexOf("photoSideFilter") < 0) return all;
+      const chosen = APP.photoSideFilter || "all";
+      return open + filters.map(([id, label]) => '<button type="button" onclick="APP.photoSideFilter=\'' + id + '\'; APP.render()" class="px-2 py-1 rounded-lg text-[10px] font-extrabold ' + (chosen === id ? "bg-emerald-800 text-white" : "bg-slate-100 text-slate-700") + '">' + label + "</button>").join("") + close;
+    });
     html = html.replace(/<button onclick="APP\.generateDemoPhotoForHive[\s\S]*?<\/button>/g, "");
     const quality = this.queenQuality(hive);
     const lines = (this.state.queenLine || []).filter((item) => item.hiveId === hive.id || item.otherId === hive.id).slice(0, 6);
     const panel =
-      '<div class="bg-white rounded-2xl border p-3 space-y-2"><div class="flex items-center justify-between"><h3 class="font-extrabold text-sm">الملكة والقوة</h3><span class="text-[11px] font-bold text-emerald-800">' + quality.label + " • " + quality.avg + "%</span></div>" +
-      '<p class="text-[11px] text-slate-500">القوة تُحسب من الفحوصات. علامة العاسلة تُدخل يدوياً.</p>' +
-      strengthBars(hive) +
+      '<div class="bg-white rounded-2xl border p-3 space-y-2"><div class="flex items-center justify-between"><h3 class="font-extrabold text-sm">الملكة والنسب</h3><span class="text-[11px] font-bold text-slate-500">' + quality.label + "</span></div>" +
+      '<p class="text-[11px] text-slate-500">لون الخلية أعلاه من آخر فحص فقط. المتوسط لا يغيّر اللون.</p>' +
       treatmentBanner(hive) +
       lines.map((item) => '<p class="text-[11px] text-slate-700">' + esc(item.date) + " • " + esc(item.kind) + " • " + esc(item.hiveCode) + (item.otherCode ? " → " + esc(item.otherCode) : "") + " " + esc(item.noteRole || item.notes || "") + "</p>").join("") +
       "</div>";
     html = html.replace("📜 سجل الفحوصات السابقة", panel + "<h3 class=\"font-extrabold text-sm text-slate-800\">📜 سجل الفحوصات السابقة");
-    html = html.replace(/<!--act:inspection:([^:]+):([^:-]+)-->/g, function (mark, insId, id) {
-      return mark + '<button type="button" onclick="APP.openInspectionEditor(\'' + id + "','" + insId + '\')" class="mt-1 text-[11px] font-extrabold text-sky-800">تعديل هذا الفحص أو تاريخه</button>';
-    });
+    const evalStart = html.indexOf("<!-- عدادات البراويز -->");
+    const evalMark = html.indexOf("الملكة</div></div>");
+    if (evalStart >= 0 && evalMark > evalStart) {
+      let evalEnd = evalMark + "الملكة</div></div>".length;
+      const closer = html.slice(evalEnd).match(/^\s*<\/div>/);
+      if (closer) evalEnd += closer[0].length;
+      html = html.slice(0, evalStart) + hiveEvaluationBlock(hive) + html.slice(evalEnd);
+    }
     const simple = !this.isAdmin();
     if (simple) {
       html = html.replace(/<button onclick="APP\.generateDemoPhotoForHive[\s\S]*?<\/button>/g, "");
     }
+    const rows = hive.inspections || [];
+    for (let index = 0; index < rows.length - 1; index += 1) {
+      const word = trendWord(rows[index], rows[index + 1]);
+      const badge = trendBadge(word);
+      if (!badge) continue;
+      const marker = "<!--act:inspection:" + rows[index + 1].id + ":" + hive.id + "-->";
+      const at = html.indexOf(marker);
+      const start = at >= 0 ? html.lastIndexOf('<div class="p-3 rounded-xl bg-slate-50 border border-slate-100 text-xs space-y-1">', at) : -1;
+      if (start >= 0) html = html.slice(0, start) + badge + html.slice(start);
+    }
     return html;
+  };
+
+  const VISUAL_TEXT = {
+    strength: { strong: "قوية", mid: "متوسطة", weak: "ضعيفة" },
+    brood: { great: "ممتازة", mid: "وسط", weak: "ضعيفة", none: "لا توجد" },
+    bees: { full: "كاملة", half: "نصف", low: "قليلة", none: "لا نحل" },
+    honey: { high: "كثير", mid: "متوسط", low: "قليل", none: "لا يوجد" },
+    pollen: { high: "جيد", mid: "قليل", none: "لا يوجد" },
+  };
+  const VISUAL_SCORE = {
+    strength: { strong: 90, mid: 68, weak: 40 },
+    brood: { great: 92, mid: 68, weak: 42, none: 18 },
+    bees: { full: 90, half: 62, low: 38, none: 12 },
+    honey: { high: 86, mid: 66, low: 44, none: 25 },
+    pollen: { high: 80, mid: 58, none: 30 },
+  };
+  const EVAL_KEYS = ["strength", "brood", "bees", "honey", "pollen"];
+
+  function faceOf(hive) {
+    const latest = (((hive && hive.inspections) || [])[0] || {}).visual || {};
+    const stored = (hive && hive.evaluation) || {};
+    const out = {};
+    EVAL_KEYS.forEach((key) => {
+      out[key] = latest[key] || stored[key] || "";
+    });
+    return out;
+  }
+
+  function evaluationOf(hive) {
+    return faceOf(hive);
+  }
+
+  function scoreOfEvaluation(ev) {
+    const parts = [];
+    EVAL_KEYS.forEach((key) => {
+      if (ev[key] && VISUAL_SCORE[key][ev[key]] != null) parts.push(VISUAL_SCORE[key][ev[key]]);
+    });
+    if (!parts.length) return null;
+    return Math.round(parts.reduce((sum, item) => sum + item, 0) / parts.length);
+  }
+
+  function projectEvaluation(hive, visual) {
+    const current = hive.evaluation || {};
+    const next = {};
+    EVAL_KEYS.forEach((key) => {
+      next[key] = (visual && visual[key]) || current[key] || "";
+    });
+    hive.evaluation = next;
+    if (next.strength === "strong") hive.score = 90;
+    else if (next.strength === "mid") hive.score = 68;
+    else if (next.strength === "weak") hive.score = 40;
+    else if (!(visual && visual.precise)) {
+      const score = scoreOfEvaluation(next);
+      if (score != null) hive.score = score;
+    }
+    const latest = (hive.inspections || [])[0];
+    if (latest && latest.score == null && hive.score != null) latest.score = hive.score;
+  }
+
+  function latestInspection(hive) {
+    return ((hive && hive.inspections) || [])[0] || null;
+  }
+
+  function frameCountOf(inspection, key) {
+    if (!inspection) return "";
+    const frames = (inspection.visual && inspection.visual.frames) || {};
+    if (frames[key] != null && frames[key] !== "") return frames[key];
+    const metric = { bees: inspection.framesBees, brood: inspection.framesBrood, honey: inspection.framesHoney, pollen: inspection.framesPollen }[key];
+    if (key !== "strength" && metric != null && metric !== "") return metric;
+    return "";
+  }
+
+  function levelPair(newer, older) {
+    const strengthRank = { weak: 1, mid: 2, strong: 3 };
+    const rank = (inspection) => {
+      const value = inspection && inspection.visual && inspection.visual.strength;
+      return strengthRank[value] || null;
+    };
+    const sum = (inspection) => {
+      if (!inspection) return null;
+      const values = ["bees", "brood", "honey", "pollen"].map((key) => frameCountOf(inspection, key)).filter((value) => value !== "").map(Number);
+      return values.length ? values.reduce((total, value) => total + value, 0) : null;
+    };
+    const score = (inspection) => (inspection && inspection.score != null && inspection.score !== "" ? Number(inspection.score) : null);
+    const leftRank = rank(newer);
+    const rightRank = rank(older);
+    if (leftRank != null && rightRank != null) return [leftRank, rightRank];
+    const leftSum = sum(newer);
+    const rightSum = sum(older);
+    if (leftSum != null && rightSum != null) return [leftSum, rightSum];
+    const leftScore = score(newer);
+    const rightScore = score(older);
+    if (leftScore != null && rightScore != null) return [leftScore, rightScore];
+    return null;
+  }
+
+  function trendWord(newer, older) {
+    if (!newer || !older) return "";
+    if (newer.id && newer.id === older.id) return "نفس مستواها";
+    const pair = levelPair(newer, older);
+    if (!pair) return "";
+    if (pair[0] > pair[1]) return "تطور";
+    if (pair[0] < pair[1]) return "تضعف";
+    return "نفس مستواها";
+  }
+
+  function trendBadge(word) {
+    if (!word) return "";
+    const color = word === "تطور" ? "#047857" : word === "تضعف" ? "#b91c1c" : "#b45309";
+    return '<div class="my-1 rounded-full px-3 py-1 text-center text-[11px] font-black text-white" style="background:' + color + '">' + word + "</div>";
+  }
+
+  function hiveEvaluationBlock(hive) {
+    const modern = hive.hiveCategory === "modern";
+    const inspection = latestInspection(hive);
+    const ev = faceOf(hive);
+    const tone = {
+      strong: "#047857", mid: "#d4a017", weak: "#b91c1c",
+      great: "#047857", full: "#047857", high: "#047857",
+      half: "#d4a017", low: "#ea580c", none: "#b91c1c",
+    };
+    const cards = [
+      ["strength", "قوة الخلية"],
+      ["brood", "الحضنة"],
+      ["bees", "تغطية النحل"],
+      ["honey", "العسل"],
+      ["pollen", "حبوب اللقاح"],
+    ].map(([key, title]) => {
+      const word = (VISUAL_TEXT[key] && VISUAL_TEXT[key][ev[key]]) || "";
+      const number = frameCountOf(inspection, key);
+      if (!word && number === "") return "";
+      const colored = !!(word && tone[ev[key]]);
+      const bg = colored ? tone[ev[key]] : "#f8fafc";
+      const color = colored ? "#ffffff" : "#0f172a";
+      const muted = colored ? "rgba(255,255,255,.86)" : "#64748b";
+      const amount = number === "" ? (modern ? "بدون عدد" : "") : esc(number) + (modern || key !== "strength" ? " براويز" : "");
+      return '<div class="rounded-2xl px-2 py-2 text-center" style="background:' + bg + ";color:" + color + '">' +
+        '<div class="text-[10px] font-extrabold" style="color:' + muted + '">' + title + "</div>" +
+        '<div class="text-base font-black leading-6">' + esc(word || "—") + "</div>" +
+        (amount ? '<div class="text-[11px] font-black">' + amount + "</div>" : "") +
+        "</div>";
+    }).join("");
+    const line = cards
+      ? '<div class="grid grid-cols-2 gap-2">' + cards + "</div>"
+      : '<p class="text-[11px] text-slate-400">لا تقييم بعد. آخر فحص هو الذي يلوّن الخلية.</p>';
+    return '<!-- عدادات البراويز --><p class="text-[11px] font-extrabold text-slate-500">تقييم الخلية من آخر فحص</p>' + line;
+  }
+
+  APP.hiveFace = function (hive, key) {
+    const ev = evaluationOf(hive);
+    const text = VISUAL_TEXT[key] && VISUAL_TEXT[key][ev[key]];
+    if (text) return text;
+    const value = key === "bees" ? hive.framesBees : key === "brood" ? hive.framesBrood : key === "honey" ? hive.framesHoney : hive.framesPollen;
+    return value == null || value === "" ? "—" : value;
+  };
+
+  APP.inspectionVisualLine = function (inspection) {
+    const visual = (inspection && inspection.visual) || {};
+    const names = { strength: "قوة الخلية", brood: "الحضنة", bees: "تغطية النحل", honey: "العسل", pollen: "حبوب اللقاح" };
+    const cards = EVAL_KEYS.map((key) => {
+      const word = visual[key] && VISUAL_TEXT[key][visual[key]];
+      const number = frameCountOf(inspection, key);
+      if (!word && number === "") return "";
+      return '<div class="rounded-xl bg-white border border-emerald-100 px-2 py-1">' +
+        '<div class="text-[10px] font-bold text-slate-500">' + names[key] + "</div>" +
+        '<div class="font-black text-emerald-900">' + esc(word || "—") + "</div>" +
+        (number === "" ? "" : '<div class="text-[10px] font-extrabold text-slate-700">' + esc(number) + " براويز</div>") +
+        "</div>";
+    }).join("");
+    if (!cards) return "";
+    return '<div class="grid grid-cols-2 gap-1">' + cards + "</div>";
+  };
+
+  APP.hiveStrengthWord = function (hive) {
+    const value = faceOf(hive).strength;
+    if (value && VISUAL_TEXT.strength[value]) return VISUAL_TEXT.strength[value];
+    if (hive && hive.score != null && hive.score !== "") return hive.score + "%";
+    return "لم تُفحص";
   };
 
   APP.openInspectionEditor = function (hiveId, insId) {
     this._editInspection = { hiveId, id: insId };
-    this.pushView({ name: "inspection_form", hiveId });
+    this.pushView({ name: "inspection_form", hiveId, inspectionId: insId });
   };
+
+  function editBanner(record) {
+    if (!record) return "";
+    const nowDate = today();
+    const nowTime = new Date().toTimeString().slice(0, 5);
+    return (
+      '<div class="rounded-2xl border-2 border-sky-400 bg-sky-50 p-3 space-y-2">' +
+      '<div class="text-sm font-black text-sky-950">تعديل فحص موجود — ليس فحصاً جديداً</div>' +
+      '<div class="grid grid-cols-2 gap-2">' +
+      '<div class="rounded-xl bg-white border border-slate-200 p-2"><div class="text-[10px] font-bold text-slate-500">تاريخ الفحص السابق</div><div class="text-sm font-black text-slate-900">' + esc(record.date || "—") + (record.time ? " • " + esc(record.time) : "") + "</div></div>" +
+      '<div class="rounded-xl bg-amber-100 border border-amber-300 p-2"><div class="text-[10px] font-bold text-amber-800">تاريخ التعديل</div><div class="text-sm font-black text-amber-950">' + esc(nowDate) + " • " + esc(nowTime) + "</div></div>" +
+      "</div>" +
+      (record.modifiedDate ? '<p class="text-[10px] font-bold text-slate-500">آخر حفظ للتعديل: ' + esc(record.modifiedDate) + (record.modifiedTime ? " " + esc(record.modifiedTime) : "") + (record.modifiedBy ? " • " + esc(record.modifiedBy) : "") + "</p>" : "") +
+      "</div>"
+    );
+  }
+
+  function sideLabel(side) {
+    if (side === "front") return "أمام";
+    if (side === "back") return "خلف";
+    if (side === "hive") return "الخلية";
+    return "براويز";
+  }
+
+  function photoTiles(hive, record) {
+    if (!hive || !record) return "";
+    const ids = [].concat(record.frontPhotoIds || [], record.backPhotoIds || [], record.photoIds || []);
+    const tiles = ids.map((id) => {
+      const photo = (hive.photos || []).find((item) => item.id === id);
+      if (!photo) return "";
+      const side = sideLabel(photo.side);
+      return '<div class="relative"><button type="button" onclick="APP.openInspectionPhoto(\'' + hive.id + "','" + id + '\')" class="block w-full aspect-square rounded-xl overflow-hidden border border-slate-200 bg-slate-100"><img src="' + (photo.dataUrl || "") + '" class="w-full h-full object-cover" alt="" /><span class="absolute bottom-1 right-1 bg-black/70 text-white text-[9px] px-1 rounded">' + side + '</span></button><button type="button" onclick="APP.deleteInspectionPhoto(\'' + hive.id + "','" + id + '\')" class="absolute top-1 left-1 z-10 bg-white/90 text-rose-700 text-[9px] font-extrabold px-1 rounded">حذف</button></div>';
+    }).join("");
+    return tiles ? '<div class="grid grid-cols-3 gap-2">' + tiles + "</div>" : "";
+  }
+
+  function nativeCameraButton(hiveId, side, label, color, mark) {
+    return '<label class="py-6 rounded-2xl text-center cursor-pointer text-white" style="background:' + color + '"><div class="text-3xl">' + mark + '</div><div class="text-sm font-extrabold mt-1">' + label + '</div><input type="file" accept="image/*" capture="environment" multiple data-side="' + side + '" class="hidden" onchange="APP.handleHivePhotoWebpLocalSave(event, \'' + hiveId + "')\" /></label>";
+  }
+
+  function photoLead(hive, record) {
+    if (!hive) return "";
+    const hint = '<p id="inspectionPhotoHint" class="text-[11px] font-bold text-sky-900">أول خطوة هي تصوير الجوال نفسه. تُحفظ الصور مع الفحص عند الضغط على حفظ.</p>';
+    const tiles = photoTiles(hive, record);
+    if (hive.hiveCategory === "traditional") {
+      return '<div class="rounded-2xl border border-amber-300 bg-amber-50 p-3 space-y-2"><div class="text-sm font-black text-amber-950">تصوير الخلية البلدية</div>' + hint +
+        '<div class="grid grid-cols-2 gap-2">' + nativeCameraButton(hive.id, "front", "أمام", "#0284c7", "▢") + nativeCameraButton(hive.id, "back", "خلف", "#d97706", "▣") + "</div>" + tiles + "</div>";
+    }
+    return '<div class="rounded-2xl border border-emerald-300 bg-emerald-50 p-3 space-y-2"><div class="text-sm font-black text-emerald-950">تصوير الخلية الحديثة</div>' + hint +
+      '<div class="grid grid-cols-2 gap-2">' + nativeCameraButton(hive.id, "hive", "الخلية", "#0284c7", "▢") + nativeCameraButton(hive.id, "frame", "براويز", "#047857", "▦") + "</div>" +
+      tiles + "</div>";
+  }
 
   const originalInspection = APP.renderInspectionFormView;
   APP.renderInspectionFormView = function (hiveId) {
     const html = originalInspection.apply(this, arguments);
-    const edit = this._editInspection && this._editInspection.hiveId === hiveId ? this._editInspection : null;
+    const topView = (this.viewStack || [])[this.viewStack.length - 1];
+    const stackedId = topView && topView.name === "inspection_form" && topView.hiveId === hiveId ? topView.inspectionId : "";
+    const edit = stackedId ? { hiveId, id: stackedId } : null;
     const hive = this.state.hives.find((item) => item.id === hiveId);
     const record = edit && hive ? (hive.inspections || []).find((item) => item.id === edit.id) : null;
+    if (record && record.audioDataUrl) this.recordedAudioUrl = record.audioDataUrl;
     const date = record?.date || today();
     const block =
       '<input id="insEditId" type="hidden" value="' + esc(record?.id || "") + '" />' +
-      '<label class="block text-[11px] font-bold text-slate-600">تاريخ الفحص</label>' +
-      '<input id="insDate" type="date" value="' + esc(date) + '" onchange="APP.guardInspectionPhotos()" class="w-full border rounded-xl p-2 text-xs font-bold mb-2" />';
+      '<label class="block text-[11px] font-bold text-slate-600">' + (record ? "تاريخ الفحص السابق يبقى كما هو" : "تاريخ الفحص ووقته") + "</label>" +
+      '<div class="grid grid-cols-2 gap-2 mb-2">' +
+      '<input id="insDate" type="date" value="' + esc(date) + '" class="w-full border rounded-xl p-2 text-xs font-bold" />' +
+      '<input id="insTime" type="time" value="' + esc(record?.time || new Date().toTimeString().slice(0, 5)) + '" class="w-full border rounded-xl p-2 text-xs font-bold" />' +
+      "</div>";
+    const last = hive && (hive.inspections || [])[0];
+    const prefill = !record && this.state.settings && this.state.settings.prefillLastInspection && last;
+    const source = record || (prefill ? last : null);
+    const visualOf = source && source.visual ? source.visual : {};
+    const pick = (key) => (visualOf[key] != null ? visualOf[key] : "");
+    const filled = (record && record.status ? record.status : hive && hive.status) !== "empty";
+    const preciseOn = !!(visualOf.precise || (record && [record.framesBees, record.framesBrood, record.framesHoney, record.framesPollen].some((value) => value != null && value !== "")));
     let next = html.replace(
       'class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center"',
-      'id="preciseFrameBox" class="hidden grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center"',
+      'id="preciseFrameBox" class="' + (preciseOn ? "" : "hidden ") + 'grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center"',
     );
-    const filled = (record && record.status ? record.status : hive && hive.status) !== "empty";
+    const framesOf = (visualOf && visualOf.frames) || {};
+    const metricOf = {
+      brood: source ? source.framesBrood : "",
+      bees: source ? source.framesBees : "",
+      honey: source ? source.framesHoney : "",
+      pollen: source ? source.framesPollen : "",
+    };
+    const shownFrame = (key) => {
+      if (!source) return "";
+      if (framesOf[key] != null && framesOf[key] !== "") return framesOf[key];
+      const metric = metricOf[key];
+      return metric == null || metric === "" ? "" : metric;
+    };
+    const withFrames = !!(hive && hive.hiveCategory === "modern");
+    const frameBox = (id, key) => (withFrames ? { id, value: shownFrame(key), unit: "برواز" } : null);
     const top =
       '<div class="flex gap-2">' +
       (lineAllowed("inspect_fill", "hive_inspect") ? '<button type="button" id="fillToggle" data-fill="' + (filled ? "active" : "empty") + '" onclick="APP.toggleHiveFill()" class="flex-1 py-4 rounded-2xl text-white font-black" style="background:' + (filled ? "#047857" : "#ea580c") + '">' + (filled ? "مليانة" : "فارغة") + "</button>" : '<input type="hidden" id="fillToggle" data-fill="' + (filled ? "active" : "empty") + '" />') +
-      (lineAllowed("inspect_precise", "hive_inspect") ? '<button type="button" id="preciseToggle" data-on="0" onclick="APP.togglePreciseInspect()" class="px-3 rounded-2xl bg-slate-900 text-white text-xs font-extrabold">تقييم دقيق</button>' : "") +
+      (lineAllowed("inspect_precise", "hive_inspect") ? '<button type="button" id="preciseToggle" data-on="' + (preciseOn ? "1" : "0") + '" onclick="APP.togglePreciseInspect()" class="px-3 rounded-2xl bg-slate-900 text-white text-xs font-extrabold">تقييم دقيق</button>' : "") +
       "</div>" +
       treatmentBanner(hive || {}) +
       '<input type="hidden" id="insStatus" value="' + (filled ? "active" : "empty") + '" />' +
-      (lineAllowed("inspect_strength", "hive_inspect") ? '<p class="text-[11px] font-extrabold text-slate-500">قوة الطائفة</p>' + visualChoices("visStrength", "mid", [
+      '<p class="text-[11px] text-slate-500">' + (prefill ? "يظهر آخر فحص. غيّر ما تغيّر فقط. الضغط على البطاقة نفسها يزيل الاختيار." : "الاختيارات فارغة. ما لا تختاره لا يُحسب مفحوصاً. يمكن الحفظ بصورة أو ملاحظة فقط.") + "</p>" +
+      (withFrames ? '<p class="text-[11px] font-bold text-emerald-800">التقييم السريع بالبطاقة، والرقم بجانبها عدد البراويز. مثال: متوسط 5 يعني خمسة براويز.</p>' : "") +
+      (lineAllowed("inspect_strength", "hive_inspect") ? '<p class="text-[11px] font-extrabold text-slate-500">قوة الطائفة</p>' + visualRow("visStrength", pick("strength"), [
         { value: "strong", title: "قوية", mark: "●", bg: "#047857" },
         { value: "mid", title: "متوسطة", mark: "▲", bg: "#d4a017" },
         { value: "weak", title: "ضعيفة", mark: "■", bg: "#b91c1c" },
-      ], 3) : "") +
-      (lineAllowed("inspect_brood", "hive_inspect") ? '<p class="text-[11px] font-extrabold text-slate-500">الحضنة</p>' + visualChoices("visBrood", "mid", [
+      ], 3, frameBox("visStrengthCount", "strength")) : "") +
+      (lineAllowed("inspect_brood", "hive_inspect") ? '<p class="text-[11px] font-extrabold text-slate-500">الحضنة</p>' + visualRow("visBrood", pick("brood"), [
         { value: "great", title: "ممتازة", mark: "●", bg: "#047857" },
         { value: "mid", title: "وسط", mark: "▲", bg: "#d4a017" },
         { value: "weak", title: "ضعيفة", mark: "◆", bg: "#ea580c" },
         { value: "none", title: "لا توجد", mark: "○", bg: "#b91c1c" },
-      ], 4) : "") +
-      (lineAllowed("inspect_bees", "hive_inspect") ? '<p class="text-[11px] font-extrabold text-slate-500">تغطية النحل</p>' + visualChoices("visBees", "half", [
+      ], 4, frameBox("visBroodCount", "brood")) : "") +
+      (lineAllowed("inspect_bees", "hive_inspect") ? '<p class="text-[11px] font-extrabold text-slate-500">تغطية النحل</p>' + visualRow("visBees", pick("bees"), [
         { value: "full", title: "كاملة", mark: "●", bg: "#047857" },
         { value: "half", title: "نصف", mark: "◐", bg: "#d4a017" },
         { value: "low", title: "قليلة", mark: "◦", bg: "#ea580c" },
         { value: "none", title: "لا نحل", mark: "○", bg: "#b91c1c" },
-      ], 4) : "") +
-      (lineAllowed("inspect_honey", "hive_inspect") ? '<p class="text-[11px] font-extrabold text-slate-500">العسل</p>' + visualChoices("visHoney", "mid", [
+      ], 4, frameBox("visBeesCount", "bees")) : "") +
+      (lineAllowed("inspect_honey", "hive_inspect") ? '<p class="text-[11px] font-extrabold text-slate-500">العسل</p>' + visualRow("visHoney", pick("honey"), [
         { value: "high", title: "كثير", mark: "●", bg: "#047857" },
         { value: "mid", title: "متوسط", mark: "▲", bg: "#d4a017" },
         { value: "low", title: "قليل", mark: "◆", bg: "#ea580c" },
         { value: "none", title: "لا يوجد", mark: "○", bg: "#0369a1" },
-      ], 4) : "") +
-      (lineAllowed("inspect_pollen", "hive_inspect") ? '<p class="text-[11px] font-extrabold text-slate-500">حبوب اللقاح</p>' + visualChoices("visPollen", "mid", [
+      ], 4, frameBox("visHoneyCount", "honey")) : "") +
+      (lineAllowed("inspect_pollen", "hive_inspect") ? '<p class="text-[11px] font-extrabold text-slate-500">حبوب اللقاح</p>' + visualRow("visPollen", pick("pollen"), [
         { value: "high", title: "جيد", mark: "●", bg: "#047857" },
         { value: "mid", title: "قليل", mark: "▲", bg: "#d4a017" },
         { value: "none", title: "لا يوجد", mark: "○", bg: "#b91c1c" },
-      ], 3) : "");
-    next = next.replace('<div id="preciseFrameBox"', block + top + '<div id="preciseFrameBox"');
+      ], 3, frameBox("visPollenCount", "pollen")) : "");
+    next = next.replace('<div id="preciseFrameBox"', top + '<div id="preciseFrameBox"');
+    const lead = editBanner(record) + block + photoLead(hive, record);
+    if (!next.replace(/(<button type="button" onclick="APP\.triggerBack\(\)"[\s\S]*?<\/button>\s*<\/div>)/, "$1" + lead).includes("insEditId") && next.indexOf("insEditId") < 0) {
+      next = next.replace('<button type="button" onclick="APP.saveInspectionForm', lead + '<button type="button" onclick="APP.saveInspectionForm');
+    } else {
+      next = next.replace(/(<button type="button" onclick="APP\.triggerBack\(\)"[\s\S]*?<\/button>\s*<\/div>)/, "$1" + lead);
+    }
+    if (record) {
+      next = next.replace(/<h2 class="text-xl font-black text-slate-900">[\s\S]*?<\/h2>/, '<h2 class="text-xl font-black text-slate-900">تعديل فحص الخلية ' + esc(hive.code) + "</h2>");
+      next = next.replace("💾 حفظ الفحص واعتماد الإشارة الضوئية والمهام", "💾 حفظ التعديل مع بقاء تاريخ الفحص");
+    }
+    next = next.replace(/<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-2"><div class="text-xs font-extrabold text-amber-950">صور الخلية البلدية[\s\S]*?<\/label><\/div><\/div>/, "");
+    next = next.replace(/<!--perm:inspect_photo-->[\s\S]*?<!--\/perm:inspect_photo-->/, "");
     next = next.replace(/<div class="grid grid-cols-2 gap-3">[\s\S]*?<!--\/perm:inspect_queen-->\s*<\/div>/, "");
-    next = next.replace("<!--perm:inspect_photo-->", '<div data-inspection-photos><!--perm:inspect_photo-->').replace("<!--/perm:inspect_photo-->", "<!--/perm:inspect_photo--></div>");
-    next = next.replace(
-      '<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-2">',
-      '<div data-inspection-photos class="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-2">',
-    );
-    if (!this.isAdmin() && record) next = stripInspectionPhotos(next);
+    next = next.replace(/<div data-kind-panel="1"[\s\S]*?<!--\/kind-panel-->/, "");
+    if (next.indexOf("visStrength") < 0) {
+      next = next.replace(
+        '<button type="button" onclick="APP.saveInspectionForm',
+        top + '<button type="button" onclick="APP.saveInspectionForm',
+      );
+    }
     next = next.replace(/<!--perm:inspect_varroa-->[\s\S]*?<!--\/perm:inspect_varroa-->/, "");
     if (record) {
       setTimeout(function () {
@@ -667,12 +978,65 @@
         set("insFramesPollen", record.framesPollen);
         set("insNotes", record.notes || "");
         if (record.queenStatus) set("insQueenStatus", record.queenStatus);
-        APP.guardInspectionPhotos();
+        if (record.audioDataUrl) {
+          APP.recordedAudioUrl = record.audioDataUrl;
+          const box = document.getElementById("audioPreviewBox");
+          if (box) {
+            box.classList.remove("hidden");
+            box.innerHTML = '<audio controls src="' + record.audioDataUrl + '" class="w-full"></audio>';
+          }
+        }
+        const visual = record.visual || {};
+        ["visStrength", "visBrood", "visBees", "visHoney", "visPollen"].forEach((id) => {
+          const key = id.replace("vis", "").toLowerCase();
+          const value = visual[key] || visual[id.replace("vis", "").charAt(0).toLowerCase() + id.slice(4)];
+          if (value) set(id, value);
+        });
+        if (visual.strength) set("visStrength", visual.strength);
+        if (visual.brood) set("visBrood", visual.brood);
+        if (visual.bees) set("visBees", visual.bees);
+        if (visual.honey) set("visHoney", visual.honey);
+        if (visual.pollen) set("visPollen", visual.pollen);
+        const frames = visual.frames || {};
+        set("visStrengthCount", frames.strength);
+        set("visBroodCount", frames.brood != null && frames.brood !== "" ? frames.brood : record.framesBrood);
+        set("visBeesCount", frames.bees != null && frames.bees !== "" ? frames.bees : record.framesBees);
+        set("visHoneyCount", frames.honey != null && frames.honey !== "" ? frames.honey : record.framesHoney);
+        set("visPollenCount", frames.pollen != null && frames.pollen !== "" ? frames.pollen : record.framesPollen);
       }, 0);
-    } else if (!this.isAdmin()) {
-      setTimeout(function () { APP.guardInspectionPhotos(); }, 0);
     }
     return next;
+  };
+
+  function editMediaBlock(hive, record) {
+    const ids = [].concat(record.frontPhotoIds || [], record.backPhotoIds || [], record.photoIds || []);
+    const tiles = ids.map((id) => {
+      const photo = (hive.photos || []).find((item) => item.id === id);
+      if (!photo) return "";
+      const side = sideLabel(photo.side);
+      return '<div class="relative"><button type="button" onclick="APP.openInspectionPhoto(\'' + hive.id + "','" + id + '\')" class="block w-full aspect-square rounded-xl overflow-hidden border border-slate-200 bg-slate-100"><img src="' + (photo.dataUrl || "") + '" class="w-full h-full object-cover" alt="" /><span class="absolute bottom-1 right-1 bg-black/70 text-white text-[9px] px-1 rounded">' + side + '</span></button><button type="button" onclick="APP.deleteInspectionPhoto(\'' + hive.id + "','" + id + '\')" class="absolute top-1 left-1 z-10 bg-white/90 text-rose-700 text-[9px] font-extrabold px-1 rounded">حذف</button></div>';
+    }).join("");
+    const add = (side, label, color) => '<label class="py-3 rounded-xl text-white text-center text-[11px] font-extrabold cursor-pointer" style="background:' + color + '">' + label + '<input type="file" accept="image/*" capture="environment" class="hidden" data-side="' + side + '" onchange="APP.handleHivePhotoWebpLocalSave(event, \'' + hive.id + '\')" /></label>';
+    const shots = hive.hiveCategory === "traditional"
+      ? add("front", "صورة أمام", "#0284c7") + add("back", "صورة خلف", "#d97706")
+      : add("hive", "صورة الخلية", "#0284c7") + add("frame", "براويز", "#047857");
+    return '<div class="rounded-2xl border border-sky-200 bg-sky-50 p-3 space-y-2 mb-2"><div class="text-xs font-extrabold text-sky-950">صوت وصور هذا الفحص</div>' +
+      (record.audioDataUrl ? '<audio controls src="' + record.audioDataUrl + '" class="w-full"></audio><p class="text-[10px] text-slate-500">التسجيل الجديد من زر التسجيل يستبدل هذا الصوت عند الحفظ.</p>' : '<p class="text-[11px] text-slate-600">لا يوجد صوت. استخدم زر التسجيل داخل الفحص.</p>') +
+      '<div class="grid grid-cols-3 gap-2">' + tiles + "</div>" +
+      '<div class="grid grid-cols-2 gap-2">' + shots + "</div></div>";
+  }
+
+  APP.deleteInspectionPhoto = function (hiveId, photoId) {
+    const hive = this.state.hives.find((item) => item.id === hiveId);
+    if (!hive) return;
+    hive.photos = (hive.photos || []).filter((photo) => photo.id !== photoId);
+    (hive.inspections || []).forEach((inspection) => {
+      ["photoIds", "frontPhotoIds", "backPhotoIds"].forEach((key) => {
+        if (Array.isArray(inspection[key])) inspection[key] = inspection[key].filter((id) => id !== photoId);
+      });
+    });
+    this.saveState();
+    this.render();
   };
 
   function stripInspectionPhotos(html) {
@@ -681,25 +1045,7 @@
       .replace(/<div data-inspection-photos class="p-3 rounded-xl bg-amber-50[\s\S]*?<\/label><\/div><\/div>/g, "");
   }
 
-  APP.guardInspectionPhotos = function () {
-    if (this.isAdmin()) return;
-    const editing = !!document.getElementById("insEditId")?.value;
-    const chosen = document.getElementById("insDate")?.value || "";
-    const hide = editing || (chosen && chosen !== today());
-    document.querySelectorAll("[data-inspection-photos]").forEach((node) => {
-      node.style.display = hide ? "none" : "";
-    });
-    let note = document.getElementById("oldPhotoNote");
-    if (hide) {
-      if (!note) {
-        note = document.createElement("p");
-        note.id = "oldPhotoNote";
-        note.className = "text-[11px] font-bold text-slate-500";
-        note.textContent = "إضافة الصور عند تعديل الفحص أو الفحص القديم للمدير فقط.";
-        document.getElementById("insDate")?.insertAdjacentElement("afterend", note);
-      }
-    } else if (note) note.remove();
-  };
+  APP.guardInspectionPhotos = function () {};
 
   APP.toggleHiveFill = function () {
     const button = document.getElementById("fillToggle");
@@ -724,21 +1070,23 @@
   };
 
   APP.syncVisualFrames = function () {
-    const precise = document.getElementById("preciseToggle")?.getAttribute("data-on") === "1";
-    if (precise) return;
-    const read = (id) => document.getElementById(id)?.value || "";
-    const bees = { full: 8, half: 5, low: 2, none: 0 };
-    const brood = { great: 6, mid: 3, weak: 1, none: 0 };
-    const honey = { high: 4, mid: 2, low: 1, none: 0 };
-    const pollen = { high: 2, mid: 1, none: 0 };
-    const set = (id, value) => {
-      const node = document.getElementById(id);
-      if (node) node.value = String(value);
+    const copy = (from, to) => {
+      const source = document.getElementById(from);
+      const target = document.getElementById(to);
+      if (!source || !target) return;
+      const raw = String(source.value ?? "").trim();
+      if (raw !== "") target.value = raw;
     };
-    set("insFramesBees", bees[read("visBees")] ?? 4);
-    set("insFramesBrood", brood[read("visBrood")] ?? 2);
-    set("insFramesHoney", honey[read("visHoney")] ?? 1);
-    set("insFramesPollen", pollen[read("visPollen")] ?? 0);
+    copy("visBroodCount", "insFramesBrood");
+    copy("visHoneyCount", "insFramesHoney");
+    copy("visPollenCount", "insFramesPollen");
+    copy("visBeesCount", "insFramesBees");
+    const bees = document.getElementById("visBeesCount");
+    const strength = document.getElementById("visStrengthCount");
+    const target = document.getElementById("insFramesBees");
+    if (target && strength && String(strength.value ?? "").trim() !== "" && (!bees || String(bees.value ?? "").trim() === "")) {
+      target.value = String(strength.value).trim();
+    }
   };
 
   APP.sendThanksCard = function (kind, id) {
@@ -835,13 +1183,31 @@
   const originalSave = APP.saveInspectionForm;
   APP.saveInspectionForm = function (hiveId) {
     const hive = this.state.hives.find((item) => item.id === hiveId);
-    const before = hive ? { framesBees: hive.framesBees, framesBrood: hive.framesBrood, framesHoney: hive.framesHoney, framesPollen: hive.framesPollen, status: hive.status, score: hive.score, notes: hive.notes, lastVarroaTreatment: hive.lastVarroaTreatment, lastVarroaDate: hive.lastVarroaDate } : null;
-    const editId = document.getElementById("insEditId")?.value || "";
+    const before = hive ? { framesBees: hive.framesBees, framesBrood: hive.framesBrood, framesHoney: hive.framesHoney, framesPollen: hive.framesPollen, status: hive.status, score: hive.score, notes: hive.notes, lastVarroaTreatment: hive.lastVarroaTreatment, lastVarroaDate: hive.lastVarroaDate, evaluation: hive.evaluation ? Object.assign({}, hive.evaluation) : null } : null;
+    const topView = (this.viewStack || [])[this.viewStack.length - 1];
+    const stackedId = topView && topView.name === "inspection_form" && topView.hiveId === hiveId ? topView.inspectionId || "" : "";
+    const remembered = this._editInspection && this._editInspection.hiveId === hiveId ? this._editInspection.id : "";
+    const editId = document.getElementById("insEditId")?.value || stackedId || remembered || "";
     const chosen = document.getElementById("insDate")?.value || "";
+    const clock = document.getElementById("insTime")?.value || "";
     if (!this.isAdmin() && (editId || (chosen && chosen !== today()))) {
       this._pendingInspectionPhotos = (this._pendingInspectionPhotos || []).filter((item) => item.hiveId !== hiveId);
     }
     if (typeof this.syncVisualFrames === "function") this.syncVisualFrames();
+    const precise = document.getElementById("preciseToggle")?.getAttribute("data-on") === "1";
+    if (!editId && !precise) {
+      const pairs = [["visBees", "insFramesBees"], ["visBrood", "insFramesBrood"], ["visHoney", "insFramesHoney"], ["visPollen", "insFramesPollen"]];
+      pairs.forEach(([vis, ins]) => {
+        const chosen = document.getElementById(vis)?.value || "";
+        const node = document.getElementById(ins);
+        if (node && !chosen) node.value = "";
+      });
+    }
+    const readCount = (id) => {
+      const node = document.getElementById(id);
+      if (!node) return "";
+      return String(node.value ?? "").trim();
+    };
     const visual = {
       precise: document.getElementById("preciseToggle")?.getAttribute("data-on") === "1",
       strength: document.getElementById("visStrength")?.value || "",
@@ -849,28 +1215,68 @@
       bees: document.getElementById("visBees")?.value || "",
       honey: document.getElementById("visHoney")?.value || "",
       pollen: document.getElementById("visPollen")?.value || "",
+      frames: {
+        strength: readCount("visStrengthCount"),
+        brood: readCount("visBroodCount"),
+        bees: readCount("visBeesCount"),
+        honey: readCount("visHoneyCount"),
+        pollen: readCount("visPollenCount"),
+      },
     };
+    if (Object.values(visual.frames).some((value) => value !== "")) visual.precise = true;
     const ok = originalSave.apply(this, arguments);
     if (!ok || !hive) return ok;
     const created = (hive.inspections || [])[0];
     if (created) created.visual = visual;
+    const old = editId ? (hive.inspections || []).find((item) => item.id === editId) : null;
     if (created && chosen) created.date = chosen;
+    else if (created && old) created.date = old.date;
+    if (created && clock) created.time = clock;
+    else if (created && old && old.time) created.time = old.time;
     if (editId && created && created.id !== editId) {
+      if (old && old !== created) {
+        created.createdById = old.createdById;
+        created.createdByName = old.createdByName;
+        created.createdAt = old.createdAt;
+        const mergeIds = (left, right) => Array.from(new Set([].concat(left || [], right || []).filter(Boolean)));
+        created.frontPhotoIds = mergeIds(old.frontPhotoIds, created.frontPhotoIds);
+        created.backPhotoIds = mergeIds(old.backPhotoIds, created.backPhotoIds);
+        created.photoIds = mergeIds(old.photoIds, created.photoIds);
+        if (!created.audioDataUrl && old.audioDataUrl) created.audioDataUrl = old.audioDataUrl;
+        created.revisions = (old.revisions || []).slice();
+      }
+      const modifiedDate = today();
+      const modifiedTime = new Date().toTimeString().slice(0, 5);
+      const modifiedBy = (this.getCurrentUser && this.getCurrentUser() && this.getCurrentUser().name) || "";
+      created.modifiedDate = modifiedDate;
+      created.modifiedTime = modifiedTime;
+      created.modifiedAt = new Date().toISOString();
+      created.modifiedBy = modifiedBy;
+      created.revisions = (created.revisions || []).concat([{ at: created.modifiedAt, date: modifiedDate, time: modifiedTime, by: modifiedBy }]);
       const oldAt = hive.inspections.findIndex((item) => item.id === editId);
       created.id = editId;
       if (oldAt > 0) hive.inspections.splice(oldAt, 1);
+      const activity = this.state.activity || [];
+      if (activity[0] && activity[0].action === "create" && activity[0].kind === "inspection") activity.shift();
+      if (typeof this.logActivity === "function") this.logActivity({ action: "edit", kind: "inspection", targetId: editId, summary: "تعديل فحص " + hive.code, detail: "تاريخ الفحص " + (created.date || "") + " • عُدّل " + modifiedDate + " " + modifiedTime });
     }
-    hive.inspections.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
-    if (before && hive.inspections[0] && created && hive.inspections[0].id !== created.id) Object.assign(hive, before);
+    hive.inspections.sort((a, b) => (String(b.date || "") + " " + String(b.time || "")).localeCompare(String(a.date || "") + " " + String(a.time || "")));
+    const latest = hive.inspections[0];
+    if (before && latest && created && latest.id !== created.id) Object.assign(hive, before);
+    if (latest) projectEvaluation(hive, latest.id === created.id ? visual : (latest.visual || {}));
     this._editInspection = null;
     this.saveState();
+    if (editId) {
+      this.render();
+      this.toast("تم تعديل الفحص. بقي تاريخ الفحص السابق، وسُجّل تاريخ التعديل في الأعلى");
+    }
     return ok;
   };
 
   function imagePayload(photo) {
     const match = String(photo.dataUrl || "").match(/^data:([^;]+);base64,(.+)$/);
     if (!match) return null;
-    return { mime: match[1], data: match[2].slice(0, 500000) };
+    return { mime: match[1], data: match[2].slice(0, 900000) };
   }
 
   APP.analyzeRealHivePhotos = async function (hiveId, side) {
@@ -881,6 +1287,9 @@
       if (side === "back") return photo.side === "back";
       return true;
     }).slice(0, 4);
+    for (let i = 0; i < photos.length; i += 1) {
+      if (!photos[i].dataUrl && photos[i].mediaId && typeof this.hydratePhotos === "function") await this.hydratePhotos();
+    }
     const images = photos.map(imagePayload).filter(Boolean);
     const box = document.getElementById("hiveVisionBox");
     if (!images.length) {
@@ -927,10 +1336,12 @@
         const caps = track?.getCapabilities?.() || {};
         let hardware = 1;
         if (track && caps.zoom) {
-          hardware = Math.max(Number(caps.zoom.min) || 1, Math.min(3, Number(caps.zoom.max) || 3));
+          const wanted = Number(this._inspectZoom) || 3;
+          hardware = Math.max(Number(caps.zoom.min) || 1, Math.min(wanted, Number(caps.zoom.max) || wanted));
           track.applyConstraints({ advanced: [{ zoom: hardware }] }).catch(() => {});
         }
-        if (video) video.style.transform = "scale(" + Math.max(1, 3 / hardware) + ")";
+        if (typeof this.setInspectionCameraZoom === "function") this.setInspectionCameraZoom(this._inspectZoom || 3);
+        else if (video) video.style.transform = "scale(" + Math.max(1, 3 / hardware) + ")";
       };
       setTimeout(apply, 400);
     };
@@ -1025,4 +1436,215 @@
       return result;
     };
   }
+
+  function photoMatches(photo, filter) {
+    if (filter === "front") return photo.side === "front";
+    if (filter === "back") return photo.side === "back";
+    if (filter === "hive") return photo.side === "hive";
+    if (filter === "frame") return photo.side === "frame" || (!photo.side && photo.kind !== "entrance");
+    return true;
+  }
+
+  function inspectionOfPhoto(hive, photo) {
+    const rows = hive.inspections || [];
+    return rows.find((item) => ["frontPhotoIds", "backPhotoIds", "photoIds"].some((key) => (item[key] || []).includes(photo.id)))
+      || rows.find((item) => item.date && item.date === photo.date)
+      || null;
+  }
+
+  function toneColor(key, value) {
+    const score = value && VISUAL_SCORE[key] ? VISUAL_SCORE[key][value] : null;
+    if (score == null) return "#e2e8f0";
+    if (score >= 80) return "#4ade80";
+    if (score >= 55) return "#fdba74";
+    return "#fca5a5";
+  }
+
+  function inspectionBrief(inspection) {
+    if (!inspection) return "";
+    const visual = inspection.visual || {};
+    const short = { strength: "قوة", brood: "حضنة", bees: "نحل", honey: "عسل", pollen: "لقاح" };
+    return EVAL_KEYS.map((key) => {
+      const word = visual[key] && VISUAL_TEXT[key][visual[key]];
+      const number = frameCountOf(inspection, key);
+      if (!word && number === "") return "";
+      const text = short[key] + " " + (word || "").trim() + (number === "" ? "" : " " + number);
+      return '<span style="color:' + toneColor(key, visual[key]) + '">' + esc(text) + "</span>";
+    }).filter(Boolean).join('<span style="color:rgba(255,255,255,.45)"> • </span>');
+  }
+
+  APP.openPhotoTimelineViewer = function (hiveId, startIndex) {
+    const hive = (this.state.hives || []).find((item) => item.id === hiveId);
+    const photo = hive && (hive.photos || [])[Math.max(0, startIndex || 0)];
+    if (photo) this.openInspectionPhoto(hiveId, photo.id);
+  };
+
+  APP.openInspectionPhoto = function (hiveId, photoId) {
+    const hive = this.state.hives.find((item) => item.id === hiveId);
+    if (!hive) return;
+    const opened = (hive.photos || []).find((item) => item.id === photoId);
+    let filter = this.photoSideFilter || "all";
+    if (opened && !photoMatches(opened, filter)) {
+      filter = opened.side === "front" || opened.side === "back" || opened.side === "hive" ? opened.side : "frame";
+    }
+    const list = (hive.photos || [])
+      .filter((photo) => photoMatches(photo, filter))
+      .slice()
+      .sort((a, b) => (String(b.date || "") + " " + String(b.time || "")).localeCompare(String(a.date || "") + " " + String(a.time || "")));
+    const index = Math.max(0, list.findIndex((photo) => photo.id === photoId));
+    const photo = list[index];
+    if (!photo) return;
+    const newer = list[index - 1];
+    const older = list[index + 1];
+    const currentInspection = inspectionOfPhoto(hive, photo);
+    const olderInspection = older ? inspectionOfPhoto(hive, older) : null;
+    const word = older ? trendWord(currentInspection || photo, olderInspection || older) : "";
+    const side = sideLabel(photo.side);
+    const brief = inspectionBrief(currentInspection);
+    const trendColor = word === "تطور" ? "#34d399" : word === "تضعف" ? "#fb7185" : "#fbbf24";
+    const modal = document.getElementById("modalContainer");
+    modal.style.padding = "0";
+    modal.style.alignItems = "stretch";
+    modal.style.justifyContent = "stretch";
+    modal.innerHTML =
+      '<div style="position:fixed;inset:0;z-index:80;width:100vw;height:100dvh;background:#000;color:#fff;display:flex;flex-direction:column">' +
+      '<div style="flex:0 0 auto;max-height:5.6rem;padding:4px 8px;display:flex;gap:8px;align-items:flex-start">' +
+      '<div style="min-width:0;flex:1;font-size:12px;font-weight:700;line-height:1.35">' +
+      '<p>' + esc([hive.code, side, (photo.date || "") + (photo.time ? " " + photo.time : "")].filter(Boolean).join(" • ")) + "</p>" +
+      (brief || word ? '<p style="font-weight:800">' + brief + (word ? (brief ? ' <span style="color:rgba(255,255,255,.45)">•</span> ' : "") + '<span style="color:' + trendColor + '">' + esc(word) + "</span>" : "") + "</p>" : "") +
+      "</div>" +
+      '<button type="button" onclick="APP.forceCloseModal()" style="width:32px;height:32px;border-radius:999px;background:rgba(255,255,255,.15);font-weight:700;flex:0 0 auto">✕</button></div>' +
+      '<div style="position:relative;flex:1 1 auto;min-height:0">' +
+      (newer ? '<button type="button" onclick="APP.openInspectionPhoto(\'' + hiveId + "','" + newer.id + '\')" style="position:absolute;left:4px;top:50%;transform:translateY(-50%);z-index:10;width:40px;height:56px;border-radius:12px;background:rgba(0,0,0,.35);font-weight:900;font-size:24px">‹</button>' : "") +
+      (older ? '<button type="button" onclick="APP.openInspectionPhoto(\'' + hiveId + "','" + older.id + '\')" style="position:absolute;right:4px;top:50%;transform:translateY(-50%);z-index:10;width:40px;height:56px;border-radius:12px;background:rgba(0,0,0,.35);font-weight:900;font-size:24px">›</button>' : "") +
+      '<div id="photoStage" style="position:absolute;inset:0;overflow:hidden;touch-action:none">' +
+      '<img id="photoZoom" src="' + (photo.dataUrl || "") + '" alt="" draggable="false" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform-origin:center center;touch-action:none" />' +
+      "</div></div></div>";
+    modal.classList.remove("hidden");
+    const goNewer = newer ? newer.id : "";
+    const goOlder = older ? older.id : "";
+    setTimeout(function () {
+      const stage = document.getElementById("photoStage");
+      const image = document.getElementById("photoZoom");
+      if (!stage || !image) return;
+      let scale = 1;
+      let x = 0;
+      let y = 0;
+      let pointers = new Map();
+      let startDist = 0;
+      let startScale = 1;
+      let originX = 0;
+      let originY = 0;
+      let panX = 0;
+      let panY = 0;
+      let lastTap = 0;
+      const paint = () => { image.style.transform = "translate(" + x + "px," + y + "px) scale(" + scale + ")"; };
+      stage.addEventListener("pointerdown", function (event) {
+        stage.setPointerCapture(event.pointerId);
+        pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        if (pointers.size === 1) {
+          panX = event.clientX;
+          panY = event.clientY;
+          originX = x;
+          originY = y;
+        }
+        if (pointers.size === 2) {
+          const pair = Array.from(pointers.values());
+          startDist = Math.hypot(pair[0].x - pair[1].x, pair[0].y - pair[1].y) || 1;
+          startScale = scale;
+        }
+      });
+      stage.addEventListener("pointermove", function (event) {
+        if (!pointers.has(event.pointerId)) return;
+        pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        if (pointers.size >= 2) {
+          const pair = Array.from(pointers.values());
+          const dist = Math.hypot(pair[0].x - pair[1].x, pair[0].y - pair[1].y) || 1;
+          scale = Math.min(6, Math.max(1, startScale * (dist / startDist)));
+          paint();
+        } else if (scale > 1) {
+          x = originX + (event.clientX - panX);
+          y = originY + (event.clientY - panY);
+          paint();
+        }
+      });
+      const finish = function (event) {
+        const start = pointers.get(event.pointerId);
+        pointers.delete(event.pointerId);
+        if (!start || pointers.size) return;
+        const dx = event.clientX - start.x;
+        const dy = event.clientY - start.y;
+        if (Math.abs(dx) < 12 && Math.abs(dy) < 12) {
+          const now = Date.now();
+          if (now - lastTap < 280) {
+            scale = scale > 1 ? 1 : 2.5;
+            x = 0;
+            y = 0;
+            paint();
+            lastTap = 0;
+          } else lastTap = now;
+          return;
+        }
+        if (scale > 1) return;
+        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
+          const target = dx < 0 ? goOlder : goNewer;
+          if (target) APP.openInspectionPhoto(hiveId, target);
+        }
+      };
+      stage.addEventListener("pointerup", finish);
+      stage.addEventListener("pointercancel", finish);
+    }, 0);
+  };
+
+  function hideMarked(html) {
+    const keys = ["view_home_summary", "view_home_varroa", "view_home_actions", "view_home_messages", "view_hives_search", "view_hives_tools", "view_tasks_create", "view_tasks_list", "view_messages_compose", "view_messages_send", "view_messages_list"];
+    keys.forEach((key) => {
+      if (typeof APP.canSee === "function" && APP.canSee(key)) return;
+      const name = key.slice(5);
+      html = html.replace(new RegExp("<!--view:" + name + "-->[\\s\\S]*?<!--/view:" + name + "-->", "g"), "");
+    });
+    if (typeof APP.canSee === "function" && !APP.canSee("view_home_follow")) {
+      html = html.replace(/<button type="button" onclick="APP\.pushView\(\{name:'daily_follow'\}\)"[\s\S]*?<\/button>/, "");
+    }
+    return html;
+  }
+
+  ["renderHomeTab", "renderHivesTab", "renderTasksTab", "renderMessagesTab"].forEach((name) => {
+    const original = APP[name];
+    if (typeof original !== "function") return;
+    APP[name] = function () {
+      return hideMarked(original.apply(this, arguments));
+    };
+  });
+
+  APP.renderDailyFollow = function () {
+    const span = this.followSpan || "today";
+    const seen = this.followSeen === "missed" ? "missed" : "done";
+    const days = Math.max(1, Number(this.followDays) || 90);
+    const end = new Date().toISOString().slice(0, 10);
+    const startDate = new Date();
+    if (span === "week") startDate.setDate(startDate.getDate() - 6);
+    else if (span === "month") startDate.setDate(1);
+    else if (span === "half") startDate.setDate(startDate.getDate() - 182);
+    else if (span === "custom") startDate.setDate(startDate.getDate() - (days - 1));
+    const start = span === "today" ? end : startDate.toISOString().slice(0, 10);
+    const long = span === "month" || span === "half" || span === "custom";
+    const rows = this.getAccessibleHives().map((hive) => {
+      const hits = (hive.inspections || []).filter((item) => item.date && item.date >= start && item.date <= end);
+      const latest = hits.slice().sort((a, b) => (String(b.date || "") + " " + String(b.time || "")).localeCompare(String(a.date || "") + " " + String(a.time || "")))[0];
+      return { hive, hits, latest };
+    }).filter((row) => (seen === "missed" ? row.hits.length === 0 : row.hits.length > 0));
+    rows.sort((a, b) => {
+      if (seen === "done") return (String((b.latest || {}).date || "") + " " + String((b.latest || {}).time || "")).localeCompare(String((a.latest || {}).date || "") + " " + String((a.latest || {}).time || ""));
+      return String(a.hive.code || "").localeCompare(String(b.hive.code || ""), "ar");
+    });
+    const chip = (id, label) => '<button type="button" onclick="APP.followSpan=\'' + id + '\'; APP.render()" class="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold shrink-0 ' + (span === id ? "bg-emerald-800 text-white" : "bg-white border") + '">' + label + "</button>";
+    const mode = (id, label) => '<button type="button" onclick="APP.followSeen=\'' + id + '\'; APP.render()" class="flex-1 py-2 rounded-xl text-xs font-extrabold ' + (seen === id ? "bg-slate-900 text-white" : "bg-white border") + '">' + label + "</button>";
+    const cards = rows.map((row) => '<button type="button" onclick="APP.pushView({name:\'hive_detail\',hiveId:\'' + row.hive.id + '\'})" class="rounded-2xl border bg-white py-3 px-1 text-center shadow-sm"><div class="font-black text-base">' + esc(row.hive.code) + "</div>" + (long ? '<div class="text-[10px] font-bold text-emerald-800">' + row.hits.length + " فحص</div>" : "") + "</button>").join("");
+    return '<div class="space-y-3 animate-fade-in"><div class="flex items-center gap-2"><button type="button" onclick="APP.triggerBack()" class="px-3 h-9 rounded-full bg-white border text-xs font-extrabold shrink-0">خروج</button><div><h2 class="font-black text-lg">المتابعة اليومية</h2><p class="text-[11px] text-slate-500">' + rows.length + " خلية • من " + esc(start) + "</p></div></div>" +
+      '<div class="flex gap-1.5 overflow-x-auto">' + chip("today", "اليوم") + chip("week", "الأسبوع") + chip("month", "الشهر") + chip("half", "6 أشهر") + chip("custom", "مدة") + "</div>" +
+      (span === "custom" ? '<label class="block text-[11px] font-bold">عدد الأيام<input type="number" min="1" value="' + days + '" onchange="APP.followDays=Math.max(1, Number(this.value)||90); APP.render()" class="mt-1 w-full border rounded-xl p-2 text-sm font-black" /></label>' : "") +
+      '<div class="flex gap-2">' + mode("done", "فُحصت") + mode("missed", "لم تُفحص") + "</div>" +
+      (cards ? '<div class="grid grid-cols-3 gap-2">' + cards + "</div>" : '<p class="text-xs text-slate-500">لا خلايا في هذا الاختيار.</p>') + "</div>";
+  };
 })();

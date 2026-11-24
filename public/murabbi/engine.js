@@ -744,6 +744,48 @@
             barCls: 'bg-slate-400'
           };
         }
+        const latestVisual = ((h.inspections || [])[0] || {}).visual || {};
+        const strength = latestVisual.strength || (h.evaluation && h.evaluation.strength) || "";
+        if (strength === "strong") {
+          return {
+            code: 'strong',
+            dot: '🟢',
+            label: this.t('light_strong'),
+            badgeCls: 'bg-emerald-100 text-emerald-900 border-emerald-300',
+            cardBorder: 'border-emerald-300 hover:border-emerald-500',
+            barCls: 'bg-emerald-600'
+          };
+        }
+        if (strength === "mid") {
+          return {
+            code: 'medium',
+            dot: '🟡',
+            label: this.t('light_medium'),
+            badgeCls: 'bg-amber-100 text-amber-900 border-amber-300',
+            cardBorder: 'border-amber-300 hover:border-amber-500',
+            barCls: 'bg-amber-500'
+          };
+        }
+        if (strength === "weak") {
+          return {
+            code: 'weak',
+            dot: '🔴',
+            label: this.t('light_weak'),
+            badgeCls: 'bg-rose-100 text-rose-900 border-rose-300',
+            cardBorder: 'border-rose-300 hover:border-rose-500',
+            barCls: 'bg-rose-600'
+          };
+        }
+        if (!this.hasHiveScore(h)) {
+          return {
+            code: 'pending',
+            dot: '◌',
+            label: 'لم تُفحص',
+            badgeCls: 'bg-slate-100 text-slate-700 border-slate-300',
+            cardBorder: 'border-slate-300 hover:border-slate-400',
+            barCls: 'bg-slate-400'
+          };
+        }
         if (h.score >= 80) {
           return {
             code: 'strong',
@@ -772,6 +814,20 @@
           cardBorder: 'border-rose-300 hover:border-rose-500',
           barCls: 'bg-rose-600'
         };
+      },
+
+      hasHiveScore(h) {
+        return !!(h && h.score != null && h.score !== '' && !Number.isNaN(Number(h.score)));
+      },
+
+      shownCount(value) {
+        if (value == null || value === '') return '—';
+        return value;
+      },
+
+      shownText(value) {
+        if (value == null || value === '' || value === '-') return '—';
+        return value;
       },
 
       /**
@@ -860,6 +916,14 @@
 
       render() {
         this.rememberRoute();
+        const byNew = (a, b) => ((b.date || "") + " " + (b.time || "") + " " + (b.id || "")).localeCompare((a.date || "") + " " + (a.time || "") + " " + (a.id || ""));
+        (this.state.hives || []).forEach((hive) => {
+          if (Array.isArray(hive.inspections)) hive.inspections.sort(byNew);
+          if (Array.isArray(hive.photos)) hive.photos.sort(byNew);
+        });
+        ["tasks", "messages", "expenses", "payments", "activity"].forEach((key) => {
+          if (Array.isArray(this.state[key])) this.state[key].sort(byNew);
+        });
         const main = document.getElementById('appMain');
         if (this.viewStack.length > 0) {
           const top = this.viewStack[this.viewStack.length - 1];
@@ -882,18 +946,19 @@
         const hives = this.getAccessibleHives();
         const activeHives = hives.filter(h => h.status === 'active');
         const emptyCount = hives.filter(h => h.status !== 'active').length;
-        const avgScore = activeHives.length
-          ? Math.round(activeHives.reduce((s, h) => s + (h.score || 0), 0) / activeHives.length)
+        const scoredHives = activeHives.filter(h => this.hasHiveScore(h));
+        const avgScore = scoredHives.length
+          ? Math.round(scoredHives.reduce((s, h) => s + Number(h.score), 0) / scoredHives.length)
           : 0;
 
-        const strongCount = activeHives.filter(h => h.score >= 80).length;
-        const mediumCount = activeHives.filter(h => h.score >= 60 && h.score < 80).length;
-        const weakHives = activeHives.filter(h => h.score < 60);
+        const strongCount = scoredHives.filter(h => h.score >= 80).length;
+        const mediumCount = scoredHives.filter(h => h.score >= 60 && h.score < 80).length;
+        const weakHives = scoredHives.filter(h => Number(h.score) < 60);
         const currentUser = this.getCurrentUser();
 
         return `
           <div class="space-y-4 animate-fade-in">
-            <!-- بطاقة ملخص المنحل والإشارات الضوئية الأربع -->
+            <!--view:home_summary-->
             <div class="bg-gradient-to-l from-emerald-800 to-emerald-950 text-white rounded-2xl p-4 shadow-md space-y-3">
               <div class="flex items-center justify-between">
                 <div>
@@ -936,8 +1001,9 @@
                 </button>
               </div>
             </div>
+            <!--/view:home_summary-->
 
-            <!-- تنبيه جدول علاج الفاروا (حمض الأوكساليك والزيوت العطرية الخمسة مع الفازلين) -->
+            <!--view:home_varroa-->
             <div class="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 shadow-sm flex items-start justify-between gap-3">
               <div class="space-y-1">
                 <div class="flex items-center gap-1.5">
@@ -953,8 +1019,9 @@
                 المهام ←
               </button>
             </div>
+            <!--/view:home_varroa-->
 
-            <!-- الإجراءات الميدانية السريعة (6 أزرار للمدير / 4 للعمال) -->
+            <!--view:home_actions-->
             <div class="grid grid-cols-2 gap-2.5">
               <button onclick="APP.openOcrScannerModal()" class="bg-white border border-slate-200 hover:border-emerald-500 rounded-2xl p-3.5 text-right shadow-sm flex items-center gap-3 active:scale-[0.99] transition">
                 <span class="w-11 h-11 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center text-2xl shrink-0">📷</span>
@@ -1006,8 +1073,9 @@
                 </button>
               ` : ''}
             </div>
+            <!--/view:home_actions-->
 
-            <!-- آخر التوجيهات الميدانية وإيصالات القراءة الزرقاء -->
+            <!--view:home_messages-->
             <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
               <div class="flex items-center justify-between mb-3">
                 <h3 class="font-extrabold text-sm text-slate-800">📢 آخر التوجيهات والبطاقات الميدانية</h3>
@@ -1017,6 +1085,7 @@
                 ${this.state.messages.slice(0, 2).map(m => this.renderMessageCard(m)).join('')}
               </div>
             </div>
+            <!--/view:home_messages-->
           </div>
         `;
       },
@@ -1056,7 +1125,7 @@
 
         return `
           <div class="space-y-3 animate-fade-in">
-            <!-- شريط البحث السريع + كاميرا OCR متعددة المسارات + زر طي/إظهار الفلتر -->
+            <!--view:hives_search-->
             <div class="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm space-y-2.5">
               <div class="flex items-center gap-2">
                 <button type="button" onclick="APP.searchOpen=!APP.searchOpen; APP.render()" class="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-right">
@@ -1150,8 +1219,9 @@
                 </div>
               ` : ''}
             </div>
+            <!--/view:hives_search-->
 
-            <!-- شريط التحكم بطريقة العرض: عدد الخلايا بالصف (2 | 3 | 4) + شجرة هرمية + ترحيل + إضافة خلية -->
+            <!--view:hives_tools-->
             <div class="flex flex-wrap items-center justify-between gap-2 bg-white rounded-xl border border-slate-200 px-3 py-2">
               <div class="flex items-center gap-1.5">
                 <span class="text-[11px] font-bold text-slate-500">في الصف:</span>
@@ -1176,8 +1246,7 @@
                 </button>
               </div>
             </div>
-
-            <!-- عرض جميع الخلايا المطابقة أسفل الفلتر مباشرة -->
+            <!--/view:hives_tools-->
             ${filtered.length === 0 ? `
               <div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
                 لا توجد خلايا مطابقة لخيارات البحث أو الفلترة الحالية.
@@ -1206,7 +1275,7 @@
                             <span class="font-black text-slate-950 ${this.hivesGridCols === 3 ? 'text-[15px]' : 'text-lg'} leading-none tabular-nums">${serial}</span>
                           </div>
                           <span class="text-[9px] sm:text-[10px] font-extrabold px-1.5 py-0.5 rounded-md border ${tl.badgeCls} shrink-0">
-                            ${h.status==='active' ? h.score + '%' : tl.label}
+                            ${h.status==='active' ? (this.hiveStrengthWord ? this.hiveStrengthWord(h) : (this.hasHiveScore(h) ? h.score + '%' : 'لم تُفحص')) : tl.label}
                           </span>
                         </div>
                         <div class="flex items-center justify-between gap-1 text-[10px] text-slate-500">
@@ -1216,11 +1285,11 @@
                         ${this.hivesGridCols <= 2 ? `<div class="mt-1 text-[9px] text-emerald-800 font-bold truncate">${this.getHiveTypeLabel(h)}${h.hiveCategory==='modern' ? ' • ' + this.getHiveFrameCapacityLabel(h) : ''}</div>` : ''}
                         ${this.hivesGridCols <= 3 ? `
                           <div class="mt-2 pt-1.5 border-t border-slate-100 grid grid-cols-3 text-center text-[10px] text-slate-600 font-bold">
-                            <span>🐝 ${h.framesBees}</span>
-                            <span>🥚 ${h.framesBrood}</span>
-                            <span>🍯 ${h.framesHoney}</span>
+                            <span>🐝 ${this.hiveFace ? this.hiveFace(h, "bees") : this.shownCount(h.framesBees)}</span>
+                            <span>🥚 ${this.hiveFace ? this.hiveFace(h, "brood") : this.shownCount(h.framesBrood)}</span>
+                            <span>🍯 ${this.hiveFace ? this.hiveFace(h, "honey") : this.shownCount(h.framesHoney)}</span>
                           </div>
-                          ${this.hivesGridCols <= 2 ? `<div class="mt-1 text-[10px] text-emerald-800 truncate">👑 ${h.queenOrigin} (${h.queenYear})</div>` : ''}
+                          ${this.hivesGridCols <= 2 ? `<div class="mt-1 text-[10px] text-emerald-800 truncate">👑 ${this.shownText(h.queenOrigin)} (${this.shownText(h.queenYear)})</div>` : ''}
                         ` : ''}
                       </div>
 
@@ -1271,7 +1340,7 @@
                         return `
                           <button onclick="APP.pushView({ name: 'hive_detail', hiveId: '${h.id}' })"
                             class="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-extrabold text-slate-800 hover:border-emerald-500">
-                            ${tl.dot} ${h.code} <span class="text-[10px] text-emerald-700">(${h.status==='active'?h.score+'%':tl.label})</span>
+                            ${tl.dot} ${h.code} <span class="text-[10px] text-emerald-700">(${h.status==='active'?(this.hiveStrengthWord ? this.hiveStrengthWord(h) : (this.hasHiveScore(h)?h.score+'%':'لم تُفحص')):tl.label})</span>
                           </button>
                         `;
                       }).join('')}
@@ -1308,16 +1377,16 @@
                   ${this.canAction('hive_classify') ? `<button onclick="APP.openHiveClassificationModal('${h.id}')" class="mt-1 px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[10px] font-bold">تعديل نوع الصندوق/البراويز</button>` : ''}
                 </div>
                 <span class="px-3 py-1.5 rounded-xl border ${tl.badgeCls} font-black text-xs shrink-0">
-                  ${tl.label} ${h.status==='active' ? '(' + h.score + '%)' : ''}
+                  ${tl.label} ${h.status==='active' && !(h.evaluation && h.evaluation.strength) && !(((h.inspections || [])[0] || {}).visual || {}).strength && this.hasHiveScore(h) ? '(' + h.score + '%)' : ''}
                 </span>
               </div>
 
               <!-- عدادات البراويز -->
               <div class="grid grid-cols-4 gap-2 text-center">
-                <div class="bg-slate-50 rounded-xl p-2"><div class="font-black text-sm text-slate-900">${h.framesBees}</div><div class="text-[10px] text-slate-500">براويز نحل</div></div>
-                <div class="bg-slate-50 rounded-xl p-2"><div class="font-black text-sm text-slate-900">${h.framesBrood}</div><div class="text-[10px] text-slate-500">حضنة</div></div>
-                <div class="bg-slate-50 rounded-xl p-2"><div class="font-black text-sm text-slate-900">${h.framesHoney}</div><div class="text-[10px] text-slate-500">عسل</div></div>
-                <div class="bg-slate-50 rounded-xl p-2"><div class="font-black text-sm text-slate-900">${h.queenYear}</div><div class="text-[10px] text-slate-500">الملكة</div></div>
+                <div class="bg-slate-50 rounded-xl p-2"><div class="font-black text-sm text-slate-900">${this.shownCount(h.framesBees)}</div><div class="text-[10px] text-slate-500">براويز نحل</div></div>
+                <div class="bg-slate-50 rounded-xl p-2"><div class="font-black text-sm text-slate-900">${this.shownCount(h.framesBrood)}</div><div class="text-[10px] text-slate-500">حضنة</div></div>
+                <div class="bg-slate-50 rounded-xl p-2"><div class="font-black text-sm text-slate-900">${this.shownCount(h.framesHoney)}</div><div class="text-[10px] text-slate-500">عسل</div></div>
+                <div class="bg-slate-50 rounded-xl p-2"><div class="font-black text-sm text-slate-900">${this.shownText(h.queenYear)}</div><div class="text-[10px] text-slate-500">الملكة</div></div>
               </div>
 
               <!-- سجل علاج الفاروا بالأوكساليك والزيوت العطرية -->
@@ -1359,23 +1428,17 @@
             <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
               <div class="flex items-center justify-between">
                 <h3 class="font-extrabold text-sm text-slate-800">🖼️ عارض الصور الزمني WebP (${(h.photos||[]).length})</h3>
-                <div class="flex items-center gap-2">
-                  <button onclick="APP.generateDemoPhotoForHive('${h.id}', false)" class="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-1 rounded-lg border border-emerald-200">
-                    + صورة برواز تجريبية
-                  </button>
-                  <label class="text-xs font-bold text-sky-700 cursor-pointer hover:underline">
-                    + رفع صورة
-                    <input type="file" accept="image/*" class="hidden" onchange="APP.handleHivePhotoWebpLocalSave(event, '${h.id}')" />
-                  </label>
+                <div class="flex items-center gap-1">
+                  ${[["all","الكل"],["front","أمام"],["back","خلف"],["frame","برواز"]].map(([id, label]) => `<button type="button" onclick="APP.photoSideFilter='${id}'; APP.render()" class="px-2 py-1 rounded-lg text-[10px] font-extrabold ${(this.photoSideFilter || "all") === id ? "bg-emerald-800 text-white" : "bg-slate-100 text-slate-700"}">${label}</button>`).join("")}
                 </div>
               </div>
               ${(h.photos||[]).length === 0 ? '<p class="text-xs text-slate-400">لا توجد صور ملتقطة لهذه الخلية بعد.</p>' : `
                 <div class="grid grid-cols-3 gap-2">
-                  ${h.photos.map((p, idx) => `
-                    <div onclick="APP.openPhotoTimelineViewer('${h.id}', ${idx})" class="relative rounded-xl overflow-hidden border border-slate-200 aspect-square bg-slate-100 cursor-pointer hover:ring-2 hover:ring-emerald-500">
+                  ${(h.photos||[]).filter((p) => { const f = this.photoSideFilter || "all"; if (f === "all") return true; if (f === "frame") return p.side === "frame" || (!p.side && p.kind !== "entrance"); return p.side === f; }).map((p) => `
+                    <div onclick="APP.openInspectionPhoto('${h.id}', '${p.id}')" class="relative rounded-xl overflow-hidden border border-slate-200 aspect-square bg-slate-100 cursor-pointer hover:ring-2 hover:ring-emerald-500">
                       <img src="${p.dataUrl}" alt="صورة الخلية ${h.code}" class="w-full h-full object-cover" />
-                      <span class="absolute top-1 left-1 bg-emerald-900/80 text-white text-[8px] px-1 rounded">${p.kind === 'entrance' ? 'مدخل' : p.kind === 'frames' ? 'براويز' : p.kind === 'queen' ? 'ملكة' : p.kind === 'health' ? 'صحة' : (p.side === 'front' ? 'فحص • أمام' : p.side === 'back' ? 'فحص • خلف' : 'عامة')}</span>
-                      <span class="absolute bottom-1 right-1 bg-black/75 text-white text-[9px] px-1.5 py-0.5 rounded">${p.date}</span>
+                      <span class="absolute top-1 left-1 bg-emerald-900/80 text-white text-[8px] px-1 rounded">${p.side === "front" ? "أمام" : p.side === "back" ? "خلف" : p.side === "hive" ? "الخلية" : p.kind === "entrance" ? "مدخل" : "براويز"}</span>
+                      <span class="absolute bottom-1 right-1 bg-black/75 text-white text-[9px] px-1.5 py-0.5 rounded">${p.date}${p.time ? " " + p.time : ""}</span>
                     </div>
                   `).join('')}
                 </div>
@@ -1388,10 +1451,12 @@
               ${(h.inspections||[]).length === 0 ? '<p class="text-xs text-slate-400">لا توجد فحوصات مسجلة بعد.</p>' : (h.inspections||[]).map(ins => `
                 <div class="p-3 rounded-xl bg-slate-50 border border-slate-100 text-xs space-y-1">
                   <div class="flex justify-between font-bold text-slate-700">
-                    <span>📅 ${ins.date} • بواسطة: ${ins.by}</span>
-                    <span class="text-emerald-700">التقييم: ${ins.score}%</span>
+                    <span>📅 ${ins.date}${ins.time ? " " + ins.time : ""} • بواسطة: ${ins.by}</span>
+                    <span class="text-emerald-700">${ins.score == null ? "بدون تقييم رقمي" : "التقييم: " + ins.score + "%"}</span>
                   </div>
-                  <div class="text-slate-600">نحل: ${ins.framesBees} | حضنة: ${ins.framesBrood} | عسل: ${ins.framesHoney} ${ins.framesPollen !== undefined ? '| شمع/حبوب لقاح: ' + ins.framesPollen : ''}</div>
+                  ${ins.modifiedDate ? `<div class="font-extrabold text-amber-800">✏️ عُدّل في ${ins.modifiedDate}${ins.modifiedTime ? " " + ins.modifiedTime : ""}${ins.modifiedBy ? " • " + ins.modifiedBy : ""}</div>` : ""}
+                  <div class="text-slate-600">${[["نحل", ins.framesBees], ["حضنة", ins.framesBrood], ["عسل", ins.framesHoney], ["شمع/حبوب", ins.framesPollen]].filter((pair) => pair[1] != null && pair[1] !== "").map((pair) => pair[0] + ": " + pair[1]).join(" | ") || "لم يُفحص سوى ما أُدخل في هذا السجل"}</div>
+                  ${this.inspectionVisualLine ? this.inspectionVisualLine(ins) : ""}
                   ${ins.varroaTreatment ? `<div class="text-emerald-800 font-bold">🌿 علاج الفاروا: ${ins.varroaTreatment}</div>` : ''}
                   ${ins.audioDataUrl ? `<div class="pt-1"><audio controls src="${ins.audioDataUrl}" class="w-full h-8"></audio></div>` : ''}
                   ${ins.notes ? `<div class="text-slate-500">ملاحظة: ${ins.notes}</div>` : ''}
@@ -1434,19 +1499,19 @@
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
               <div class="bg-slate-50 p-2 rounded-xl border border-slate-200">
                 <label class="block text-[11px] font-bold text-slate-600 mb-1">🐝 براويز النحل</label>
-                <input id="insFramesBees" type="number" min="0" max="20" value="${h.framesBees}" class="w-full border border-slate-300 rounded-xl p-2 text-center font-black text-base bg-white" />
+                <input id="insFramesBees" type="number" min="0" max="20" value="" placeholder="—" class="w-full border border-slate-300 rounded-xl p-2 text-center font-black text-base bg-white" />
               </div>
               <div class="bg-slate-50 p-2 rounded-xl border border-slate-200">
                 <label class="block text-[11px] font-bold text-slate-600 mb-1">🥚 براويز الحضنة</label>
-                <input id="insFramesBrood" type="number" min="0" max="20" value="${h.framesBrood}" class="w-full border border-slate-300 rounded-xl p-2 text-center font-black text-base bg-white" />
+                <input id="insFramesBrood" type="number" min="0" max="20" value="" placeholder="—" class="w-full border border-slate-300 rounded-xl p-2 text-center font-black text-base bg-white" />
               </div>
               <div class="bg-slate-50 p-2 rounded-xl border border-slate-200">
                 <label class="block text-[11px] font-bold text-slate-600 mb-1">🍯 براويز العسل</label>
-                <input id="insFramesHoney" type="number" min="0" max="20" value="${h.framesHoney}" class="w-full border border-slate-300 rounded-xl p-2 text-center font-black text-base bg-white" />
+                <input id="insFramesHoney" type="number" min="0" max="20" value="" placeholder="—" class="w-full border border-slate-300 rounded-xl p-2 text-center font-black text-base bg-white" />
               </div>
               <div class="bg-slate-50 p-2 rounded-xl border border-slate-200">
                 <label class="block text-[11px] font-bold text-slate-600 mb-1">🌼 شمع / حبوب لقاح</label>
-                <input id="insFramesPollen" type="number" min="0" max="10" value="${h.framesPollen || 1}" class="w-full border border-slate-300 rounded-xl p-2 text-center font-black text-base bg-white" />
+                <input id="insFramesPollen" type="number" min="0" max="10" value="" placeholder="—" class="w-full border border-slate-300 rounded-xl p-2 text-center font-black text-base bg-white" />
               </div>
             </div>
 
@@ -1462,6 +1527,7 @@
               <div>
                 <label class="block text-xs font-bold text-slate-600 mb-1">حالة الملكة</label>
                 <select id="insQueenStatus" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold">
+                  <option value="" selected>لم تُفحص</option>
                   <option value="present">شوهدت وتضع البيض 🟢</option>
                   <option value="queen_cells">بيوت ملكية / إحلال 🟡</option>
                   <option value="virgin">عذراء / طور التلقيح 🟡</option>
@@ -1476,10 +1542,10 @@
             <div>
               <label class="block text-xs font-bold text-emerald-900 mb-1">🌿 علاج الفاروا (الأوكساليك والزيوت العطرية)</label>
               <select id="insVarroaTreatment" class="w-full border border-emerald-300 bg-emerald-50/50 rounded-xl p-2.5 text-xs font-bold text-emerald-950">
+                <option value="لا يوجد" selected>لم يُفحص / لا يوجد</option>
                 <option value="خلطة الزيوت العطرية مع الفازلين: ميرمية وزعتر وكافور وأركان ونعناع + الأوكساليك">خلطة الزيوت العطرية مع الفازلين: ميرمية وزعتر وكافور وأركان ونعناع + الأوكساليك</option>
                 <option value="حمض الأوكساليك تبخير/تقطير">حمض الأوكساليك تبخير/تقطير</option>
                 <option value="خلطة الزيوت العطرية مع الفازلين فقط">خلطة الزيوت العطرية مع الفازلين فقط</option>
-                <option value="لا يوجد">لا يوجد</option>
               </select>
             </div>
             <!--/perm:inspect_varroa-->
@@ -1514,7 +1580,7 @@
             <div>
               <label class="block text-xs font-bold text-slate-600 mb-1">ملاحظات الفحص والتوصيات الميدانية</label>
               <!--perm:inspect_notes-->
-              <textarea id="insNotes" rows="3" placeholder="اكتب ملاحظاتك الميدانية هنا..." class="w-full border border-slate-300 rounded-xl p-3 text-xs">${h.notes || ''}</textarea>
+              <textarea id="insNotes" rows="3" placeholder="اكتب فقط ما لاحظته في هذا الفحص..." class="w-full border border-slate-300 rounded-xl p-3 text-xs"></textarea>
               <!--/perm:inspect_notes-->
             </div>
 
@@ -1549,32 +1615,42 @@
           completedHiveIds: Array.isArray(task.completedHiveIds) ? [...task.completedHiveIds] : task.completedHiveIds
         }));
         const previousAudio = this.recordedAudioUrl || '';
-        const bees = parseInt(document.getElementById('insFramesBees')?.value || '0', 10);
-        const brood = parseInt(document.getElementById('insFramesBrood')?.value || '0', 10);
-        const honey = parseInt(document.getElementById('insFramesHoney')?.value || '0', 10);
-        const pollen = parseInt(document.getElementById('insFramesPollen')?.value || '0', 10);
-        const status = document.getElementById('insStatus')?.value || 'active';
+        const readMetric = (id) => {
+          const el = document.getElementById(id);
+          if (!el) return { skip: true, value: null };
+          const raw = String(el.value ?? "").trim();
+          if (raw === "") return { skip: true, value: null };
+          const value = parseInt(raw, 10);
+          return { skip: false, value: Number.isNaN(value) ? 0 : value };
+        };
+        const bees = readMetric('insFramesBees');
+        const brood = readMetric('insFramesBrood');
+        const honey = readMetric('insFramesHoney');
+        const pollen = readMetric('insFramesPollen');
+        const status = document.getElementById('insStatus')?.value || h.status || 'active';
         const queenEl = document.getElementById('insQueenStatus');
-        const queenStatus = queenEl ? queenEl.value : 'present';
+        const queenStatus = queenEl ? queenEl.value : '';
         const varroaEl = document.getElementById('insVarroaTreatment');
-        const varroaTreatment = varroaEl ? varroaEl.value : (h.lastVarroaTreatment || '');
+        const varroaTreatment = varroaEl ? varroaEl.value : '';
         const notesEl = document.getElementById('insNotes');
-        const notes = notesEl ? notesEl.value.trim() : (h.notes || '');
+        const notes = notesEl ? notesEl.value.trim() : '';
+        const measured = [bees, brood, honey, pollen].filter((item) => !item.skip);
 
-        let score = 0;
-        if (status === 'active') {
-          const queenBonus = queenStatus === 'present' ? 12 : (queenStatus === 'queenless' ? -15 : 4);
-          score = Math.max(15, Math.min(100, Math.round((bees * 6.5) + (brood * 6) + (honey * 4) + (pollen * 2) + queenBonus)));
+        let score = null;
+        if (measured.length === 4 && status === 'active') {
+          const queenBonus = queenStatus === 'present' ? 12 : (queenStatus === 'queenless' ? -15 : queenStatus ? 4 : 0);
+          score = Math.max(15, Math.min(100, Math.round((bees.value * 6.5) + (brood.value * 6) + (honey.value * 4) + (pollen.value * 2) + queenBonus)));
+          h.score = score;
         }
 
         const today = new Date().toISOString().slice(0, 10);
-        h.framesBees = bees;
-        h.framesBrood = brood;
-        h.framesHoney = honey;
-        h.framesPollen = pollen;
-        h.status = status;
-        h.score = score;
-        h.notes = notes;
+        const clock = new Date().toTimeString().slice(0, 5);
+        if (!bees.skip) h.framesBees = bees.value;
+        if (!brood.skip) h.framesBrood = brood.value;
+        if (!honey.skip) h.framesHoney = honey.value;
+        if (!pollen.skip) h.framesPollen = pollen.value;
+        if (document.getElementById('insStatus') || document.getElementById('fillToggle')) h.status = status;
+        if (notes) h.notes = notes;
         if (varroaTreatment && varroaTreatment !== 'لا يوجد') {
           h.lastVarroaTreatment = varroaTreatment;
           h.lastVarroaDate = today;
@@ -1584,13 +1660,14 @@
         h.inspections.unshift({
           id: 'ins_' + Date.now(),
           date: today,
+          time: clock,
           by: this.getCurrentUser().name,
-          framesBees: bees,
-          framesBrood: brood,
-          framesHoney: honey,
-          framesPollen: pollen,
+          framesBees: bees.value,
+          framesBrood: brood.value,
+          framesHoney: honey.value,
+          framesPollen: pollen.value,
           queenStatus,
-          varroaTreatment,
+          varroaTreatment: varroaTreatment && varroaTreatment !== 'لا يوجد' ? varroaTreatment : '',
           audioDataUrl: this.recordedAudioUrl || '',
           score,
           notes
@@ -1648,6 +1725,7 @@
             h.photos.unshift({
               id: 'ph_' + Date.now(),
               date: new Date().toISOString().slice(0, 10),
+              time: new Date().toTimeString().slice(0, 5),
               storage: 'local',
               kind: (window.APP && APP._photoKind) || 'general',
               dataUrl: webpDataUrl,
@@ -1693,11 +1771,13 @@
                 <h2 class="font-extrabold text-base text-slate-900">📅 المهام والتكليفات متعددة الخلايا</h2>
                 <p class="text-[11px] text-slate-500">تتحول شارة الخلية تلقائياً إلى (✅ تم الإنجاز) فور فحصها أو تصويرها أو دعمها</p>
               </div>
+              <!--view:tasks_create-->
               <button onclick="APP.openCreateTaskModal()" class="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold shadow-sm shrink-0">
                 + مهمة جديدة
               </button>
+              <!--/view:tasks_create-->
             </div>
-
+            <!--view:tasks_list-->
             ${visibleTasks.length === 0 ? `
               <div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
                 لا توجد مهام مسجلة في نطاقك حالياً.
@@ -1742,6 +1822,7 @@
                 </div>
               `;
             }).join('')}
+            <!--/view:tasks_list-->
           </div>
         `;
       },
@@ -1788,16 +1869,20 @@
             <div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm space-y-2.5">
               <div class="flex items-center justify-between">
                 <h2 class="font-extrabold text-base text-slate-900">💬 الرسائل والتوجيهات الصوتية والبطاقات</h2>
+                <!--view:messages_send-->
                 <button onclick="APP.openNewMessageModal('assignment')" class="px-3 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-extrabold">
                   + رسالة / بطاقة
                 </button>
+                <!--/view:messages_send-->
               </div>
+              <!--view:messages_compose-->
               <div class="grid grid-cols-4 gap-1.5 text-[11px] font-extrabold">
                 <button onclick="APP.openNewMessageModal('assignment')" class="py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200">📋 تكليف ميداني</button>
                 <button onclick="APP.openNewMessageModal('appreciation')" class="py-2 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-900 border border-purple-200">🌟 بطاقة شكر</button>
                 <button onclick="APP.openNewMessageModal('alert')" class="py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-900 border border-rose-200">📢 تعميم</button>
                 <button onclick="APP.openNewMessageModal('voice')" class="py-2 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200">🎙️ صوتية</button>
               </div>
+              <!--/view:messages_compose-->
 
               <div class="flex gap-1.5 overflow-x-auto no-scrollbar pt-1 text-[11px]">
                 ${[
@@ -1816,7 +1901,9 @@
             </div>
 
             <div class="space-y-3">
+              <!--view:messages_list-->
               ${list.map(m => this.renderMessageCard(m)).join('')}
+              <!--/view:messages_list-->
             </div>
           </div>
         `;
@@ -1919,13 +2006,14 @@
           all_hives: '4️⃣ إجمالي الخلايا (العامر والفارغ)',
           equal_split: '5️⃣ توزيع متساوٍ على ملاك الخلايا المنقولة'
         };
-        const total = this.state.expenses.reduce((s, e) => s + Number(e.amount || 0), 0);
+        const rows = this.state.expenses.filter((expense) => (typeof this.expenseMatchesPeriod === "function" ? this.expenseMatchesPeriod(expense) : true));
+        const total = rows.reduce((s, e) => s + Number(e.amount || 0), 0);
 
         return `
           <div class="space-y-3">
             <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex items-center justify-between">
               <div>
-                <div class="text-xs text-slate-500">إجمالي المصروفات المسجلة</div>
+                <div class="text-xs text-slate-500">إجمالي البيان في المدة المحددة</div>
                 <div class="text-xl font-black text-slate-900">${total.toLocaleString()} ر.س</div>
               </div>
               <button onclick="APP.openAddExpenseModal()" class="px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold shadow-sm">
@@ -1933,7 +2021,7 @@
               </button>
             </div>
 
-            ${this.state.expenses.map(e => `
+            ${rows.map(e => `
               <div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm flex items-center justify-between gap-2">
                 <div>
                   <div class="font-extrabold text-sm text-slate-900">${e.title}</div>
@@ -2210,8 +2298,8 @@
         box.innerHTML = `
           <div class="p-4 rounded-2xl bg-emerald-50 border-2 border-emerald-400 text-emerald-950 space-y-1.5 animate-fade-in">
             <div class="font-black text-sm">✅ التحقق البصري الحقيقي (Gemini Vision): تم التأكد من وجود برواز نحل وشمع وحضنة حقيقية (${h.code})</div>
-            <p class="text-xs text-slate-800">• <b>تحليل البرواز:</b> كثافة نحل ممتازة (${h.framesBees} براويز)، حضنة مغلقة متراصة (${h.framesBrood} براويز) مع هالة عسل مختوم في الأعلى (${h.framesHoney} براويز).</p>
-            <p class="text-xs text-emerald-900">• <b>التوصية الميدانية:</b> الملكة (${h.queenOrigin}) نشطة ومنتظمة في وضع البيض، استمر على برنامج حمض الأوكساليك والزيوت العطرية الخمسة.</p>
+            <p class="text-xs text-slate-800">• <b>تحليل البرواز:</b> ${this.hasHiveScore(h) ? `كثافة نحل (${this.shownCount(h.framesBees)} براويز)، حضنة (${this.shownCount(h.framesBrood)} براويز) وعسل (${this.shownCount(h.framesHoney)} براويز).` : 'لا توجد أرقام فحص لهذه الخلية بعد.'}</p>
+            <p class="text-xs text-emerald-900">• <b>التوصية الميدانية:</b> الملكة (${this.shownText(h.queenOrigin)}) ${this.hasHiveScore(h) ? 'تُقيَّم من آخر فحص مسجل.' : 'لم يُسجل لها تقييم بعد.'}</p>
           </div>
         `;
       },
@@ -2331,7 +2419,8 @@
 
               ${strains.map(st => {
                 const list = hives.filter(h => h.status === 'active' && ((h.pedigree && h.pedigree.strain === st.key) || h.queenOrigin === st.key));
-                const avg = list.length ? Math.round(list.reduce((s, h) => s + h.score, 0) / list.length) : 0;
+                const scored = list.filter(h => this.hasHiveScore(h));
+                const avg = scored.length ? Math.round(scored.reduce((s, h) => s + Number(h.score), 0) / scored.length) : 0;
                 const daughters = list.map(h => h.code).join('، ') || 'لا توجد';
                 return `
                   <div class="p-3 rounded-xl bg-amber-50/50 border border-amber-200/80 space-y-1.5">
@@ -2493,18 +2582,18 @@
           box.innerHTML = `
             <div class="p-3.5 rounded-xl bg-purple-50/70 border border-purple-200 space-y-1.5">
               <div class="font-extrabold text-purple-950 text-sm">${tl.dot} التقرير التحليلي والتاريخي للخلية ${h.code} (${h.site})</div>
-              <p>• <b>الحالة الحالية:</b> ${h.status === 'active' ? `القوة ${h.score}% (${h.framesBees} نحل / ${h.framesBrood} حضنة / ${h.framesHoney} عسل)` : 'صندوق فارغ'}.</p>
-              <p>• <b>السلالة:</b> ${h.queenOrigin} (${h.queenYear}) • <b>آخر علاج فاروا:</b> ${h.lastVarroaTreatment || '-'}.</p>
+              <p>• <b>الحالة الحالية:</b> ${h.status !== 'active' ? 'صندوق فارغ' : this.hasHiveScore(h) ? `القوة ${h.score}% (${this.shownCount(h.framesBees)} نحل / ${this.shownCount(h.framesBrood)} حضنة / ${this.shownCount(h.framesHoney)} عسل)` : 'عامرة ولم تُفحص بعد، ولا توجد بيانات نحل أو حضنة أو عسل.'}.</p>
+              <p>• <b>السلالة:</b> ${this.shownText(h.queenOrigin)} (${this.shownText(h.queenYear)}) • <b>آخر علاج فاروا:</b> ${h.lastVarroaTreatment || 'لم يسجل'}.</p>
               <p>• <b>السجل الزمني في الفترة المحددة:</b> ${(h.inspections || []).length} فحوصات مسجلة | ${photos.length} صور معتمدة.</p>
-              <p class="text-emerald-900 font-bold">• التوصية الذكية: ${h.score >= 80 ? 'الخلية ممتازة ومؤهلة لدعم الخلايا الضعيفة أو التطعيم منها.' : 'تحتاج الخلية إلى دعم ببرواز حضنة مغلقة ومتابعة التغذية البروتينية.'}</p>
+              <p class="text-emerald-900 font-bold">• التوصية الذكية: ${!this.hasHiveScore(h) ? 'لا توصية رقمية قبل أول فحص.' : h.score >= 80 ? 'الخلية ممتازة ومؤهلة لدعم الخلايا الضعيفة أو التطعيم منها.' : 'تحتاج الخلية إلى دعم ببرواز حضنة مغلقة ومتابعة التغذية البروتينية.'}</p>
             </div>
           `;
         } else {
           // دراسة شاملة للمنحل الكامل
           const active = this.state.hives.filter(h => h.status === 'active');
-          const strong = active.filter(h => h.score >= 80);
-          const medium = active.filter(h => h.score >= 60 && h.score < 80);
-          const weak = active.filter(h => h.score < 60);
+          const strong = active.filter(h => this.hasHiveScore(h) && h.score >= 80);
+          const medium = active.filter(h => this.hasHiveScore(h) && h.score >= 60 && h.score < 80);
+          const weak = active.filter(h => this.hasHiveScore(h) && Number(h.score) < 60);
           const periodLabel = this.aiPeriod === 'all' ? 'كامل السجل الزمني' : (this.aiPeriod === 'custom' ? `${this.aiCustomFrom} إلى ${this.aiCustomTo}` : `آخر ${this.aiPeriod} يوم`);
 
           box.innerHTML = `
@@ -2529,8 +2618,8 @@
                   const tl = this.getTrafficLight(h);
                   return `
                     <div class="p-2 rounded-lg bg-slate-50 border border-slate-100 flex items-center justify-between text-xs">
-                      <span class="font-bold">${tl.dot} ${h.code} (${h.site} • ${h.queenOrigin})</span>
-                      <span class="font-bold text-slate-700">${h.status==='active' ? `قوة ${h.score}% • ${(h.inspections||[]).length} فحوصات` : 'صندوق فارغ'}</span>
+                      <span class="font-bold">${tl.dot} ${h.code} (${h.site} • ${this.shownText(h.queenOrigin)})</span>
+                      <span class="font-bold text-slate-700">${h.status!=='active' ? 'صندوق فارغ' : this.hasHiveScore(h) ? `قوة ${h.score}% • ${(h.inspections||[]).length} فحوصات` : 'لم تُفحص'}</span>
                     </div>
                   `;
                 }).join('')}
@@ -2769,6 +2858,9 @@
         this.stopVoiceRecording(true);
         NAV_GUARD.clear();
         const modal = document.getElementById('modalContainer');
+        modal.style.padding = '';
+        modal.style.alignItems = '';
+        modal.style.justifyContent = '';
         modal.classList.add('hidden');
         modal.innerHTML = '';
       },
@@ -2776,6 +2868,37 @@
       /**
        * عارض الصور الزمني التفاعلي للخلية (Timeline Photo Viewer)
        */
+      openInspectionPhoto(hiveId, photoId) {
+        const hive = this.state.hives.find((item) => item.id === hiveId);
+        if (!hive) return;
+        const list = photoId
+          ? (hive.photos || [])
+          : (hive.photos || []).filter((photo) => {
+              const filter = this.photoSideFilter || "all";
+              if (filter === "front") return photo.side === "front";
+              if (filter === "back") return photo.side === "back";
+              if (filter === "hive") return photo.side === "hive";
+              if (filter === "frame") return photo.side === "frame" || (!photo.side && photo.kind !== "entrance");
+              return true;
+            });
+        const index = Math.max(0, list.findIndex((photo) => photo.id === photoId));
+        const photo = list[index] || (hive.photos || []).find((item) => item.id === photoId);
+        if (!photo) return;
+        this.photoTimelineHiveId = hiveId;
+        this.photoTimelineIndex = index;
+        const modal = document.getElementById("modalContainer");
+        const side = photo.side === "front" ? "أمام" : photo.side === "back" ? "خلف" : "برواز";
+        modal.innerHTML =
+          '<div class="fixed inset-0 bg-black text-white flex flex-col">' +
+          '<div class="flex items-center justify-between p-4"><div><h3 class="font-extrabold text-sm">خلية ' + hive.code + " • " + side + "</h3>" +
+          '<p class="text-[11px] text-emerald-200">' + (photo.date || "") + (photo.time ? " " + photo.time : "") + " • " + (index + 1) + " / " + list.length + "</p></div>" +
+          '<button type="button" onclick="APP.forceCloseModal()" class="w-10 h-10 rounded-full bg-white/20 font-bold">✕</button></div>' +
+          '<img src="' + (photo.dataUrl || "") + '" alt="" class="flex-1 w-full object-contain" />' +
+          '<div class="p-4 flex gap-2"><button type="button" onclick="APP.openInspectionPhoto(\'' + hiveId + "','" + ((list[index - 1] || {}).id || photo.id) + '\')" class="flex-1 py-3 rounded-xl bg-white/15 font-extrabold">الأحدث</button>' +
+          '<button type="button" onclick="APP.openInspectionPhoto(\'' + hiveId + "','" + ((list[index + 1] || {}).id || photo.id) + '\')" class="flex-1 py-3 rounded-xl bg-white/15 font-extrabold">الأقدم</button></div></div>';
+        modal.classList.remove("hidden");
+      },
+
       openPhotoTimelineViewer(hiveId, startIndex = 0) {
         const h = this.state.hives.find(x => x.id === hiveId);
         if (!h || !(h.photos || []).length) return;
@@ -2994,7 +3117,7 @@
               <div>
                 <label class="font-bold text-slate-700">الخلية الطرف الثاني (المانحة / المستفيدة):</label>
                 <select id="bwOtherHive" class="w-full mt-1 border border-slate-300 rounded-xl p-2.5 font-bold">
-                  ${otherHives.map(oh => `<option value="${oh.id}">${oh.code} (${oh.site} - قوة ${oh.score}%)</option>`).join('')}
+                  ${otherHives.map(oh => `<option value="${oh.id}">${oh.code} (${oh.site} - ${this.hasHiveScore(oh) ? 'قوة ' + oh.score + '%' : 'لم تُفحص'})</option>`).join('')}
                 </select>
               </div>
 
@@ -3042,18 +3165,25 @@
         const receiver = dir === 'boost' ? h1 : h2;
         const typeLabel = fType === 'brood' ? 'برواز حضنة مغلقة' : (fType === 'honey' ? 'برواز عسل وحبوب لقاح' : 'برواز نحل حاضن');
 
-        if (fType === 'brood') {
-          donor.framesBrood = Math.max(0, donor.framesBrood - count);
-          receiver.framesBrood += count;
-        } else if (fType === 'honey') {
-          donor.framesHoney = Math.max(0, donor.framesHoney - count);
-          receiver.framesHoney += count;
+        const measured = (value) => value != null && value !== '' && !Number.isNaN(Number(value));
+        const asCount = (value) => measured(value) ? Number(value) : 0;
+        if (!measured(donor.framesBees) || (fType === 'brood' && !measured(donor.framesBrood)) || (fType === 'honey' && !measured(donor.framesHoney))) {
+          this.toast('لا يمكن السحب من خلية لم يُسجل فحص براويزها');
+          return false;
         }
-        donor.framesBees = Math.max(1, donor.framesBees - count);
-        receiver.framesBees += count;
+
+        if (fType === 'brood') {
+          donor.framesBrood = Math.max(0, Number(donor.framesBrood) - count);
+          receiver.framesBrood = asCount(receiver.framesBrood) + count;
+        } else if (fType === 'honey') {
+          donor.framesHoney = Math.max(0, Number(donor.framesHoney) - count);
+          receiver.framesHoney = asCount(receiver.framesHoney) + count;
+        }
+        donor.framesBees = Math.max(1, Number(donor.framesBees) - count);
+        receiver.framesBees = asCount(receiver.framesBees) + count;
         receiver.status = 'active';
-        receiver.score = Math.min(100, (receiver.score || 60) + (count * 9));
-        donor.score = Math.max(40, (donor.score || 85) - (count * 4));
+        if (this.hasHiveScore(receiver)) receiver.score = Math.min(100, Number(receiver.score) + (count * 9));
+        if (this.hasHiveScore(donor)) donor.score = Math.max(40, Number(donor.score) - (count * 4));
 
         const today = new Date().toISOString().slice(0, 10);
         const summary = `نقل ${count} ${typeLabel} من ${donor.code} إلى ${receiver.code}`;
@@ -3730,22 +3860,23 @@
           stand: (document.getElementById('newHiveStand')?.value || '').trim() || 'الكرسي 1',
           type: 'لانجستروث 8 براويز',
           status,
-          queenYear: status === 'active' ? '2026' : '-',
-          queenOrigin: status === 'active' ? 'بلدي منتخب' : '-',
+          queenYear: '',
+          queenOrigin: '',
           pedigree: {
-            queenCode: status === 'active' ? `Q-${num}` : '-',
-            strain: 'بلدي منتخب',
-            year: status === 'active' ? '2026' : '-',
-            motherCode: '-',
-            grandmotherCode: '-',
+            queenCode: '',
+            strain: '',
+            year: '',
+            motherCode: '',
+            grandmotherCode: '',
             matingNotes: ''
           },
-          score: status === 'active' ? 85 : 0,
-          framesBees: status === 'active' ? 6 : 0,
-          framesBrood: status === 'active' ? 4 : 0,
-          framesHoney: status === 'active' ? 2 : 0,
-          lastVarroaTreatment: status === 'active' ? 'حمض الأوكساليك + الزيوت العطرية' : '-',
-          lastVarroaDate: status === 'active' ? new Date().toISOString().slice(0, 10) : '-',
+          score: null,
+          framesBees: null,
+          framesBrood: null,
+          framesHoney: null,
+          framesPollen: null,
+          lastVarroaTreatment: '',
+          lastVarroaDate: '',
           notes: '',
           photos: [],
           inspections: [],

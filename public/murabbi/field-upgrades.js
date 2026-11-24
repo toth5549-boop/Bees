@@ -1069,6 +1069,11 @@
     if (!hasArabic(text)) return { en: text, am: text, via: "local", ar: text };
     const ai = await this.askAi({ mode: "translate", prompt: text });
     if (ai && ai.ok && ai.en && ai.am) return { en: ai.en, am: ai.am, via: "ai", ar: text };
+    if (typeof this.webTranslate === "function") {
+      const en = await this.webTranslate(text, "en");
+      const am = await this.webTranslate(text, "am");
+      if (en || am) return { en: en || local.en, am: am || local.am, via: "web", ar: text };
+    }
     return local;
   };
 
@@ -1320,9 +1325,10 @@
       taskId: notice.taskId || "",
     });
     if (this.state.notices.length > 80) this.state.notices.length = 80;
-    if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+    const me = this.state.currentUserId;
+    if (typeof Notification !== "undefined" && Notification.permission === "granted" && me && (notice.userIds || []).includes(me)) {
       try {
-        new Notification("المربي الذكي", { body: notice.title || "تكليف جديد" });
+        new Notification("المربي الذكي", { body: notice.title || "تكليف جديد", tag: notice.taskId || notice.title || "work" });
       } catch (error) {}
     }
   };
@@ -1375,6 +1381,161 @@
     }
     const permission = await Notification.requestPermission();
     this.toast(permission === "granted" ? "ستصل إشعارات التكليف لهذا الجهاز" : "لم يُسمح بالإشعار. يبقى التنبيه داخل التطبيق");
+  };
+
+  function smartPing(title, tag) {
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    try {
+      new Notification("المربي الذكي", { body: title, tag: tag || title });
+    } catch (error) {}
+  }
+
+  APP.noticeStillOpen = function (notice, userId) {
+    if (!notice || !(notice.userIds || []).includes(userId)) return false;
+    if (notice.tone === "task" || notice.tone === "late" || notice.go === "task") {
+      const task = (this.state.tasks || []).find((item) => item.id === notice.taskId);
+      if (!task || task.cancelledAt) return false;
+      const total = (task.hiveIds || []).length;
+      const done = (task.completedHiveIds || []).length;
+      return !(total && done >= total);
+    }
+    return !(notice.read && notice.read[userId]);
+  };
+
+  APP.paintSmartBell = function () {
+    const badge = document.getElementById("smartBellCount");
+    if (!badge) return;
+    const me = this.state && this.state.currentUserId;
+    const unread = (this.state.notices || []).filter((notice) => this.noticeStillOpen(notice, me)).length;
+    badge.textContent = unread > 9 ? "9+" : String(unread);
+    badge.classList.toggle("hidden", !unread);
+  };
+
+  APP.refreshSmartNotices = function () {
+    const me = this.state && this.state.currentUserId;
+    if (!me || !this.state) return;
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const user = typeof this.getCurrentUser === "function" ? this.getCurrentUser() : null;
+    const myName = user && user.name ? user.name : "";
+    const wanted = [];
+    (this.state.tasks || []).forEach((task) => {
+      if (!assigneeIds(task).includes(me) || task.cancelledAt) return;
+      const total = (task.hiveIds || []).length;
+      const done = (task.completedHiveIds || []).length;
+      if (total && done >= total) return;
+      const overdue = task.dueDate && task.dueDate < todayStr;
+      const dueToday = task.dueDate === todayStr;
+      wanted.push({
+        smartKey: "task:" + task.id,
+        title: (overdue ? "مهمة متأخرة: " : dueToday ? "مهمة اليوم: " : "مهمة لم تُنفذ: ") + (task.title || "تكليف"),
+        userIds: [me],
+        taskId: task.id,
+        go: "task",
+        tone: overdue ? "late" : "task",
+      });
+    });
+    (this.state.messages || []).slice(0, 20).forEach((message) => {
+      const ids = message.toIds || [];
+      const to = String(message.to || "");
+      const mine = ids.includes(me) || to === "الجميع" || (myName && to.indexOf(myName) >= 0);
+      const fromMe = (message.fromId && message.fromId === me) || (myName && message.from === myName);
+      const read = (message.readReceipts || []).some((row) => row.userId === me);
+      if (!mine || fromMe || read) return;
+      wanted.push({
+        smartKey: "msg:" + message.id,
+        title: "رسالة: " + String(message.text || message.type || "توجيه").slice(0, 70),
+        userIds: [me],
+        go: "message",
+        tone: "message",
+      });
+    });
+    const hives = typeof this.getAccessibleHives === "function" ? this.getAccessibleHives() : [];
+    const limit = Date.now() - 14 * 86400000;
+    const stale = hives.filter((hive) => {
+      if (hive.status !== "active") return false;
+      const last = (hive.inspections || [])[0];
+      const when = last && last.date ? new Date(last.date).getTime() : 0;
+      return !when || when < limit;
+    });
+    if (stale.length) {
+      wanted.push({
+        smartKey: "stale:" + todayStr,
+        title: stale.length + " خلية بلا فحص منذ 14 يوماً",
+        userIds: [me],
+        go: "follow",
+        tone: "inspect",
+      });
+    }
+    const weak = hives.filter((hive) => this.getTrafficLight && this.getTrafficLight(hive).code === "weak");
+    if (weak.length) {
+      wanted.push({
+        smartKey: "weak:" + todayStr,
+        title: weak.length + " خلية ضعيفة تحتاج متابعة",
+        userIds: [me],
+        go: "weak",
+        tone: "weak",
+      });
+    }
+    const dueCare = (this.state.careLogs || []).filter((item) => item.followUp && item.followUp <= todayStr && !item.doneAt);
+    if (dueCare.length) {
+      wanted.push({
+        smartKey: "care:" + todayStr,
+        title: "متابعة صحية أو علاجية حان موعدها: " + dueCare.length,
+        userIds: [me],
+        go: "care",
+        tone: "care",
+      });
+    }
+    const capped = wanted.filter((item) => item.tone === "task" || item.tone === "late").slice(0, 6)
+      .concat(wanted.filter((item) => item.tone === "message").slice(0, 4))
+      .concat(wanted.filter((item) => item.tone !== "task" && item.tone !== "late" && item.tone !== "message"));
+    const signature = capped.map((item) => item.smartKey + "|" + item.title).join("~");
+    if (signature === this._smartSig) {
+      this.paintSmartBell();
+      return;
+    }
+    const previous = new Map((this.state.notices || []).filter((notice) => notice.smartKey).map((notice) => [notice.smartKey, notice]));
+    const primed = sessionStorage.getItem("murabbi_smart_primed") === "1";
+    const nextSmart = capped.map((item) => {
+      const old = previous.get(item.smartKey);
+      if (old) {
+        old.title = item.title;
+        old.go = item.go;
+        old.tone = item.tone;
+        old.taskId = item.taskId || "";
+        old.userIds = item.userIds;
+        return old;
+      }
+      if (primed) smartPing(item.title, item.smartKey);
+      return {
+        id: "sm_" + item.smartKey.replace(/[^\w:-]/g, ""),
+        smartKey: item.smartKey,
+        at: new Date().toISOString(),
+        read: {},
+        delivered: {},
+        userIds: item.userIds,
+        kind: "smart",
+        tone: item.tone,
+        title: item.title,
+        go: item.go,
+        taskId: item.taskId || "",
+      };
+    });
+    const manual = (this.state.notices || []).filter((notice) => !notice.smartKey);
+    this.state.notices = nextSmart.concat(manual).slice(0, 80);
+    this._smartSig = signature;
+    sessionStorage.setItem("murabbi_smart_primed", "1");
+    this.saveState();
+    this.paintSmartBell();
+    const unread = nextSmart.filter((notice) => !(notice.read && notice.read[me])).length;
+    if (unread && !sessionStorage.getItem("murabbi_smart_hello")) {
+      sessionStorage.setItem("murabbi_smart_hello", "1");
+      this.toast("لديك " + unread + " تنبيهاً. اضغط الجرس أعلى الشاشة");
+    }
+  };
+
+  APP.openSmartNotices = function () {
+    this.pushView({ name: "smart_notices" });
   };
 
   APP.renderTasksTab = function () {
@@ -1558,15 +1719,16 @@
       frameCapacity,
       framesInstalled,
       status,
-      queenYear: status === "active" ? "2026" : "-",
-      queenOrigin: status === "active" ? "بلدي منتخب" : "-",
-      pedigree: { queenCode: status === "active" ? "Q-" + num : "-", strain: "بلدي منتخب", year: status === "active" ? "2026" : "-", motherCode: "-", grandmotherCode: "-", matingNotes: "" },
-      score: status === "active" ? 85 : 0,
-      framesBees: status === "active" ? 6 : 0,
-      framesBrood: status === "active" ? 4 : 0,
-      framesHoney: status === "active" ? 2 : 0,
-      lastVarroaTreatment: status === "active" ? "حمض الأوكساليك + الزيوت العطرية" : "-",
-      lastVarroaDate: status === "active" ? new Date().toISOString().slice(0, 10) : "-",
+      queenYear: "",
+      queenOrigin: "",
+      pedigree: { queenCode: "", strain: "", year: "", motherCode: "", grandmotherCode: "", matingNotes: "" },
+      score: null,
+      framesBees: null,
+      framesBrood: null,
+      framesHoney: null,
+      framesPollen: null,
+      lastVarroaTreatment: "",
+      lastVarroaDate: "",
       notes: "",
       photos: [],
       inspections: [],
@@ -1579,7 +1741,7 @@
     }
     this.forceCloseModal();
     this.render();
-    this.toast("تمت إضافة الخلية " + newHive.code + " — " + type);
+    this.toast("تمت إضافة الخلية " + newHive.code + " — " + type + " — بلا تقييم حتى أول فحص");
     return true;
   };
 
@@ -1636,10 +1798,10 @@
     if (box) box.textContent = "جارٍ تجربة الاتصال…";
     const result = await this.askAi({ mode: "ping", prompt: "ping" });
     if (!box) return;
-    if (result && result.ok) box.textContent = "الاتصال ناجح. التحليل المباشر جاهز.";
-    else if (result && result.error === "no_builtin") box.textContent = "التحليل المدمج غير متاح هنا. اختر Gemini أو Grok والصق مفتاحك.";
-    else if (result && result.error === "missing_key") box.textContent = "ألصق المفتاح أولاً.";
-    else box.textContent = "تعذر الاتصال. تحقق من المفتاح ثم أعد المحاولة.";
+    if (result && result.ok) box.textContent = "الاتصال ناجح عبر " + ((this.state.settings || {}).aiProvider || "builtin") + ". التحليل والصور جاهزان.";
+    else if (result && result.error === "no_builtin") box.textContent = "التحليل المدمج غير متاح. اختر Gemini أو Grok والصق المفتاح ثم أعد التجربة.";
+    else if (result && result.error === "missing_key") box.textContent = "المفتاح غير محفوظ. الصقه ثم اضغط حفظ المفتاح.";
+    else box.textContent = "تعذر الاتصال: " + ((result && result.error) || "غير معروف") + ". تأكد أن المفتاح صحيح وأن المصدر المختار يطابقه.";
   };
 
   const originalGemini = APP.callGeminiWithRetry;
@@ -1730,4 +1892,152 @@
     }
     return originalSaveTemplate.call(this, kind);
   };
+
+  APP.expenseKindCatalog = function () {
+    if (!Array.isArray(this.state.expenseKinds) || !this.state.expenseKinds.length) {
+      this.state.expenseKinds = [
+        { id: "sugar", label: "سكر" },
+        { id: "feed", label: "تغذية" },
+        { id: "treat", label: "علاج" },
+        { id: "medicine", label: "أدوية" },
+        { id: "transport", label: "أجرة نقل" },
+        { id: "queen", label: "ملكات" },
+        { id: "tools", label: "أدوات وعدد" },
+        { id: "wax", label: "شمع وأساسات" },
+        { id: "general", label: "مصروف عام" },
+      ];
+    }
+    const salaries = (this.state.users || [])
+      .filter((user) => user.role !== "admin")
+      .map((user) => ({ id: "salary:" + user.id, label: "راتب " + String(user.name || "").split("-")[0].trim(), workerId: user.id }));
+    return this.state.expenseKinds.filter((item) => !String(item.id).startsWith("salary:")).concat(salaries);
+  };
+
+  APP.expenseMatchesPeriod = function (expense) {
+    const period = this.expensePeriod || "all";
+    const date = String((expense && expense.date) || "");
+    const now = new Date().toISOString().slice(0, 10);
+    if (period === "month" && date.slice(0, 7) !== now.slice(0, 7)) return false;
+    if (period === "year" && date.slice(0, 4) !== now.slice(0, 4)) return false;
+    const filter = this.expenseKindFilter || "all";
+    if (filter === "all") return true;
+    return expense.kindId === filter || expense.title === filter;
+  };
+
+  APP.setExpenseBrowse = function (period, kind) {
+    if (period) this.expensePeriod = period;
+    if (kind !== undefined) this.expenseKindFilter = kind;
+    this.render();
+  };
+
+  APP.showExpenseKindField = function (value) {
+    const box = document.getElementById("expCustomWrap");
+    if (box) box.classList.toggle("hidden", value !== "__new__");
+  };
+
+  APP.openAddExpenseModal = function () {
+    const options = this.expenseKindCatalog().map((item) => '<option value="' + item.id + '">' + item.label + "</option>").join("");
+    const modal = document.getElementById("modalContainer");
+    NAV_GUARD.watchForm("إضافة مصروف جديد", () => APP.saveNewExpense());
+    NAV_GUARD.pushHistoryState("modal_expense");
+    modal.innerHTML =
+      '<div data-guard-form="true" class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-3 animate-fade-in">' +
+      '<div class="flex items-center justify-between"><h3 class="font-extrabold text-base">إضافة مصروف جديد</h3><button type="button" onclick="APP.closeModal()" class="w-8 h-8 rounded-full bg-slate-100 font-bold">✕</button></div>' +
+      '<label class="block text-[11px] font-bold text-slate-600">بيان المصروف</label>' +
+      '<select id="expKind" onchange="APP.showExpenseKindField(this.value)" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold">' +
+      options +
+      '<option value="__new__">بيان جديد يُحفظ للإحصاء</option></select>' +
+      '<div id="expCustomWrap" class="hidden"><input id="expCustom" type="text" placeholder="اسم البيان، مثل علف بروتين" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold" /></div>' +
+      '<input id="expAmount" type="number" placeholder="المبلغ (ر.س)" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold" />' +
+      '<select id="expRule" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold">' +
+      '<option value="active_hives">توزيع على الخلايا العامرة فقط</option>' +
+      '<option value="monthly_fixed">مبلغ شهري ثابت (يوزع بالنسب)</option>' +
+      '<option value="percent_share">توزيع حسب النسبة الثابتة</option>' +
+      '<option value="all_hives">توزيع على كل الخلايا</option></select>' +
+      '<input id="expNotes" type="text" placeholder="ملاحظات اختيارية" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs" />' +
+      '<button type="button" onclick="APP.saveNewExpense()" class="w-full py-3 rounded-xl bg-emerald-700 text-white font-extrabold text-sm">حفظ المصروف</button></div>';
+    modal.classList.remove("hidden");
+  };
+
+  APP.saveNewExpense = function () {
+    const picked = (document.getElementById("expKind")?.value || "").trim();
+    let kindId = picked;
+    let title = "";
+    let workerId = "";
+    if (picked === "__new__") {
+      title = (document.getElementById("expCustom")?.value || "").trim();
+      if (!title) {
+        this.toast("اكتب اسم البيان الجديد");
+        return false;
+      }
+      kindId = "k_" + Date.now().toString(36);
+      this.expenseKindCatalog();
+      this.state.expenseKinds.push({ id: kindId, label: title });
+    } else {
+      const option = this.expenseKindCatalog().find((item) => item.id === picked);
+      if (!option) {
+        this.toast("اختر بيان المصروف");
+        return false;
+      }
+      title = option.label;
+      workerId = option.workerId || "";
+    }
+    const amount = parseFloat(document.getElementById("expAmount")?.value || "0");
+    if (!(amount > 0)) {
+      this.toast("أدخل المبلغ بشكل صحيح");
+      return false;
+    }
+    this.state.expenses.unshift({
+      id: "e_" + Date.now(),
+      title,
+      kindId,
+      workerId,
+      amount,
+      rule: document.getElementById("expRule").value,
+      date: new Date().toISOString().slice(0, 10),
+      notes: (document.getElementById("expNotes")?.value || "").trim(),
+    });
+    this.saveState();
+    this.forceCloseModal();
+    this.render();
+    this.toast("تم إضافة المصروف ضمن بيان " + title);
+    return true;
+  };
+
+  const originalExpenseList = APP.renderExpensesListSubTab;
+  if (typeof originalExpenseList === "function") {
+    APP.renderExpensesListSubTab = function () {
+      const html = originalExpenseList.apply(this, arguments);
+      const period = this.expensePeriod || "all";
+      const selected = this.expenseKindFilter || "all";
+      const periodBtn = (id, label) => '<button type="button" onclick="APP.setExpenseBrowse(\'' + id + '\')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold ' + (period === id ? "bg-slate-900 text-white" : "bg-white border") + '">' + label + "</button>";
+      const catalog = new Map();
+      this.expenseKindCatalog().forEach((item) => catalog.set(item.id, item.label));
+      (this.state.expenses || []).forEach((expense) => {
+        const key = expense.kindId || expense.title;
+        if (key && !catalog.has(key)) catalog.set(key, expense.title || key);
+      });
+      const inPeriod = (this.state.expenses || []).filter((expense) => {
+        const saved = this.expenseKindFilter;
+        this.expenseKindFilter = "all";
+        const ok = this.expenseMatchesPeriod(expense);
+        this.expenseKindFilter = saved;
+        return ok;
+      });
+      const sums = {};
+      inPeriod.forEach((expense) => {
+        const key = expense.kindId || expense.title || "أخرى";
+        sums[key] = (sums[key] || 0) + Number(expense.amount || 0);
+      });
+      const chips = ['<button type="button" onclick="APP.setExpenseBrowse(null,\'all\')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold shrink-0 ' + (selected === "all" ? "bg-emerald-800 text-white" : "bg-white border") + '">كل البيانات</button>']
+        .concat([...catalog.entries()].map(([id, label]) => {
+          const sum = Math.round((sums[id] || 0) * 100) / 100;
+          if (!sum && selected !== id) return "";
+          return '<button type="button" onclick="APP.setExpenseBrowse(null,\'' + id + '\')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold shrink-0 ' + (selected === id ? "bg-emerald-800 text-white" : "bg-white border") + '">' + label + " • " + sum + "</button>";
+        }))
+        .join("");
+      const panel = '<div class="bg-amber-50 border border-amber-200 rounded-2xl p-3 space-y-2"><div class="text-xs font-extrabold text-amber-950">إحصاء البيان</div><p class="text-[11px] text-amber-900">اضغط البيان لمعرفة مجموعه في المدة. راتب كل عامل بند مستقل، والبيان الجديد يُحفظ ويعود في المرة القادمة.</p><div class="flex gap-1.5">' + periodBtn("month", "هذا الشهر") + periodBtn("year", "هذه السنة") + periodBtn("all", "كل المدة") + '</div><div class="flex gap-1.5 overflow-x-auto">' + chips + "</div></div>";
+      return panel + html;
+    };
+  }
 })();

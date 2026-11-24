@@ -96,6 +96,44 @@
     },
   ];
   const ALL_ACTIONS = ACTION_GROUPS.flatMap((group) => group.items.map((item) => item[0]));
+  const VIEW_GROUPS = [
+    {
+      id: "home_view",
+      title: "ما يظهر في الرئيسية",
+      items: [
+        ["view_home_summary", "ملخص المنحل والإشارات"],
+        ["view_home_varroa", "تنبيه الفاروا"],
+        ["view_home_actions", "أزرار الرئيسية"],
+        ["view_home_messages", "آخر الرسائل"],
+        ["view_home_follow", "المتابعة اليومية"],
+      ],
+    },
+    {
+      id: "hives_view",
+      title: "ما يظهر في الخلايا",
+      items: [
+        ["view_hives_search", "البحث والفلتر"],
+        ["view_hives_tools", "الترحيل وإضافة خلية"],
+      ],
+    },
+    {
+      id: "tasks_view",
+      title: "ما يظهر في المهام",
+      items: [
+        ["view_tasks_create", "زر مهمة جديدة"],
+        ["view_tasks_list", "قائمة المهام"],
+      ],
+    },
+    {
+      id: "messages_view",
+      title: "ما يظهر في الرسائل",
+      items: [
+        ["view_messages_compose", "أزرار إرسال الرسالة"],
+        ["view_messages_list", "قائمة الرسائل"],
+      ],
+    },
+  ];
+  const VIEW_KEYS = VIEW_GROUPS.flatMap((group) => group.items.map((item) => item[0]));
   const FIELD_PAGES = ["home", "hives", "tasks", "messages"];
   const FIELD_ACTIONS = [
     "hive_open", "hive_inspect", "hive_boost", "hive_ocr", "task_complete",
@@ -213,15 +251,27 @@
     ALL_ACTIONS.forEach((key) => {
       actions[key] = flags.actions === "all" || (Array.isArray(flags.actions) && flags.actions.includes(key));
     });
-    return { pages, actions };
+    const views = {};
+    VIEW_KEYS.forEach((key) => {
+      views[key] = flags.views !== "none";
+    });
+    return { pages, actions, views };
   }
+
+  APP.canSee = function (key) {
+    const user = this.getCurrentUser();
+    if (!user || user.role === "admin") return true;
+    const views = user.access && user.access.views;
+    if (!views || !Object.prototype.hasOwnProperty.call(views, key)) return true;
+    return views[key] === true;
+  };
 
   APP.stageWorkerAccess = function (workerId, preset) {
     const flags =
       preset === "all"
         ? { pages: "all", actions: "all" }
         : preset === "none"
-          ? { pages: [], actions: [] }
+          ? { pages: [], actions: [], views: "none" }
           : preset === "inspect"
             ? { pages: ["home", "hives"], actions: INSPECT_ACTIONS }
             : preset === "simple"
@@ -237,13 +287,18 @@
     const user = this.state.users.find((item) => item.id === workerId);
     if (!this._accessDraft) this._accessDraft = {};
     if (!this._accessDraft[workerId]) this._accessDraft[workerId] = user?.access ? JSON.parse(JSON.stringify(user.access)) : blankAccess({ pages: FIELD_PAGES, actions: FIELD_ACTIONS });
+    if (!this._accessDraft[workerId].views) this._accessDraft[workerId].views = {};
+    VIEW_KEYS.forEach((key) => {
+      if (!Object.prototype.hasOwnProperty.call(this._accessDraft[workerId].views, key)) this._accessDraft[workerId].views[key] = true;
+    });
     this._accessDraft[workerId][bucket][key] = checked;
   };
 
   APP.toggleAccessGroup = function (workerId, groupId, on) {
-    const group = ACTION_GROUPS.find((item) => item.id === groupId);
+    const group = ACTION_GROUPS.concat(VIEW_GROUPS).find((item) => item.id === groupId);
     if (!group) return;
-    group.items.forEach(([key]) => this.toggleAccessDraft(workerId, "actions", key, on));
+    const bucket = group.id.indexOf("_view") >= 0 || group.items[0][0].indexOf("view_") === 0 ? "views" : "actions";
+    group.items.forEach(([key]) => this.toggleAccessDraft(workerId, bucket, key, on));
     this.render();
   };
 
@@ -260,9 +315,16 @@
   };
 
   function accessFor(app, worker) {
-    if (app._accessDraft && app._accessDraft[worker.id]) return app._accessDraft[worker.id];
-    if (worker.access && worker.access.pages && worker.access.actions) return worker.access;
-    return blankAccess({ pages: FIELD_PAGES, actions: FIELD_ACTIONS });
+    const stored = app._accessDraft && app._accessDraft[worker.id]
+      ? app._accessDraft[worker.id]
+      : worker.access && worker.access.pages && worker.access.actions
+        ? worker.access
+        : blankAccess({ pages: FIELD_PAGES, actions: FIELD_ACTIONS });
+    if (!stored.views) stored.views = {};
+    VIEW_KEYS.forEach((key) => {
+      if (!Object.prototype.hasOwnProperty.call(stored.views, key)) stored.views[key] = true;
+    });
+    return stored;
   }
 
   function checkRow(workerId, bucket, key, label, on) {
@@ -292,23 +354,42 @@
     );
   }
 
+  function logoutTile() {
+    return (
+      `<button type="button" onclick="APP.logout()" class="w-full text-right bg-white border border-rose-200 rounded-2xl p-3.5 shadow-sm flex items-center gap-3">` +
+      `<span class="w-11 h-11 rounded-xl bg-rose-50 flex items-center justify-center text-xl shrink-0">🚪</span>` +
+      `<span class="min-w-0 flex-1"><span class="block font-extrabold text-sm text-rose-800">تسجيل الخروج</span>` +
+      `<span class="block text-[11px] text-slate-500">الخروج من الحساب والعودة لشاشة الدخول</span></span></button>`
+    );
+  }
+
   function renderHub(app) {
-    const admin = app.isAdmin();
+    if (!app.isAdmin()) {
+      return (
+        `<div class="space-y-2.5 animate-fade-in"><div class="px-1"><h2 class="font-black text-lg text-slate-900">إعداداتي</h2><p class="text-[11px] text-slate-500">الثيم، اللغة، وتغيير كلمة المرور.</p></div>` +
+        tile("appearance", "🎨", "المظهر واللغة", "ألوان الواجهة وحجم الخط ولغة العرض") +
+        `<button type="button" onclick="APP.changeOwnPassword()" class="w-full text-right bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm flex items-center gap-3">` +
+        `<span class="w-11 h-11 rounded-xl bg-emerald-50 flex items-center justify-center text-xl shrink-0">🔒</span>` +
+        `<span class="min-w-0 flex-1"><span class="block font-extrabold text-sm">تغيير كلمة المرور</span><span class="block text-[11px] text-slate-500">اسم الدخول والرقم السري لهذا الحساب</span></span></button>` +
+        logoutTile() +
+        `</div>`
+      );
+    }
     const tiles = [
       tile("appearance", "🎨", app.t("set_appearance"), "اللغة، ألوان الواجهة، وحجم الخط"),
       tile("activity", "📒", "سجل العمليات", "من أدخل أو عدّل الفحص والمصروف والرسالة والمهمة"),
-      admin ? tile("users", "👤", app.t("set_users"), "تبديل الحساب ونطاق كل مستخدم") : tile("account", "👤", "الحساب", "الحساب النشط الآن"),
-      admin ? tile("access", "👷", app.t("set_access"), "إظهار أو إخفاء الصفحات وخيارات العمل") : "",
-      admin ? tile("messages", "💬", app.t("set_messages"), "قوالب الرسائل والمهام") : "",
-      admin ? tile("lexicon", "🌐", app.t("set_lexicon"), "كل كلمات التطبيق وترجمتها") : "",
-      admin ? tile("kindops", "🐝", "فحص ودعم حسب النوع", "نظام للحديثة وآخر للبلدي، ويمكن تعديله") : "",
-      admin ? tile("ai", "🤖", app.t("set_ai"), "مفتاح التحليل والترجمة") : "",
-      admin ? tile("backup", "☁️", app.t("set_backup"), "نسخة JSON والربط السحابي") : "",
-      admin ? tile("ops", "🍯", "التشغيل والإنتاج", "صحة، ملكات، جني، مخزون ومبيعات") : "",
+      tile("users", "👤", app.t("set_users"), "تبديل الحساب ونطاق كل مستخدم"),
+      tile("access", "👷", app.t("set_access"), "إظهار أو إخفاء الصفحات وخيارات العمل"),
+      tile("messages", "💬", app.t("set_messages"), "قوالب الرسائل والمهام"),
+      tile("lexicon", "🌐", app.t("set_lexicon"), "كل كلمات التطبيق وترجمتها"),
+      tile("kindops", "🐝", "فحص ودعم حسب النوع", "نظام للحديثة وآخر للبلدي، ويمكن تعديله"),
+      tile("ai", "🤖", app.t("set_ai"), "مفتاح التحليل والترجمة"),
+      tile("backup", "☁️", app.t("set_backup"), "نسخة JSON والربط السحابي"),
+      tile("ops", "🍯", "التشغيل والإنتاج", "صحة، ملكات، جني، مخزون ومبيعات"),
       tile("roadmap", "✅", "خارطة التطوير", "ما اكتمل من المرجع وما لم يبدأ"),
       tile("install", "📲", app.t("set_install"), "تثبيت على أندرويد أو استخدام الكمبيوتر"),
     ].filter(Boolean);
-    return `<div class="space-y-2.5 animate-fade-in"><div class="px-1"><h2 class="font-black text-lg text-slate-900">${esc(app.t("nav_settings"))}</h2><p class="text-[11px] text-slate-500">كل قسم في صفحة. زر الرجوع يعيدك إلى هذه القائمة ثم يخرج من الإعدادات.</p></div>${tiles.join("")}</div>`;
+    return `<div class="space-y-2.5 animate-fade-in"><div class="px-1"><h2 class="font-black text-lg text-slate-900">${esc(app.t("nav_settings"))}</h2><p class="text-[11px] text-slate-500">كل قسم في صفحة. زر الرجوع يعيدك إلى هذه القائمة ثم يخرج من الإعدادات.</p></div>${tiles.join("")}${logoutTile()}</div>`;
   }
 
   function renderAppearance(app) {
@@ -395,6 +476,15 @@
       .map((user) => `<button type="button" onclick="APP.permissionUserId='${user.id}'; APP.render()" class="px-3 py-2 rounded-xl text-xs font-extrabold border ${user.id === selected.id ? "bg-emerald-800 text-white border-emerald-800" : "bg-white"}">${esc(user.name.split("-")[0].trim())}</button>`)
       .join("");
     const pages = PAGE_DEFS.map(([key, label]) => checkRow(selected.id, "pages", key, label, access.pages[key] === true)).join("");
+    const viewBlocks = VIEW_GROUPS.map((group) => {
+      const rows = group.items.map(([key, label]) => checkRow(selected.id, "views", key, label, access.views[key] !== false)).join("");
+      return (
+        `<div class="bg-white rounded-2xl border border-slate-200 p-3 space-y-2"><div class="flex items-center justify-between gap-2"><h3 class="font-extrabold text-sm">${esc(group.title)}</h3>` +
+        `<div class="flex gap-1"><button type="button" onclick="APP.toggleAccessGroup('${selected.id}','${group.id}',true)" class="px-2 py-1 rounded-lg bg-emerald-50 text-[10px] font-bold">إظهار الكل</button>` +
+        `<button type="button" onclick="APP.toggleAccessGroup('${selected.id}','${group.id}',false)" class="px-2 py-1 rounded-lg bg-slate-100 text-[10px] font-bold">إخفاء</button></div></div>` +
+        `<div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">${rows}</div></div>`
+      );
+    }).join("");
     const groups = ACTION_GROUPS.map((group) => {
       const rows = group.items.map(([key, label]) => checkRow(selected.id, "actions", key, label, access.actions[key] === true)).join("");
       return (
@@ -417,8 +507,9 @@
       `<button type="button" onclick="APP.stageWorkerAccess('${selected.id}','field')" class="py-2.5 rounded-xl bg-amber-100 text-amber-950 text-xs font-extrabold">عامل ميداني</button>` +
       `<button type="button" onclick="APP.stageWorkerAccess('${selected.id}','inspect')" class="py-2.5 rounded-xl bg-sky-100 text-sky-950 text-xs font-extrabold">فحص فقط</button>` +
       `<button type="button" onclick="APP.stageWorkerAccess('${selected.id}','simple')" class="col-span-2 py-2.5 rounded-xl bg-white border text-xs font-extrabold">أزرار قليلة على الخلية فقط</button></div>` +
-      `<div class="bg-white rounded-2xl border border-slate-200 p-3 space-y-2"><div class="flex items-center justify-between"><h3 class="font-extrabold text-sm">الصفحات</h3><span class="text-[10px] text-slate-400">الإعدادات تبقى ظاهرة</span></div><div class="grid grid-cols-2 gap-1.5">${pages}</div>` +
+      `<div class="bg-white rounded-2xl border border-slate-200 p-3 space-y-2"><div class="flex items-center justify-between"><h3 class="font-extrabold text-sm">الصفحات</h3><span class="text-[10px] text-slate-400">الإعدادات تبقى ظاهرة</span></div><p class="text-[11px] text-slate-500">المصروفات والتقارير زر صفحة كاملة. لا تظهر للعامل إلا إذا فعّلتها هنا، ولا تُقسّم من داخل الصفحة.</p><div class="grid grid-cols-2 gap-1.5">${pages}</div>` +
       `<button type="button" onclick="APP.openWorkerScopeModal('${selected.id}')" class="w-full py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-extrabold text-emerald-900">تحديد الخلايا أو الموقع الذي يراه</button></div>` +
+      viewBlocks +
       groups +
       `<button type="button" onclick="APP.saveWorkerAccess('${selected.id}')" class="w-full py-3 rounded-xl bg-emerald-800 text-white font-extrabold">حفظ صلاحيات هذا العامل</button></div>`
     );

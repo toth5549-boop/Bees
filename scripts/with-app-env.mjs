@@ -110,12 +110,8 @@ function main(argv) {
     console.error("usage: node scripts/with-app-env.mjs <command> [args…]");
     process.exit(2);
   }
-  const root = projectRoot();
-  const env = mergeAppEnv(readAppEnv(root), process.env);
-  const executable = command === "vite"
-    ? [process.execPath, join(root, "node_modules", "vite", "bin", "vite.js")]
-    : [command];
-  const child = spawn(executable[0], [...executable.slice(1), ...args], { stdio: "inherit", env });
+  const env = mergeAppEnv(readAppEnv(projectRoot()), process.env);
+  const child = spawn(command, args, { stdio: "inherit", env });
   // The dev server is long-running and is stopped by signalling this wrapper.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     process.on(signal, () => child.kill(signal));

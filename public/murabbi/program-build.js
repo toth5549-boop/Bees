@@ -606,7 +606,7 @@
   };
 
   APP.startWeakInspection = function () {
-    const list = this.getAccessibleHives().filter((hive) => hive.status === "active" && Number(hive.score) < 60);
+    const list = this.getAccessibleHives().filter((hive) => hive.status === "active" && hive.score != null && hive.score !== "" && Number(hive.score) < 60);
     if (!list.length) {
       this.toast("لا توجد خلايا ضعيفة في نطاقك");
       return;
@@ -662,6 +662,7 @@
       honey: read("insFramesHoney"),
       pollen: read("insFramesPollen"),
       notes: read("insNotes"),
+      userTouched: true,
       at: new Date().toISOString(),
     };
     this.saveState();
@@ -672,10 +673,9 @@
     APP.renderInspectionFormView = function (hiveId) {
       const html = originalInspectionView.apply(this, arguments);
       const hive = (this.state.hives || []).find((item) => item.id === hiveId);
-      const last = hive && hive.inspections && hive.inspections[0];
-      const banner = last
-        ? '<div class="rounded-xl bg-slate-50 border p-2 text-[11px]">آخر فحص ' + esc(last.date || "") + " • نحل " + esc(last.framesBees) + " • حضنة " + esc(last.framesBrood) + " • عسل " + esc(last.framesHoney) + "</div>"
-        : '<div class="rounded-xl bg-amber-50 border p-2 text-[11px]">لا يوجد فحص سابق لهذه الخلية.</div>';
+      const banner = hive
+        ? '<div class="rounded-xl bg-slate-50 border p-2 text-[11px]">تكوين الخلية ثابت: ' + esc(typeof APP.getHiveFrameCapacityLabel === "function" ? APP.getHiveFrameCapacityLabel(hive) : "") + ". الحضنة والقوة وباقي التقييم لا تُنسخ من الفحص السابق.</div>"
+        : "";
       const next = '<button type="button" onclick="APP.openNextInspection(\'' + hiveId + '\')" class="px-3 py-1.5 rounded-xl bg-emerald-800 text-white text-[11px] font-extrabold">الخلية التالية</button>';
       return html.replace(
         '<button type="button" onclick="APP.triggerBack()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">',
@@ -699,7 +699,7 @@
     const top = (this.viewStack || [])[this.viewStack.length - 1];
     if (top && top.name === "inspection_form") {
       const draft = (this.state.inspectionDrafts || {})[top.hiveId];
-      if (draft) {
+      if (draft && draft.userTouched && !document.getElementById("insEditId")?.value) {
         const set = (id, value) => {
           const node = document.getElementById(id);
           if (node && value !== undefined && value !== "") node.value = value;
@@ -956,7 +956,7 @@
     const owners = Array.from(new Set(hives.map((hive) => hive.partner).filter(Boolean)));
     const filteredHives = hives.filter((hive) => (!apiary || hive.apiary === apiary) && (!owner || hive.partner === owner));
     const rows = Object.keys(byHive).filter((id) => filteredHives.some((hive) => hive.id === id)).map((id) => "<div class='flex justify-between text-[11px]'><span>" + esc(hiveName(id)) + "</span><b>" + byHive[id] + " غ</b></div>").join("") || "<p class='text-[11px] text-slate-500'>لا جني مطابق للتصفية.</p>";
-    const weak = filteredHives.filter((hive) => hive.status === "active" && hive.score < 60).length;
+    const weak = filteredHives.filter((hive) => hive.status === "active" && hive.score != null && hive.score !== "" && Number(hive.score) < 60).length;
     const workers = {};
     filteredHives.forEach((hive) => {
       (hive.inspections || []).forEach((item) => {
@@ -1020,7 +1020,14 @@
 
   const originalRender = APP.render;
   APP.render = function () {
+    if (typeof this.refreshSmartNotices === "function") this.refreshSmartNotices();
     const top = (this.viewStack || [])[this.viewStack.length - 1];
+    if (top && top.name === "smart_notices" && typeof this.renderSmartNotices === "function") {
+      const main = document.getElementById("appMain");
+      if (main) main.innerHTML = this.renderSmartNotices();
+      if (typeof this.translateVisiblePage === "function") this.translateVisiblePage();
+      return;
+    }
     if (top && top.name === "hive_timeline") {
       const main = document.getElementById("appMain");
       if (main) main.innerHTML = this.renderHiveTimeline(top.hiveId);
@@ -1043,6 +1050,36 @@
     const rendered = originalRender.apply(this, arguments);
     this.armOpenForms();
     return rendered;
+  };
+
+  APP.renderSmartNotices = function () {
+    const me = this.state.currentUserId;
+    const tones = { task: "مهمة", late: "متأخر", message: "رسالة", inspect: "فحص", weak: "ضعيفة", care: "علاج" };
+    const rows = (this.state.notices || []).filter((notice) => typeof this.noticeStillOpen === "function" ? this.noticeStillOpen(notice, me) : (notice.userIds || []).includes(me));
+    const cards = rows.map((notice) => {
+      const taskOpen = notice.tone === "task" || notice.tone === "late" || notice.go === "task";
+      const seen = !taskOpen && notice.read && notice.read[me];
+      return '<button type="button" onclick="APP.openWorkNotice(\'' + notice.id + '\')" class="w-full text-right rounded-2xl border p-3 ' + (seen ? "bg-white border-slate-200" : "bg-sky-50 border-sky-300") + '"><div class="text-[10px] font-black text-emerald-800">' + esc(tones[notice.tone] || "تنبيه") + "</div><div class=\"text-sm font-extrabold\">" + esc(notice.title) + "</div></button>";
+    }).join("");
+    const device = typeof Notification === "undefined" ? "هذا المتصفح لا يدعم إشعار الجهاز" : Notification.permission === "granted" ? "إشعار الجهاز مفعّل" : "إشعار الجهاز غير مفعّل";
+    return '<div class="space-y-3 animate-fade-in"><div class="flex items-center gap-2"><button type="button" onclick="APP.triggerBack()" class="px-3 h-9 rounded-full bg-white border text-xs font-extrabold">رجوع</button><div><h2 class="font-black text-lg">الإشعارات الذكية</h2><p class="text-[11px] text-slate-500">' + esc(device) + "</p></div></div>" +
+      '<button type="button" onclick="APP.enableWorkNotices()" class="w-full py-2.5 rounded-xl bg-emerald-800 text-white text-xs font-extrabold">تفعيل إشعار الجهاز</button>' +
+      '<button type="button" onclick="APP.markAllNoticesRead()" class="w-full py-2 rounded-xl bg-white border text-xs font-extrabold">تعليم الكل كمقروء</button>' +
+      (cards || '<p class="text-xs text-slate-500">لا تنبيهات الآن. تظهر هنا المهام والرسائل والفحص المتأخر والخلايا الضعيفة.</p>') + "</div>";
+  };
+
+  APP.markAllNoticesRead = function () {
+    const me = this.state.currentUserId;
+    const now = new Date().toISOString();
+    (this.state.notices || []).forEach((notice) => {
+      if (notice.tone === "task" || notice.tone === "late" || notice.go === "task") return;
+      if (!(notice.userIds || []).includes(me)) return;
+      notice.read = notice.read || {};
+      notice.read[me] = now;
+    });
+    this.saveState();
+    if (typeof this.paintSmartBell === "function") this.paintSmartBell();
+    this.render();
   };
 
   function renderPins() {
@@ -1703,6 +1740,24 @@
     this.toast("حُفظ اسم الدخول وكلمة المرور");
   };
 
+  APP.changeOwnPassword = function () {
+    const user = this.getCurrentUser();
+    if (!user) return;
+    const password = window.prompt("كلمة المرور الجديدة", "");
+    if (!password || password.length < 4) {
+      this.toast("كلمة المرور 4 أحرف على الأقل");
+      return;
+    }
+    const again = window.prompt("أعد كلمة المرور", "");
+    if (again !== password) {
+      this.toast("كلمتا المرور غير متطابقتين");
+      return;
+    }
+    user.passwordHash = passHash(password);
+    this.saveState();
+    this.toast("تم تغيير الرقم السري");
+  };
+
   APP.openCreateUser = function () {
     if (!this.isAdmin()) return;
     const modal = document.getElementById("modalContainer");
@@ -1760,7 +1815,7 @@
     const cards = hives.map((hive) => {
       const last = hive.inspections[0] || {};
       const light = this.getTrafficLight ? this.getTrafficLight(hive) : { dot: "" };
-      return '<button type="button" onclick="APP.pushView({name:\'hive_detail\',hiveId:\'' + hive.id + '\'})" class="rounded-2xl border bg-white p-2 text-center shadow-sm"><div class="font-black text-sm">' + (light.dot || "") + " " + esc(hive.code) + '</div><div class="text-[10px] text-slate-500">' + esc(last.date || "") + '</div><div class="text-[10px] font-bold text-emerald-800">' + (hive.status === "active" ? (hive.score || 0) + "%" : "فارغة") + "</div></button>";
+      return '<button type="button" onclick="APP.pushView({name:\'hive_detail\',hiveId:\'' + hive.id + '\'})" class="rounded-2xl border bg-white p-2 text-center shadow-sm"><div class="font-black text-sm">' + (light.dot || "") + " " + esc(hive.code) + '</div><div class="text-[10px] text-slate-500">' + esc(last.date || "") + '</div><div class="text-[10px] font-bold text-emerald-800">' + (hive.status === "active" ? (hive.score == null || hive.score === "" ? "لم تُفحص" : hive.score + "%") : "فارغة") + "</div></button>";
     }).join("");
     const stale = this.getAccessibleHives().filter((hive) => {
       if (hive.status !== "active") return false;
