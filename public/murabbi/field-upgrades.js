@@ -1043,8 +1043,9 @@
     return { en: tpl.en, am: tpl.am, via: "template", ar: tpl.ar, id: tpl.id };
   };
 
-  async function askProvider(app, opts, provider) {
-    const settings = app.state.settings || {};
+  APP.askAi = async function (opts) {
+    const settings = this.state.settings || {};
+    const provider = opts.provider || settings.aiProvider || "builtin";
     const apiKey = provider === "gemini" ? settings.geminiApiKey : provider === "xai" ? settings.xaiApiKey : provider === "openai" ? settings.openaiApiKey : "";
     if (typeof window.murabbiAskAi !== "function") return { ok: false, error: "bridge" };
     try {
@@ -1053,26 +1054,12 @@
         prompt: opts.prompt || "",
         images: opts.images || [],
         provider,
-        apiKey: provider === "builtin" ? "" : (apiKey || ""),
+        apiKey: apiKey || "",
         model: settings.aiModel || "",
       });
     } catch (error) {
       return { ok: false, error: "network" };
     }
-  }
-
-  APP.askAi = async function (opts) {
-    const settings = this.state.settings || {};
-    const provider = opts.provider || settings.aiProvider || "builtin";
-    const first = await askProvider(this, opts, provider);
-    if (first && first.ok) return first;
-    const builtinMiss = !first || first.error === "no_builtin" || first.error === "missing_key";
-    if (provider === "builtin" && settings.xaiApiKey && builtinMiss) {
-      const saved = await askProvider(this, opts, "xai");
-      if (saved && saved.ok) return saved;
-      return saved || first;
-    }
-    return first;
   };
 
   APP.translateArabic = async function (text) {
@@ -1761,24 +1748,23 @@
   APP.aiKeyPanelHtml = function () {
     const settings = this.state.settings || {};
     const provider = settings.aiProvider || "builtin";
-    const show = (name) => provider === name || (provider === "builtin" && name === "xai");
-    const box = (id, label, value, placeholder, visible) =>
-      '<div id="' + id + '" class="' + (visible ? "" : "hidden ") + '"><label class="font-bold text-slate-600">' + label + '</label><input data-ai-key type="password" value="' + esc(value || "") + '" placeholder="' + placeholder + '" autocomplete="off" class="w-full mt-1 border border-slate-300 rounded-xl p-2.5 text-slate-900 bg-white" dir="ltr" /></div>';
+    const box = (id, label, value, placeholder, show) =>
+      '<div id="' + id + '" class="' + (show ? "" : "hidden ") + '"><label class="font-bold text-slate-600">' + label + '</label><input data-ai-key type="password" value="' + esc(value || "") + '" placeholder="' + placeholder + '" class="w-full mt-1 border border-slate-300 rounded-xl p-2.5" /></div>';
     return (
       '<div class="rounded-2xl border border-purple-200 bg-purple-50 p-3 space-y-2">' +
-      '<div class="font-extrabold text-sm text-purple-950">مفتاح التحليل</div>' +
-      '<p class="text-[11px] text-purple-900">المدمج يُجرَّب أولاً من الخادم. إذا لم يكن متاحاً يُستخدم مفتاح Grok الذي تلصقه هنا. التحليل والصور والترجمة تسلك نفس الطريق.</p>' +
-      '<label class="font-bold text-slate-600">المصدر</label>' +
-      '<select id="aiProviderInput" onchange="APP.onAiProviderChange(this.value)" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold bg-white text-slate-900">' +
-      '<option value="builtin"' + (provider === "builtin" ? " selected" : "") + ">مدمج ثم مفتاح Grok المحفوظ</option>" +
-      '<option value="xai"' + (provider === "xai" ? " selected" : "") + ">مفتاح Grok / xAI فقط</option>" +
+      '<div class="font-extrabold text-sm text-purple-950">مفتاح التحليل المباشر</div>' +
+      '<p class="text-[11px] text-purple-900">يُستخدم لتحليل الخلية والصور وترجمة الرسائل من العربية. المفتاح يبقى على هذا الجهاز ولا يُعرض في النتائج.</p>' +
+      '<label class="font-bold text-slate-600">مصدر الذكاء</label>' +
+      '<select id="aiProviderInput" onchange="APP.onAiProviderChange(this.value)" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold">' +
+      '<option value="builtin"' + (provider === "builtin" ? " selected" : "") + ">Grok المدمج إن كان متاحاً</option>" +
       '<option value="gemini"' + (provider === "gemini" ? " selected" : "") + ">Google Gemini بمفتاحي</option>" +
+      '<option value="xai"' + (provider === "xai" ? " selected" : "") + ">Grok / xAI بمفتاحي</option>" +
       '<option value="openai"' + (provider === "openai" ? " selected" : "") + ">OpenAI بمفتاحي</option></select>" +
-      box("aiKeyBox_xai", provider === "builtin" ? "مفتاح Grok الاحتياطي" : "مفتاح xAI", settings.xaiApiKey, "xai-...", show("xai")) +
-      box("aiKeyBox_gemini", "مفتاح Gemini", settings.geminiApiKey, "AIzaSy...", show("gemini")) +
-      box("aiKeyBox_openai", "مفتاح OpenAI", settings.openaiApiKey, "sk-...", show("openai")) +
+      box("aiKeyBox_gemini", "مفتاح Gemini", settings.geminiApiKey, "AIzaSy...", provider === "gemini") +
+      box("aiKeyBox_xai", "مفتاح xAI", settings.xaiApiKey, "xai-...", provider === "xai") +
+      box("aiKeyBox_openai", "مفتاح OpenAI", settings.openaiApiKey, "sk-...", provider === "openai") +
       '<label class="font-bold text-slate-600">النموذج (اختياري)</label>' +
-      '<input id="aiModelInput" value="' + esc(settings.aiModel || "") + '" placeholder="فارغ = grok-4.5" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs bg-white text-slate-900" dir="ltr" />' +
+      '<input id="aiModelInput" value="' + esc(settings.aiModel || "") + '" placeholder="يُترك فارغاً للنموذج الافتراضي" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs" />' +
       '<div class="grid grid-cols-2 gap-2">' +
       '<button type="button" onclick="APP.saveAiKeySettings()" class="py-2.5 rounded-xl bg-purple-800 text-white text-xs font-extrabold">حفظ المفتاح</button>' +
       '<button type="button" onclick="APP.testAiKey()" class="py-2.5 rounded-xl bg-white border border-purple-300 text-purple-950 text-xs font-extrabold">تجربة الاتصال</button></div>' +
@@ -1787,12 +1773,9 @@
   };
 
   APP.onAiProviderChange = function (value) {
-    const showXai = value === "xai" || value === "builtin";
-    document.getElementById("aiKeyBox_xai")?.classList.toggle("hidden", !showXai);
-    document.getElementById("aiKeyBox_gemini")?.classList.toggle("hidden", value !== "gemini");
-    document.getElementById("aiKeyBox_openai")?.classList.toggle("hidden", value !== "openai");
-    const label = document.querySelector("#aiKeyBox_xai label");
-    if (label) label.textContent = value === "builtin" ? "مفتاح Grok الاحتياطي" : "مفتاح xAI";
+    ["gemini", "xai", "openai"].forEach((name) => {
+      document.getElementById("aiKeyBox_" + name)?.classList.toggle("hidden", value !== name);
+    });
   };
 
   APP.saveAiKeySettings = function () {
@@ -1815,11 +1798,9 @@
     if (box) box.textContent = "جارٍ تجربة الاتصال…";
     const result = await this.askAi({ mode: "ping", prompt: "ping" });
     if (!box) return;
-    if (result && result.ok) box.textContent = "تم قبول المفتاح. الاتصال ناجح عبر " + ((this.state.settings || {}).aiProvider || "builtin") + ". التحليل والصور جاهزان.";
+    if (result && result.ok) box.textContent = "الاتصال ناجح عبر " + ((this.state.settings || {}).aiProvider || "builtin") + ". التحليل والصور جاهزان.";
     else if (result && result.error === "no_builtin") box.textContent = "التحليل المدمج غير متاح. اختر Gemini أو Grok والصق المفتاح ثم أعد التجربة.";
     else if (result && result.error === "missing_key") box.textContent = "المفتاح غير محفوظ. الصقه ثم اضغط حفظ المفتاح.";
-    else if (result && String(result.error || "").indexOf("provider_401") === 0) box.textContent = "المفتاح مرفوض. تأكد أنه من المصدر الذي اخترته، ثم الصقه كاملاً من جديد.";
-    else if (result && String(result.error || "").indexOf("provider_403") === 0) box.textContent = "المفتاح موجود لكن الحساب لا يسمح بهذا الطلب. راجع صلاحية المفتاح.";
     else box.textContent = "تعذر الاتصال: " + ((result && result.error) || "غير معروف") + ". تأكد أن المفتاح صحيح وأن المصدر المختار يطابقه.";
   };
 
@@ -1865,7 +1846,7 @@
     if (provider === "gemini") return settings.geminiApiKey ? "Gemini محفوظ على هذا الجهاز ويُستخدم في التحليل والترجمة." : "اختر Gemini من الإعدادات وألصق المفتاح.";
     if (provider === "xai") return settings.xaiApiKey ? "مفتاح Grok محفوظ على هذا الجهاز." : "ألصق مفتاح xAI في الإعدادات.";
     if (provider === "openai") return settings.openaiApiKey ? "مفتاح OpenAI محفوظ على هذا الجهاز." : "ألصق مفتاح OpenAI في الإعدادات.";
-    if (provider === "builtin") return settings.xaiApiKey ? "يُجرَّب المدمج أولاً، ثم مفتاح Grok المحفوظ على هذا الجهاز." : "يُستخدم المفتاح المدمج من الخادم. أضف مفتاح Grok الاحتياطي إذا لم ينجح الاختبار.";
+    return "التحليل المدمج يعمل إن كان الخادم مجهزاً، وإلا الصق مفتاح Gemini أو Grok.";
   };
 
   const originalTemplateEditor = APP.openTemplateEditor;

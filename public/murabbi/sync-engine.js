@@ -501,16 +501,6 @@
   let cloudTimer = 0;
   let cloudBusy = false;
 
-  function inspectionIdle(root) {
-    const app = root.APP;
-    if (!app) return true;
-    const top = (app.viewStack || [])[app.viewStack.length - 1];
-    if (top && (top.name === "inspection_form" || top.name === "care_form")) return false;
-    const guard = root.NAV_GUARD;
-    if (guard && guard.isDirty) return false;
-    return true;
-  }
-
   function setBadge(on, text) {
     root.__murabbiCloudOn = on;
     const badge = root.document && root.document.getElementById("syncStatusBadge");
@@ -545,7 +535,7 @@
         if (typeof root.murabbiNormalizeState === "function") root.murabbiNormalizeState(root.APP.state);
         const save = root.APP.saveState;
         try { save.call(root.APP); } catch (error) { noteLag("save"); }
-        if (typeof root.APP.render === "function" && inspectionIdle(root)) root.APP.render();
+        if (typeof root.APP.render === "function") root.APP.render();
       }
       const pushed = await root.murabbiCloud({ action: "push", state: stripState(root.APP.state), times });
       if (pushed && pushed.ok && pushed.state) {
@@ -557,7 +547,7 @@
           if (typeof root.murabbiNormalizeState === "function") root.murabbiNormalizeState(root.APP.state);
           const save = root.APP.saveState;
           try { save.call(root.APP); } catch (error) { noteLag("save"); }
-          if (typeof root.APP.render === "function" && inspectionIdle(root)) root.APP.render();
+          if (typeof root.APP.render === "function") root.APP.render();
         }
         setBadge(true, "تمت المزامنة");
         const photos = await syncPhotos();
@@ -650,7 +640,7 @@
     }
     if (changed) {
       try { app.saveState(); } catch (error) { noteLag("photo-save"); }
-      if (typeof app.render === "function" && inspectionIdle(root)) app.render();
+      if (typeof app.render === "function") app.render();
     }
     return { up, down };
   }
@@ -688,7 +678,7 @@
     }
     if (changed) {
       try { app.saveState(); } catch (error) { noteLag("audio-save"); }
-      if (typeof app.render === "function" && inspectionIdle(root)) app.render();
+      if (typeof app.render === "function") app.render();
     }
     return { up, down };
   }

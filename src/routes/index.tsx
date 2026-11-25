@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import shellHtml from "../murabbi/shell.html?raw";
 import engineSource from "../../public/murabbi/engine.js?raw";
 import domainSource from "../../public/murabbi/domain-core.js?raw";
@@ -19,7 +19,7 @@ import { murabbiAiComplete } from "@/lib/murabbi-ai";
 import { murabbiCloud } from "@/lib/murabbi-cloud";
 import { murabbiLookupLanguage } from "@/lib/language-lookup";
 
-const FIELD_BUILD = "20261125-inspect";
+const FIELD_BUILD = "20261124-ui";
 const SOURCES = [
   engineSource,
   domainSource,
@@ -46,10 +46,7 @@ function runClassic(source: string) {
 export const Route = createFileRoute("/")({ component: Home });
 
 function Home() {
-  const hostRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const host = hostRef.current;
-    if (host && !host.querySelector("#appMain")) host.innerHTML = shellHtml;
     const win = window as Window & {
       __murabbiScriptsReady?: boolean;
       bootMurabbi?: () => void;
@@ -76,6 +73,6 @@ function Home() {
   }, []);
 
   return (
-    <div id="murabbi-host" ref={hostRef} data-field-build={FIELD_BUILD} className="min-h-screen" />
+    <div id="murabbi-host" data-field-build={FIELD_BUILD} className="min-h-screen" dangerouslySetInnerHTML={{ __html: shellHtml }} />
   );
 }
