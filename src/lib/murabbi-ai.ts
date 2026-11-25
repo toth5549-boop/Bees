@@ -3,7 +3,7 @@ import { createServerFn } from "@tanstack/react-start";
 type AiImage = { mime: string; data: string };
 type AiRequest = {
   mode: "chat" | "translate" | "vision" | "ping";
-  provider: "builtin" | "gemini" | "xai" | "openai";
+  provider: "builtin" | "gemini" | "xai" | "openai" | "openrouter";
   apiKey: string;
   model: string;
   prompt: string;
@@ -25,9 +25,9 @@ function asRequest(input: unknown): AiRequest {
   const images = Array.isArray(raw.images) ? raw.images.slice(0, 4) : [];
   return {
     mode: mode === "translate" || mode === "vision" || mode === "ping" ? mode : "chat",
-    provider: provider === "gemini" || provider === "xai" || provider === "openai" ? provider : "builtin",
-    apiKey: String(raw.apiKey || "").trim().slice(0, 300),
-    model: String(raw.model || "").trim().slice(0, 80),
+    provider: provider === "gemini" || provider === "xai" || provider === "openai" || provider === "openrouter" ? provider : "builtin",
+    apiKey: String(raw.apiKey || "").trim().slice(0, 500),
+    model: String(raw.model || "").trim().slice(0, 120),
     prompt: String(raw.prompt || "").slice(0, 4000),
     images: images
       .map((item) => {
@@ -136,17 +136,26 @@ async function complete(req: AiRequest): Promise<AiResult> {
       return text ? { ok: true, text } : { ok: false, error: "empty_reply" };
     }
 
-    const model = req.model || (provider === "openai" ? "gpt-4o-mini" : "grok-4.5");
+    const openrouter = provider === "openrouter";
+    const model = req.model || (openrouter ? "openai/gpt-4o" : provider === "openai" ? "gpt-4o-mini" : "grok-4.5");
     const content: Array<{ type: string; text?: string; image_url?: { url: string } }> = [{ type: "text", text: userText }];
     req.images.forEach((img) => {
       content.push({ type: "image_url", image_url: { url: `data:${img.mime};base64,${img.data}` } });
     });
-    const url = provider === "openai" ? "https://api.openai.com/v1/chat/completions" : "https://api.x.ai/v1/chat/completions";
-    const result = await postJson(
-      url,
-      { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-      { model, max_tokens: maxTokens, messages: [{ role: "user", content }] },
-    );
+    const url = openrouter
+      ? "https://openrouter.ai/api/v1/chat/completions"
+      : provider === "openai"
+        ? "https://api.openai.com/v1/chat/completions"
+        : "https://api.x.ai/v1/chat/completions";
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    };
+    if (openrouter) {
+      headers["HTTP-Referer"] = "https://openrouter.ai";
+      headers["X-Title"] = "المربي الذكي";
+    }
+    const result = await postJson(url, headers, { model, max_tokens: maxTokens, messages: [{ role: "user", content }] });
     if (!result.ok) {
       const body = result.json as { error?: { message?: string } | string };
       const message = typeof body?.error === "string" ? body.error : body?.error?.message || "";
