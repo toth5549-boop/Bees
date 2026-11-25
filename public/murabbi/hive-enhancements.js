@@ -37,7 +37,7 @@
         if (!photo) return "";
         return (
           '<button type="button" onclick="APP.openInspectionPhoto(\'' + hive.id + "','" + id + '\')" class="relative aspect-square rounded-xl overflow-hidden border border-slate-200 bg-slate-100">' +
-          '<img src="' + (photo.dataUrl || "") + '" alt="صورة ' + side + '" class="w-full h-full object-cover" />' +
+          '<img data-photo="' + id + '" src="' + (photo.dataUrl || "") + '" alt="صورة ' + side + '" class="w-full h-full object-cover" />' +
           '<span class="absolute bottom-1 right-1 bg-black/70 text-white text-[9px] px-1 rounded">' + side + "</span></button>"
         );
       })

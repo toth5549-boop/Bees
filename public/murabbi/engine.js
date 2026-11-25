@@ -1427,16 +1427,17 @@
             <!-- أرشيف صور الخلية وعارض الصور الزمني (Timeline Photo Viewer + WebP) -->
             <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
               <div class="flex items-center justify-between">
-                <h3 class="font-extrabold text-sm text-slate-800">🖼️ عارض الصور الزمني WebP (${(h.photos||[]).length})</h3>
+                <h3 id="hivePhotoCount" class="font-extrabold text-sm text-slate-800">🖼️ عارض الصور الزمني WebP (${(h.photos||[]).length})</h3>
                 <div class="flex items-center gap-1">
                   ${[["all","الكل"],["front","أمام"],["back","خلف"],["frame","برواز"]].map(([id, label]) => `<button type="button" onclick="APP.photoSideFilter='${id}'; APP.render()" class="px-2 py-1 rounded-lg text-[10px] font-extrabold ${(this.photoSideFilter || "all") === id ? "bg-emerald-800 text-white" : "bg-slate-100 text-slate-700"}">${label}</button>`).join("")}
                 </div>
               </div>
               ${(h.photos||[]).length === 0 ? '<p class="text-xs text-slate-400">لا توجد صور ملتقطة لهذه الخلية بعد.</p>' : `
-                <div class="grid grid-cols-3 gap-2">
+                <div id="hivePhotoGrid" class="grid grid-cols-3 gap-2">
                   ${(h.photos||[]).filter((p) => { const f = this.photoSideFilter || "all"; if (f === "all") return true; if (f === "frame") return p.side === "frame" || (!p.side && p.kind !== "entrance"); return p.side === f; }).map((p) => `
                     <div onclick="APP.openInspectionPhoto('${h.id}', '${p.id}')" class="relative rounded-xl overflow-hidden border border-slate-200 aspect-square bg-slate-100 cursor-pointer hover:ring-2 hover:ring-emerald-500">
-                      <img src="${p.dataUrl}" alt="صورة الخلية ${h.code}" class="w-full h-full object-cover" />
+                      <img data-photo="${p.id}" src="${p.dataUrl || ""}" alt="صورة الخلية ${h.code}" class="w-full h-full object-cover" />
+                      ${p.dataUrl ? "" : '<span data-photo-wait="' + p.id + '" class="absolute inset-0 flex items-center justify-center text-[10px] text-slate-500 px-1 text-center">تصل الصورة</span>'}
                       <span class="absolute top-1 left-1 bg-emerald-900/80 text-white text-[8px] px-1 rounded">${p.side === "front" ? "أمام" : p.side === "back" ? "خلف" : p.side === "hive" ? "الخلية" : p.kind === "entrance" ? "مدخل" : "براويز"}</span>
                       <span class="absolute bottom-1 right-1 bg-black/75 text-white text-[9px] px-1.5 py-0.5 rounded">${p.date}${p.time ? " " + p.time : ""}</span>
                     </div>
@@ -4287,7 +4288,7 @@
           return;
         }
         window.__murabbiDidBoot = true;
-        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=v28').catch(() => {});
+        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=v31').catch(() => {});
         APP.init();
         window.dispatchEvent(new Event('murabbi:app-ready'));
       } catch (err) {

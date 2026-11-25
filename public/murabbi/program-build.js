@@ -1435,6 +1435,52 @@
     );
   }
 
+  APP.paintPhoto = function (id) {
+    let found = null;
+    (this.state.hives || []).some((hive) => (hive.photos || []).some((photo) => {
+      if (photo.id !== id) return false;
+      found = photo;
+      return true;
+    }));
+    if (!found || !found.dataUrl) return;
+    document.querySelectorAll('[data-photo="' + id + '"]').forEach((img) => {
+      if (img.getAttribute("src") !== found.dataUrl) img.setAttribute("src", found.dataUrl);
+    });
+    document.querySelectorAll('[data-photo-wait="' + id + '"]').forEach((node) => node.remove());
+  };
+
+  APP.paintPendingPhotos = function () {
+    (this.state.hives || []).forEach((hive) => (hive.photos || []).forEach((photo) => {
+      if (photo.dataUrl) this.paintPhoto(photo.id);
+    }));
+  };
+
+  APP.refreshHivePhotoGrid = function () {
+    const top = (this.viewStack || []).slice(-1)[0];
+    const grid = document.getElementById("hivePhotoGrid");
+    if (!top || top.name !== "hive_detail" || !grid) {
+      this.paintPendingPhotos();
+      return;
+    }
+    const hive = (this.state.hives || []).find((item) => item.id === top.hiveId);
+    if (!hive) return;
+    const filter = this.photoSideFilter || "all";
+    const photos = (hive.photos || []).filter((photo) => {
+      if (filter === "all") return true;
+      if (filter === "frame") return photo.side === "frame" || (!photo.side && photo.kind !== "entrance");
+      return photo.side === filter;
+    });
+    const count = document.getElementById("hivePhotoCount");
+    if (count) count.textContent = "🖼️ عارض الصور الزمني WebP (" + (hive.photos || []).length + ")";
+    grid.innerHTML = photos.map((photo) => (
+      '<div onclick="APP.openInspectionPhoto(\'' + hive.id + "','" + photo.id + '\')" class="relative rounded-xl overflow-hidden border border-slate-200 aspect-square bg-slate-100 cursor-pointer">' +
+      '<img data-photo="' + photo.id + '" src="' + (photo.dataUrl || "") + '" alt="" class="w-full h-full object-cover" />' +
+      (photo.dataUrl ? "" : '<span data-photo-wait="' + photo.id + '" class="absolute inset-0 flex items-center justify-center text-[10px] text-slate-500 px-1 text-center">تصل الصورة</span>') +
+      '<span class="absolute top-1 left-1 bg-emerald-900/80 text-white text-[8px] px-1 rounded">' + (photo.side === "front" ? "أمام" : photo.side === "back" ? "خلف" : photo.side === "hive" ? "الخلية" : "براويز") + "</span>" +
+      '<span class="absolute bottom-1 right-1 bg-black/75 text-white text-[9px] px-1.5 py-0.5 rounded">' + (photo.date || "") + (photo.time ? " " + photo.time : "") + "</span></div>"
+    )).join("");
+  };
+
   APP.hydratePhotos = async function () {
     const hives = this.state.hives || [];
     for (let i = 0; i < hives.length; i += 1) {
@@ -1443,8 +1489,10 @@
         const photo = photos[j];
         if (photo.dataUrl || !photo.mediaId) continue;
         photo.dataUrl = await mediaGet(photo.mediaId);
+        if (photo.dataUrl) this.paintPhoto(photo.id);
       }
     }
+    this.paintPendingPhotos();
   };
 
   APP.offloadHivePhotos = async function (hiveId) {

@@ -628,6 +628,7 @@
       const start = at >= 0 ? html.lastIndexOf('<div class="p-3 rounded-xl bg-slate-50 border border-slate-100 text-xs space-y-1">', at) : -1;
       if (start >= 0) html = html.slice(0, start) + badge + html.slice(start);
     }
+    html = html.replace("</h2>", "</h2><button type=\"button\" onclick=\"APP.downloadPhotoArchive('" + hive.id + "')\" class=\"mt-2 px-3 py-1.5 rounded-lg bg-sky-800 text-white text-[11px] font-extrabold\">تنزيل صور هذه الخلية</button>");
     return html;
   };
 
@@ -844,7 +845,7 @@
       const photo = (hive.photos || []).find((item) => item.id === id);
       if (!photo) return "";
       const side = sideLabel(photo.side);
-      return '<div class="relative"><button type="button" onclick="APP.openInspectionPhoto(\'' + hive.id + "','" + id + '\')" class="block w-full aspect-square rounded-xl overflow-hidden border border-slate-200 bg-slate-100"><img src="' + (photo.dataUrl || "") + '" class="w-full h-full object-cover" alt="" /><span class="absolute bottom-1 right-1 bg-black/70 text-white text-[9px] px-1 rounded">' + side + '</span></button><button type="button" onclick="APP.deleteInspectionPhoto(\'' + hive.id + "','" + id + '\')" class="absolute top-1 left-1 z-10 bg-white/90 text-rose-700 text-[9px] font-extrabold px-1 rounded">حذف</button></div>';
+      return '<div class="relative"><button type="button" onclick="APP.openInspectionPhoto(\'' + hive.id + "','" + id + '\')" class="block w-full aspect-square rounded-xl overflow-hidden border border-slate-200 bg-slate-100"><img data-photo="' + id + '" src="' + (photo.dataUrl || "") + '" class="w-full h-full object-cover" alt="" /><span class="absolute bottom-1 right-1 bg-black/70 text-white text-[9px] px-1 rounded">' + side + '</span></button><button type="button" onclick="APP.deleteInspectionPhoto(\'' + hive.id + "','" + id + '\')" class="absolute top-1 left-1 z-10 bg-white/90 text-rose-700 text-[9px] font-extrabold px-1 rounded">حذف</button></div>';
     }).join("");
     return tiles ? '<div class="grid grid-cols-3 gap-2">' + tiles + "</div>" : "";
   }
@@ -1016,7 +1017,7 @@
       const photo = (hive.photos || []).find((item) => item.id === id);
       if (!photo) return "";
       const side = sideLabel(photo.side);
-      return '<div class="relative"><button type="button" onclick="APP.openInspectionPhoto(\'' + hive.id + "','" + id + '\')" class="block w-full aspect-square rounded-xl overflow-hidden border border-slate-200 bg-slate-100"><img src="' + (photo.dataUrl || "") + '" class="w-full h-full object-cover" alt="" /><span class="absolute bottom-1 right-1 bg-black/70 text-white text-[9px] px-1 rounded">' + side + '</span></button><button type="button" onclick="APP.deleteInspectionPhoto(\'' + hive.id + "','" + id + '\')" class="absolute top-1 left-1 z-10 bg-white/90 text-rose-700 text-[9px] font-extrabold px-1 rounded">حذف</button></div>';
+      return '<div class="relative"><button type="button" onclick="APP.openInspectionPhoto(\'' + hive.id + "','" + id + '\')" class="block w-full aspect-square rounded-xl overflow-hidden border border-slate-200 bg-slate-100"><img data-photo="' + id + '" src="' + (photo.dataUrl || "") + '" class="w-full h-full object-cover" alt="" /><span class="absolute bottom-1 right-1 bg-black/70 text-white text-[9px] px-1 rounded">' + side + '</span></button><button type="button" onclick="APP.deleteInspectionPhoto(\'' + hive.id + "','" + id + '\')" class="absolute top-1 left-1 z-10 bg-white/90 text-rose-700 text-[9px] font-extrabold px-1 rounded">حذف</button></div>';
     }).join("");
     const add = (side, label, color) => '<label class="py-3 rounded-xl text-white text-center text-[11px] font-extrabold cursor-pointer" style="background:' + color + '">' + label + '<input type="file" accept="image/*" capture="environment" class="hidden" data-side="' + side + '" onchange="APP.handleHivePhotoWebpLocalSave(event, \'' + hive.id + '\')" /></label>';
     const shots = hive.hiveCategory === "traditional"
@@ -1482,6 +1483,22 @@
     if (photo) this.openInspectionPhoto(hiveId, photo.id);
   };
 
+  if (!APP._photoCloseWrapped && typeof APP.forceCloseModal === "function") {
+    APP._photoCloseWrapped = true;
+    const closeModal = APP.forceCloseModal;
+    APP.forceCloseModal = function () {
+      document.documentElement.style.overflow = "";
+      document.body.style.overflow = "";
+      const modal = document.getElementById("modalContainer");
+      if (modal) {
+        modal.style.padding = "";
+        modal.style.alignItems = "";
+        modal.style.justifyContent = "";
+      }
+      return closeModal.apply(this, arguments);
+    };
+  }
+
   APP.openInspectionPhoto = function (hiveId, photoId) {
     const hive = this.state.hives.find((item) => item.id === hiveId);
     if (!hive) return;
@@ -1520,8 +1537,12 @@
       '<div style="position:relative;flex:1 1 auto;min-height:0">' +
       (newer ? '<button type="button" onclick="APP.openInspectionPhoto(\'' + hiveId + "','" + newer.id + '\')" style="position:absolute;left:4px;top:50%;transform:translateY(-50%);z-index:10;width:40px;height:56px;border-radius:12px;background:rgba(0,0,0,.35);font-weight:900;font-size:24px">‹</button>' : "") +
       (older ? '<button type="button" onclick="APP.openInspectionPhoto(\'' + hiveId + "','" + older.id + '\')" style="position:absolute;right:4px;top:50%;transform:translateY(-50%);z-index:10;width:40px;height:56px;border-radius:12px;background:rgba(0,0,0,.35);font-weight:900;font-size:24px">›</button>' : "") +
-      '<div id="photoStage" style="position:absolute;inset:0;overflow:hidden;touch-action:none">' +
-      '<img id="photoZoom" src="' + (photo.dataUrl || "") + '" alt="" draggable="false" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform-origin:center center;touch-action:none" />' +
+      '<div id="photoStage" style="position:absolute;inset:0;overflow:hidden;touch-action:none;background:#000">' +
+      '<img id="photoZoom" src="' + (photo.dataUrl || "") + '" alt="" draggable="false" style="position:absolute;left:0;top:0;max-width:none;transform-origin:0 0;touch-action:none;user-select:none;-webkit-user-drag:none" />' +
+      "</div>" +
+      '<div style="position:absolute;bottom:12px;left:50%;transform:translateX(-50%);z-index:12;display:flex;gap:8px">' +
+      '<button type="button" id="photoZoomOut" style="width:46px;height:46px;border-radius:999px;background:rgba(255,255,255,.18);font-size:28px;font-weight:900">−</button>' +
+      '<button type="button" id="photoZoomIn" style="width:46px;height:46px;border-radius:999px;background:rgba(255,255,255,.18);font-size:28px;font-weight:900">+</button>' +
       "</div></div></div>";
     modal.classList.remove("hidden");
     const goNewer = newer ? newer.id : "";
@@ -1530,10 +1551,13 @@
       const stage = document.getElementById("photoStage");
       const image = document.getElementById("photoZoom");
       if (!stage || !image) return;
+      document.documentElement.style.overflow = "hidden";
+      document.body.style.overflow = "hidden";
+      let base = 1;
       let scale = 1;
       let x = 0;
       let y = 0;
-      let pointers = new Map();
+      const pointers = new Map();
       let startDist = 0;
       let startScale = 1;
       let originX = 0;
@@ -1541,10 +1565,46 @@
       let panX = 0;
       let panY = 0;
       let lastTap = 0;
-      const paint = () => { image.style.transform = "translate(" + x + "px," + y + "px) scale(" + scale + ")"; };
+      let moved = false;
+      const paint = function () {
+        const sw = stage.clientWidth;
+        const sh = stage.clientHeight;
+        const width = (image.naturalWidth || 1) * base * scale;
+        const height = (image.naturalHeight || 1) * base * scale;
+        if (width <= sw) x = (sw - width) / 2;
+        else x = Math.min(0, Math.max(sw - width, x));
+        if (height <= sh) y = (sh - height) / 2;
+        else y = Math.min(0, Math.max(sh - height, y));
+        image.style.transform = "translate(" + x + "px," + y + "px) scale(" + (base * scale) + ")";
+      };
+      const zoomAt = function (next, cx, cy) {
+        next = Math.min(6, Math.max(1, next));
+        const ratio = next / scale;
+        x = cx - (cx - x) * ratio;
+        y = cy - (cy - y) * ratio;
+        scale = next;
+        paint();
+      };
+      const fit = function () {
+        const sw = stage.clientWidth || 1;
+        const sh = stage.clientHeight || 1;
+        const iw = image.naturalWidth || sw;
+        const ih = image.naturalHeight || sh;
+        image.style.width = iw + "px";
+        image.style.height = ih + "px";
+        base = Math.min(sw / iw, sh / ih);
+        scale = 1;
+        x = 0;
+        y = 0;
+        paint();
+      };
+      if (image.complete && image.naturalWidth) fit();
+      else image.addEventListener("load", fit);
       stage.addEventListener("pointerdown", function (event) {
-        stage.setPointerCapture(event.pointerId);
+        event.preventDefault();
+        try { stage.setPointerCapture(event.pointerId); } catch (error) { /* يبقى السحب على الصورة */ }
         pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        moved = false;
         if (pointers.size === 1) {
           panX = event.clientX;
           panY = event.clientY;
@@ -1556,46 +1616,65 @@
           startDist = Math.hypot(pair[0].x - pair[1].x, pair[0].y - pair[1].y) || 1;
           startScale = scale;
         }
-      });
+      }, { passive: false });
       stage.addEventListener("pointermove", function (event) {
         if (!pointers.has(event.pointerId)) return;
+        event.preventDefault();
         pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
         if (pointers.size >= 2) {
           const pair = Array.from(pointers.values());
           const dist = Math.hypot(pair[0].x - pair[1].x, pair[0].y - pair[1].y) || 1;
-          scale = Math.min(6, Math.max(1, startScale * (dist / startDist)));
-          paint();
-        } else if (scale > 1) {
-          x = originX + (event.clientX - panX);
-          y = originY + (event.clientY - panY);
+          const rect = stage.getBoundingClientRect();
+          zoomAt(startScale * (dist / startDist), ((pair[0].x + pair[1].x) / 2) - rect.left, ((pair[0].y + pair[1].y) / 2) - rect.top);
+          moved = true;
+        } else if (scale > 1.02) {
+          const dx = event.clientX - panX;
+          const dy = event.clientY - panY;
+          if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
+          x = originX + dx;
+          y = originY + dy;
           paint();
         }
-      });
+      }, { passive: false });
       const finish = function (event) {
         const start = pointers.get(event.pointerId);
         pointers.delete(event.pointerId);
         if (!start || pointers.size) return;
         const dx = event.clientX - start.x;
         const dy = event.clientY - start.y;
-        if (Math.abs(dx) < 12 && Math.abs(dy) < 12) {
+        if (Math.abs(dx) < 12 && Math.abs(dy) < 12 && !moved) {
           const now = Date.now();
           if (now - lastTap < 280) {
-            scale = scale > 1 ? 1 : 2.5;
-            x = 0;
-            y = 0;
-            paint();
+            const rect = stage.getBoundingClientRect();
+            if (scale > 1.05) zoomAt(1, rect.width / 2, rect.height / 2);
+            else zoomAt(2.6, event.clientX - rect.left, event.clientY - rect.top);
             lastTap = 0;
           } else lastTap = now;
           return;
         }
-        if (scale > 1) return;
-        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
+        if (scale > 1.02) return;
+        if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.4) {
           const target = dx < 0 ? goOlder : goNewer;
           if (target) APP.openInspectionPhoto(hiveId, target);
         }
       };
       stage.addEventListener("pointerup", finish);
       stage.addEventListener("pointercancel", finish);
+      stage.addEventListener("wheel", function (event) {
+        event.preventDefault();
+        const rect = stage.getBoundingClientRect();
+        zoomAt(scale * (event.deltaY < 0 ? 1.16 : 0.86), event.clientX - rect.left, event.clientY - rect.top);
+      }, { passive: false });
+      const bigger = document.getElementById("photoZoomIn");
+      const smaller = document.getElementById("photoZoomOut");
+      if (bigger) bigger.addEventListener("click", function (event) {
+        event.stopPropagation();
+        zoomAt(scale * 1.35, stage.clientWidth / 2, stage.clientHeight / 2);
+      });
+      if (smaller) smaller.addEventListener("click", function (event) {
+        event.stopPropagation();
+        zoomAt(scale / 1.35, stage.clientWidth / 2, stage.clientHeight / 2);
+      });
     }, 0);
   };
 

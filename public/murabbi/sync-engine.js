@@ -537,10 +537,39 @@
     return false;
   }
 
+  let photoQuietAt = 0;
+
+  function mergePhotosOnly(local, remote) {
+    const remoteHives = remote && Array.isArray(remote.hives) ? remote.hives : [];
+    (local.hives || []).forEach((hive) => {
+      const other = remoteHives.find((item) => item.id === hive.id);
+      if (!other || !Array.isArray(other.photos)) return;
+      const previous = new Map((hive.photos || []).map((photo) => [photo.id, photo.dataUrl || ""]));
+      hive.photos = mergeList(hive.photos, other.photos, {});
+      (hive.photos || []).forEach((photo) => {
+        if (!photo.dataUrl && previous.get(photo.id)) photo.dataUrl = previous.get(photo.id);
+      });
+    });
+  }
+
+  async function quietPhotos() {
+    if (Date.now() - photoQuietAt < 8000) return;
+    if (!root.murabbiCloud || !root.APP || !root.APP.state) return;
+    photoQuietAt = Date.now();
+    try {
+      const pulled = await root.murabbiCloud({ action: "pull" });
+      if (pulled && pulled.ok && pulled.state) mergePhotosOnly(root.APP.state, pulled.state);
+      await syncPhotos();
+    } catch (error) {
+      noteLag("quiet-photos");
+    }
+  }
+
   async function cloudCycle() {
     if (cloudBusy || !root.murabbiCloud || !root.APP || !root.APP.state) return;
     if (userHolding()) {
       setBadge(true, "المزامنة تنتظر");
+      quietPhotos();
       return;
     }
     if (root.navigator && root.navigator.onLine === false) {
@@ -640,9 +669,13 @@
     })).catch(() => false);
   }
 
+  let photoSyncing = false;
+
   async function syncPhotos() {
     const app = root.APP;
-    if (!app || !app.state || !root.murabbiCloud) return { up: 0, down: 0 };
+    if (!app || !app.state || !root.murabbiCloud || photoSyncing) return { up: 0, down: 0 };
+    photoSyncing = true;
+    try {
     if (typeof app.hydratePhotos === "function") {
       try { await app.hydratePhotos(); } catch (error) { noteLag("hydrate"); }
     }
@@ -674,13 +707,19 @@
           await mediaWrite(photo.mediaId, got.dataUrl);
           down += 1;
           changed = true;
+          if (typeof app.paintPhoto === "function") app.paintPhoto(photo.id);
         }
       }
     }
     if (changed) {
       try { app.saveState(); } catch (error) { noteLag("photo-save"); }
     }
+    if (down && typeof app.refreshHivePhotoGrid === "function") app.refreshHivePhotoGrid();
+    else if (typeof app.paintPendingPhotos === "function") app.paintPendingPhotos();
     return { up, down };
+    } finally {
+      photoSyncing = false;
+    }
   }
 
   async function syncAudio() {
