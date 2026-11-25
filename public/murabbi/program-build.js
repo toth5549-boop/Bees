@@ -2090,7 +2090,7 @@
       this.render();
     }
     if (typeof this.hydratePhotos === "function") {
-      this.hydratePhotos().then(() => this.render());
+      this.hydratePhotos();
     }
     if (!this._idleBound) {
       this._idleBound = true;
@@ -2100,6 +2100,9 @@
       };
       document.addEventListener("pointerdown", bump, true);
       document.addEventListener("keydown", bump, true);
+      document.addEventListener("input", bump, true);
+      document.addEventListener("change", bump, true);
+      document.addEventListener("focusin", bump, true);
       setInterval(() => {
         if (!this.state.settings.devicePinHash) return;
         if (Date.now() - this._lastInput < 10 * 60 * 1000) return;

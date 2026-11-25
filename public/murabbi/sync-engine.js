@@ -519,13 +519,36 @@
     badge.className = "inline-block text-[10px] px-2 py-1 rounded-lg " + (on ? "bg-emerald-500/25 text-emerald-100 border border-emerald-400/50" : "bg-amber-500/30 text-amber-50 border border-amber-200/40");
   }
 
+  function userHolding() {
+    const app = root.APP;
+    const doc = root.document;
+    if (!app || !doc) return false;
+    if (app._lastInput && Date.now() - app._lastInput < 30000) return true;
+    const el = doc.activeElement;
+    const tag = el && el.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (el && el.isContentEditable)) return true;
+    if (root.NAV_GUARD && root.NAV_GUARD.isDirty) return true;
+    const modal = doc.getElementById("modalContainer");
+    if (modal && !modal.classList.contains("hidden")) return true;
+    const guard = doc.getElementById("unsavedGuardModal");
+    if (guard && !guard.classList.contains("hidden")) return true;
+    const top = (app.viewStack || [])[app.viewStack.length - 1];
+    if (top && (top.name === "inspection_form" || top.name === "care_form")) return true;
+    return false;
+  }
+
   async function cloudCycle() {
     if (cloudBusy || !root.murabbiCloud || !root.APP || !root.APP.state) return;
+    if (userHolding()) {
+      setBadge(true, "المزامنة تنتظر");
+      return;
+    }
     if (root.navigator && root.navigator.onLine === false) {
       setBadge(false, "محلي بلا شبكة");
       return;
     }
     cloudBusy = true;
+    root.APP._fromCloud = true;
     try {
       const pulled = await root.murabbiCloud({ action: "pull" });
       if (!pulled || pulled.configured === false) {
@@ -544,8 +567,9 @@
         root.APP.state = merged;
         if (typeof root.murabbiNormalizeState === "function") root.murabbiNormalizeState(root.APP.state);
         const save = root.APP.saveState;
+        root.APP._cloudWrite = true;
         try { save.call(root.APP); } catch (error) { noteLag("save"); }
-        // لا نعيد رسم الصفحة من الخلفية؛ ذلك كان يمسح ما يكتبه المستخدم كل دورة مزامنة.
+        root.APP._cloudWrite = false;
       }
       const pushed = await root.murabbiCloud({ action: "push", state: stripState(root.APP.state), times });
       if (pushed && pushed.ok && pushed.state) {
@@ -556,7 +580,9 @@
           root.APP.state = finalState;
           if (typeof root.murabbiNormalizeState === "function") root.murabbiNormalizeState(root.APP.state);
           const save = root.APP.saveState;
+          root.APP._cloudWrite = true;
           try { save.call(root.APP); } catch (error) { noteLag("save"); }
+          root.APP._cloudWrite = false;
         }
         setBadge(true, "تمت المزامنة");
         const photos = await syncPhotos();
@@ -566,6 +592,10 @@
     } catch (error) {
       setBadge(false, "محلي بلا شبكة");
     } finally {
+      if (root.APP) {
+        root.APP._fromCloud = false;
+        root.APP._cloudWrite = false;
+      }
       cloudBusy = false;
     }
   }
@@ -709,12 +739,26 @@
     const previousSave = app.saveState;
     app.saveState = function () {
       const result = previousSave.apply(this, arguments);
-      if (result !== false && this.state) {
+      if (result !== false && this.state && !this._cloudWrite) {
         const snapshot = this.state;
         Promise.resolve().then(() => journal(snapshot)).catch(() => noteLag("journal"));
       }
       return result;
     };
+    const previousRender = app.render;
+    if (typeof previousRender === "function" && !app.__murabbiRenderLocked) {
+      app.__murabbiRenderLocked = true;
+      app.render = function () {
+        if (this._fromCloud) return;
+        const doc = root.document;
+        const el = doc && doc.activeElement;
+        const editing = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
+        const dirty = root.NAV_GUARD && root.NAV_GUARD.isDirty;
+        const gesture = this._lastInput && Date.now() - this._lastInput < 8000;
+        if (this._lastInput && !gesture && (editing || dirty || userHolding())) return;
+        return previousRender.apply(this, arguments);
+      };
+    }
     const previousInit = app.init;
     if (typeof previousInit === "function") {
       app.init = function () {
