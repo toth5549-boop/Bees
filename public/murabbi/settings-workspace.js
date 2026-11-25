@@ -385,6 +385,7 @@
       tile("kindops", "🐝", "فحص ودعم حسب النوع", "نظام للحديثة وآخر للبلدي، ويمكن تعديله"),
       tile("ai", "🤖", app.t("set_ai"), "مفتاح التحليل والترجمة"),
       tile("backup", "☁️", app.t("set_backup"), "نسخة JSON والربط السحابي"),
+      tile("desktop", "💻", "نسخة الكمبيوتر", "سحب البيانات والصور والصوت إلى مجلد ثابت"),
       tile("ops", "🍯", "التشغيل والإنتاج", "صحة، ملكات، جني، مخزون ومبيعات"),
       tile("roadmap", "✅", "خارطة التطوير", "ما اكتمل من المرجع وما لم يبدأ"),
       tile("install", "📲", app.t("set_install"), "تثبيت على أندرويد أو استخدام الكمبيوتر"),
@@ -948,6 +949,7 @@
     if (page === "kindops" && this.isAdmin() && typeof this.renderKindOpsPage === "function") return this.renderKindOpsPage();
     if (page === "ai") return this.isAdmin() ? renderAi(this) : renderHub(this);
     if (page === "backup") return this.isAdmin() ? renderBackup(this) : renderHub(this);
+    if (page === "desktop") return this.isAdmin() ? renderDesktop(this) : renderHub(this);
     if (page === "install") return renderInstall();
     if (page === "activity" && typeof this.renderActivityPage === "function") return this.renderActivityPage();
     if (page === "ops" && this.isAdmin() && typeof this.renderOpsPage === "function") return this.renderOpsPage();
@@ -1125,6 +1127,251 @@
         html = hideButtons(html, /<button onclick="APP\.openAddPaymentModal\(\)"[\s\S]*?<\/button>/);
       }
       return html;
+    };
+  }
+
+  function archiveDb() {
+    return new Promise((resolve, reject) => {
+      if (!window.indexedDB) {
+        reject(new Error("no-idb"));
+        return;
+      }
+      const request = window.indexedDB.open("murabbi-desktop", 1);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains("kv")) request.result.createObjectStore("kv");
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  function archivePut(key, value) {
+    return archiveDb().then((db) => new Promise((resolve, reject) => {
+      const tx = db.transaction("kv", "readwrite");
+      tx.objectStore("kv").put(value, key);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error);
+    }));
+  }
+
+  function archiveGet(key) {
+    return archiveDb().then((db) => new Promise((resolve) => {
+      const request = db.transaction("kv", "readonly").objectStore("kv").get(key);
+      request.onsuccess = () => resolve(request.result || null);
+      request.onerror = () => resolve(null);
+    })).catch(() => null);
+  }
+
+  function safeFileName(value) {
+    return String(value || "ملف").replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").trim().slice(0, 90) || "ملف";
+  }
+
+  function fileExt(dataUrl, fallback) {
+    const mime = (String(dataUrl).match(/^data:([^;,]+)/) || [])[1] || "";
+    if (mime.indexOf("png") >= 0) return "png";
+    if (mime.indexOf("webp") >= 0) return "webp";
+    if (mime.indexOf("webm") >= 0) return "webm";
+    if (mime.indexOf("mp4") >= 0 || mime.indexOf("m4a") >= 0) return "m4a";
+    if (mime.indexOf("mpeg") >= 0) return "mp3";
+    if (mime.indexOf("ogg") >= 0) return "ogg";
+    if (mime.indexOf("wav") >= 0) return "wav";
+    if (mime.indexOf("jpeg") >= 0 || mime.indexOf("jpg") >= 0) return "jpg";
+    return fallback;
+  }
+
+  function dataUrlToBlob(dataUrl) {
+    const comma = String(dataUrl).indexOf(",");
+    const mime = (String(dataUrl).match(/^data:([^;,]+)/) || [])[1] || "application/octet-stream";
+    const binary = atob(String(dataUrl).slice(comma + 1));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return new Blob([bytes], { type: mime });
+  }
+
+  async function writeBlob(dir, name, blob) {
+    const handle = await dir.getFileHandle(name, { create: true });
+    const writable = await handle.createWritable();
+    await writable.write(blob);
+    await writable.close();
+  }
+
+  async function ensureMedia(app) {
+    if (typeof app.hydratePhotos === "function") {
+      try { await app.hydratePhotos(); } catch (error) { /* تبقى الملفات الموجودة */ }
+    }
+    const cloud = window.murabbiCloud;
+    if (typeof cloud !== "function") return;
+    const photos = [];
+    (app.state.hives || []).forEach((hive) => (hive.photos || []).forEach((photo) => photos.push(photo)));
+    for (let i = 0; i < photos.length; i += 1) {
+      const photo = photos[i];
+      if (photo.dataUrl || !photo.cloud) continue;
+      const id = photo.mediaId || photo.id;
+      if (!id) continue;
+      const got = await cloud({ action: "getMedia", id });
+      if (got && got.ok && got.dataUrl) photo.dataUrl = got.dataUrl;
+    }
+    const clips = [];
+    (app.state.hives || []).forEach((hive) => (hive.inspections || []).forEach((item) => clips.push(item)));
+    (app.state.messages || []).forEach((item) => clips.push(item));
+    for (let i = 0; i < clips.length; i += 1) {
+      const clip = clips[i];
+      if (clip.audioDataUrl || !clip.audioCloud || !clip.audioId) continue;
+      const got = await cloud({ action: "getMedia", id: clip.audioId });
+      if (got && got.ok && got.dataUrl) clip.audioDataUrl = got.dataUrl;
+    }
+  }
+
+  function catalogHtml(photos, audios, when) {
+    const cards = photos.map((item) => (
+      "<figure><img src=\"" + item.file + "\" alt=\"\"><figcaption>" + item.title + "</figcaption></figure>"
+    )).join("");
+    const sounds = audios.map((item) => (
+      "<article><p>" + item.title + "</p><audio controls src=\"" + item.file + "\"></audio></article>"
+    )).join("");
+    return "<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>نسخة المربي الذكي</title>" +
+      "<style>body{font-family:Tahoma,sans-serif;margin:0;background:#f4f7f5;color:#122}header,main{padding:16px}h1{margin:0 0 6px}figure,article{background:#fff;border-radius:14px;padding:10px;margin:0 0 12px}img{width:100%;border-radius:10px}figcaption,p{font-size:14px;font-weight:700}audio{width:100%}</style></head><body>" +
+      "<header><h1>نسخة المربي الذكي على الكمبيوتر</h1><p>آخر سحب: " + when + " — الصور " + photos.length + " — الصوت " + audios.length + "</p></header><main><h2>الصور</h2>" +
+      (cards || "<p>لا توجد صور.</p>") + "<h2>الصوت</h2>" + (sounds || "<p>لا توجد تسجيلات.</p>") + "</main></body></html>";
+  }
+
+  function renderDesktop(app) {
+    const settings = app.state.settings || {};
+    const folder = settings.desktopArchiveFolder || "لم يُختر مجلد بعد";
+    const when = settings.desktopArchiveAt ? new Date(settings.desktopArchiveAt).toLocaleString("ar") : "لم يُسحب بعد";
+    const on = !!settings.desktopArchiveOnOpen;
+    return (
+      "<div class=\"space-y-3 animate-fade-in\">" + pageHead("نسخة الكمبيوتر", "مجلد ثابت عندك فيه البيانات والصور والصوت") +
+      "<div class=\"bg-white rounded-2xl border border-slate-200 p-4 space-y-2 text-xs text-slate-700\">" +
+      "<p>هذه نسخة محفوظة على القرص. افتح ملف <b>فهرس.html</b> داخل المجلد فترى كل الصور وكل التسجيلات حتى لو انقطع الموقع.</p>" +
+      "<p>المجلد الحالي: <b>" + esc(folder) + "</b></p><p>آخر سحب: " + esc(when) + "</p>" +
+      "<p>المتصفح لا يعمل وحده مع تشغيل ويندوز. ثبّت الموقع، ثم ضع اختصاره في مجلد بدء التشغيل <span dir=\"ltr\">shell:startup</span>. إذا كان السحب التلقائي شغّالاً والإذن ممنوحاً، تتحدث النسخة عند الفتح.</p></div>" +
+      "<button type=\"button\" onclick=\"APP.pickDesktopFolder()\" class=\"w-full py-3 rounded-xl bg-slate-900 text-white text-sm font-extrabold\">اختيار مجلد الحفظ</button>" +
+      "<button type=\"button\" onclick=\"APP.pullDesktopArchive()\" class=\"w-full py-3 rounded-xl bg-emerald-800 text-white text-sm font-extrabold\">سحب البيانات والصور والصوت الآن</button>" +
+      "<button type=\"button\" onclick=\"APP.setDesktopArchiveOnOpen(" + (on ? "false" : "true") + ")\" class=\"w-full py-3 rounded-xl border text-sm font-extrabold " + (on ? "bg-emerald-50 border-emerald-400" : "bg-white border-slate-200") + "\">" + (on ? "السحب عند فتح التطبيق: شغّال" : "السحب عند فتح التطبيق: متوقف") + "</button>" +
+      "<div id=\"desktopArchiveStatus\" class=\"text-[11px] font-bold text-emerald-900\"></div></div>"
+    );
+  }
+
+  APP.pickDesktopFolder = async function () {
+    if (typeof window.showDirectoryPicker !== "function") {
+      this.toast("افتح الموقع في Chrome أو Edge على الكمبيوتر");
+      return;
+    }
+    try {
+      const handle = await window.showDirectoryPicker({ mode: "readwrite", id: "murabbi-archive" });
+      await archivePut("folder", handle);
+      this.state.settings.desktopArchiveFolder = handle.name;
+      this.saveState();
+      this.toast("تم اختيار المجلد");
+      this.render();
+    } catch (error) {
+      if (error && error.name !== "AbortError") this.toast("تعذر اختيار المجلد");
+    }
+  };
+
+  APP.setDesktopArchiveOnOpen = function (on) {
+    this.state.settings.desktopArchiveOnOpen = !!on;
+    this.saveState();
+    this.render();
+  };
+
+  APP.pullDesktopArchive = async function (silent) {
+    const status = document.getElementById("desktopArchiveStatus");
+    const say = (text) => { if (status) status.textContent = text; };
+    const handle = await archiveGet("folder");
+    if (!handle) {
+      if (!silent) this.toast("اختر مجلد الحفظ أولاً");
+      return;
+    }
+    const options = { mode: "readwrite" };
+    let allowed = false;
+    try {
+      allowed = (await handle.queryPermission(options)) === "granted";
+      if (!allowed && !silent) allowed = (await handle.requestPermission(options)) === "granted";
+    } catch (error) {
+      allowed = false;
+    }
+    if (!allowed) {
+      say("المجلد معروف، لكن المتصفح يطلب الإذن. اضغط سحب الآن وأنت في الصفحة.");
+      return;
+    }
+    say("جارٍ سحب البيانات والصور والصوت…");
+    try {
+      await ensureMedia(this);
+      const photosDir = await handle.getDirectoryHandle("صور", { create: true });
+      const audioDir = await handle.getDirectoryHandle("صوت", { create: true });
+      const photos = [];
+      const audios = [];
+      const used = {};
+      const unique = (name) => {
+        const clean = safeFileName(name);
+        if (!used[clean]) {
+          used[clean] = 1;
+          return clean;
+        }
+        used[clean] += 1;
+        const dot = clean.lastIndexOf(".");
+        const stem = dot > 0 ? clean.slice(0, dot) : clean;
+        const ext = dot > 0 ? clean.slice(dot) : "";
+        return stem + "-" + used[clean] + ext;
+      };
+      const hives = this.state.hives || [];
+      for (let h = 0; h < hives.length; h += 1) {
+        const hive = hives[h];
+        const code = hive.code || hive.num || hive.id || "خلية";
+        const list = hive.photos || [];
+        for (let i = 0; i < list.length; i += 1) {
+          const photo = list[i];
+          if (!photo.dataUrl || photo.dataUrl.indexOf("data:") !== 0) continue;
+          const ext = fileExt(photo.dataUrl, "jpg");
+          const name = unique(code + "-" + (photo.side || "صورة") + "-" + (photo.date || photo.createdAt || i) + "." + ext);
+          await writeBlob(photosDir, name, dataUrlToBlob(photo.dataUrl));
+          photos.push({ file: "صور/" + encodeURIComponent(name), title: esc(code + " • " + (photo.side || "صورة")) });
+        }
+        const inspections = hive.inspections || [];
+        for (let i = 0; i < inspections.length; i += 1) {
+          const item = inspections[i];
+          if (!item.audioDataUrl || item.audioDataUrl.indexOf("data:") !== 0) continue;
+          const ext = fileExt(item.audioDataUrl, "webm");
+          const name = unique("فحص-" + code + "-" + (item.date || item.createdAt || i) + "." + ext);
+          await writeBlob(audioDir, name, dataUrlToBlob(item.audioDataUrl));
+          audios.push({ file: "صوت/" + encodeURIComponent(name), title: esc("فحص " + code) });
+        }
+      }
+      const messages = this.state.messages || [];
+      for (let i = 0; i < messages.length; i += 1) {
+        const item = messages[i];
+        if (!item.audioDataUrl || item.audioDataUrl.indexOf("data:") !== 0) continue;
+        const ext = fileExt(item.audioDataUrl, "webm");
+        const name = unique("رسالة-" + (item.date || i) + "." + ext);
+        await writeBlob(audioDir, name, dataUrlToBlob(item.audioDataUrl));
+        audios.push({ file: "صوت/" + encodeURIComponent(name), title: "رسالة صوتية" });
+      }
+      const when = new Date().toLocaleString("ar");
+      const slim = JSON.parse(JSON.stringify(this.state, (key, value) => (key === "dataUrl" || key === "audioDataUrl" ? undefined : value)));
+      await writeBlob(handle, "البيانات.json", new Blob([JSON.stringify(slim)], { type: "application/json" }));
+      await writeBlob(handle, "فهرس.html", new Blob([catalogHtml(photos, audios, when)], { type: "text/html" }));
+      this.state.settings.desktopArchiveAt = new Date().toISOString();
+      this.state.settings.desktopArchiveFolder = handle.name;
+      this.saveState();
+      say("تم الحفظ في المجلد: " + photos.length + " صورة و " + audios.length + " تسجيلاً. افتح فهرس.html داخل المجلد.");
+      if (!silent) this.toast("اكتمل سحب نسخة الكمبيوتر");
+    } catch (error) {
+      say("تعذر إكمال السحب. تأكد أن المجلد ما زال موجوداً ثم أعد المحاولة.");
+    }
+  };
+
+  const previousBoot = window.bootMurabbi;
+  if (typeof previousBoot === "function") {
+    window.bootMurabbi = function () {
+      previousBoot();
+      setTimeout(() => {
+        const settings = window.APP && window.APP.state && window.APP.state.settings;
+        if (settings && settings.desktopArchiveOnOpen && window.APP.isAdmin && window.APP.isAdmin()) {
+          window.APP.pullDesktopArchive(true);
+        }
+      }, 2000);
     };
   }
 })();
