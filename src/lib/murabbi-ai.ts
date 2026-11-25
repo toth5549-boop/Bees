@@ -3,7 +3,7 @@ import { createServerFn } from "@tanstack/react-start";
 type AiImage = { mime: string; data: string };
 type AiRequest = {
   mode: "chat" | "translate" | "vision" | "ping";
-  provider: "builtin" | "gemini" | "xai" | "openai" | "openrouter";
+  provider: "builtin" | "gemini" | "xai" | "openai" | "openrouter" | "groq";
   apiKey: string;
   model: string;
   prompt: string;
@@ -25,7 +25,7 @@ function asRequest(input: unknown): AiRequest {
   const images = Array.isArray(raw.images) ? raw.images.slice(0, 4) : [];
   return {
     mode: mode === "translate" || mode === "vision" || mode === "ping" ? mode : "chat",
-    provider: provider === "gemini" || provider === "xai" || provider === "openai" || provider === "openrouter" ? provider : "builtin",
+    provider: provider === "gemini" || provider === "xai" || provider === "openai" || provider === "openrouter" || provider === "groq" ? provider : "builtin",
     apiKey: String(raw.apiKey || "").trim().slice(0, 500),
     model: String(raw.model || "").trim().slice(0, 120),
     prompt: String(raw.prompt || "").slice(0, 4000),
@@ -74,8 +74,9 @@ async function postJson(url: string, headers: Record<string, string>, body: unkn
 }
 
 function chatText(json: unknown): string {
-  const body = json as { choices?: { message?: { content?: string } }[] };
-  return body?.choices?.[0]?.message?.content || "";
+  const body = json as { choices?: { message?: { content?: string; reasoning?: string } }[] };
+  const message = body?.choices?.[0]?.message;
+  return message?.content || message?.reasoning || "";
 }
 
 function geminiText(json: unknown): string {
@@ -136,17 +137,22 @@ async function complete(req: AiRequest): Promise<AiResult> {
       return text ? { ok: true, text } : { ok: false, error: "empty_reply" };
     }
 
+    const groq = provider === "groq";
     const openrouter = provider === "openrouter";
-    const model = req.model || (openrouter ? "openai/gpt-4o" : provider === "openai" ? "gpt-4o-mini" : "grok-4.5");
+    const model = req.model || (groq ? "openai/gpt-oss-120b" : openrouter ? "openai/gpt-4o" : provider === "openai" ? "gpt-4o-mini" : "grok-4.5");
     const content: Array<{ type: string; text?: string; image_url?: { url: string } }> = [{ type: "text", text: userText }];
-    req.images.forEach((img) => {
-      content.push({ type: "image_url", image_url: { url: `data:${img.mime};base64,${img.data}` } });
-    });
-    const url = openrouter
-      ? "https://openrouter.ai/api/v1/chat/completions"
-      : provider === "openai"
-        ? "https://api.openai.com/v1/chat/completions"
-        : "https://api.x.ai/v1/chat/completions";
+    if (!groq) {
+      req.images.forEach((img) => {
+        content.push({ type: "image_url", image_url: { url: `data:${img.mime};base64,${img.data}` } });
+      });
+    }
+    const url = groq
+      ? "https://api.groq.com/openai/v1/chat/completions"
+      : openrouter
+        ? "https://openrouter.ai/api/v1/chat/completions"
+        : provider === "openai"
+          ? "https://api.openai.com/v1/chat/completions"
+          : "https://api.x.ai/v1/chat/completions";
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       Authorization: `Bearer ${apiKey}`,

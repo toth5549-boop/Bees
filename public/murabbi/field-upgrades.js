@@ -1045,7 +1045,7 @@
 
   async function askProvider(app, opts, provider) {
     const settings = app.state.settings || {};
-    const apiKey = provider === "gemini" ? settings.geminiApiKey : provider === "xai" ? settings.xaiApiKey : provider === "openai" ? settings.openaiApiKey : provider === "openrouter" ? settings.openrouterApiKey : "";
+    const apiKey = provider === "gemini" ? settings.geminiApiKey : provider === "xai" ? settings.xaiApiKey : provider === "openai" ? settings.openaiApiKey : provider === "openrouter" ? settings.openrouterApiKey : provider === "groq" ? settings.groqApiKey : "";
     if (typeof window.murabbiAskAi !== "function") return { ok: false, error: "bridge" };
     try {
       return await window.murabbiAskAi({
@@ -1068,6 +1068,11 @@
     if (first && first.ok) return first;
     const builtinMiss = !first || first.error === "no_builtin" || first.error === "missing_key";
     if (provider === "builtin" && builtinMiss) {
+      if (settings.groqApiKey) {
+        const routed = await askProvider(this, opts, "groq");
+        if (routed && routed.ok) return routed;
+        if (!settings.openrouterApiKey && !settings.xaiApiKey) return routed || first;
+      }
       if (settings.openrouterApiKey) {
         const routed = await askProvider(this, opts, "openrouter");
         if (routed && routed.ok) return routed;
@@ -1774,20 +1779,22 @@
     return (
       '<div class="rounded-2xl border border-purple-200 bg-purple-50 p-3 space-y-2">' +
       '<div class="font-extrabold text-sm text-purple-950">مفتاح التحليل</div>' +
-      '<p class="text-[11px] text-purple-900">الصق مفتاح OpenRouter الذي يبدأ بـ sk-or. التحليل والصور والترجمة يمرّون من موقعهم. النموذج الافتراضي openai/gpt-4o كما في مثال الربط.</p>' +
+      '<p class="text-[11px] text-purple-900">الصق مفتاح Groq الذي يبدأ بـ gsk_. النموذج openai/gpt-oss-120b. هذا النموذج يقرأ النص والترجمة، ولا يقرأ صور الفحص.</p>' +
       '<label class="font-bold text-slate-600">المصدر</label>' +
       '<select id="aiProviderInput" onchange="APP.onAiProviderChange(this.value)" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold bg-white text-slate-900">' +
+      '<option value="groq"' + (provider === "groq" ? " selected" : "") + ">Groq بمفتاحي</option>" +
       '<option value="openrouter"' + (provider === "openrouter" ? " selected" : "") + ">OpenRouter بمفتاحي</option>" +
       '<option value="builtin"' + (provider === "builtin" ? " selected" : "") + ">مدمج ثم المفتاح المحفوظ</option>" +
       '<option value="xai"' + (provider === "xai" ? " selected" : "") + ">مفتاح Grok / xAI فقط</option>" +
       '<option value="gemini"' + (provider === "gemini" ? " selected" : "") + ">Google Gemini بمفتاحي</option>" +
       '<option value="openai"' + (provider === "openai" ? " selected" : "") + ">OpenAI بمفتاحي</option></select>" +
-      box("aiKeyBox_openrouter", "مفتاح OpenRouter", settings.openrouterApiKey, "sk-or-v1-...", provider === "openrouter" || provider === "builtin") +
+      box("aiKeyBox_groq", "مفتاح Groq", settings.groqApiKey, "gsk_...", provider === "groq" || provider === "builtin") +
+      box("aiKeyBox_openrouter", "مفتاح OpenRouter", settings.openrouterApiKey, "sk-or-v1-...", provider === "openrouter") +
       box("aiKeyBox_xai", provider === "builtin" ? "مفتاح Grok الاحتياطي" : "مفتاح xAI", settings.xaiApiKey, "xai-...", show("xai")) +
       box("aiKeyBox_gemini", "مفتاح Gemini", settings.geminiApiKey, "AIzaSy...", show("gemini")) +
       box("aiKeyBox_openai", "مفتاح OpenAI", settings.openaiApiKey, "sk-...", show("openai")) +
       '<label class="font-bold text-slate-600">النموذج (اختياري)</label>' +
-      '<input id="aiModelInput" value="' + esc(settings.aiModel || "") + '" placeholder="' + (provider === "openrouter" ? "openai/gpt-4o" : "فارغ = النموذج الافتراضي") + '" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs bg-white text-slate-900" dir="ltr" />' +
+      '<input id="aiModelInput" value="' + esc(settings.aiModel || "") + '" placeholder="' + (provider === "groq" ? "openai/gpt-oss-120b" : provider === "openrouter" ? "openai/gpt-4o" : "فارغ = النموذج الافتراضي") + '" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs bg-white text-slate-900" dir="ltr" />' +
       '<div class="grid grid-cols-2 gap-2">' +
       '<button type="button" onclick="APP.saveAiKeySettings()" class="py-2.5 rounded-xl bg-purple-800 text-white text-xs font-extrabold">حفظ المفتاح</button>' +
       '<button type="button" onclick="APP.testAiKey()" class="py-2.5 rounded-xl bg-white border border-purple-300 text-purple-950 text-xs font-extrabold">تجربة الاتصال</button></div>' +
@@ -1796,7 +1803,8 @@
   };
 
   APP.onAiProviderChange = function (value) {
-    document.getElementById("aiKeyBox_openrouter")?.classList.toggle("hidden", value !== "openrouter" && value !== "builtin");
+    document.getElementById("aiKeyBox_groq")?.classList.toggle("hidden", value !== "groq" && value !== "builtin");
+    document.getElementById("aiKeyBox_openrouter")?.classList.toggle("hidden", value !== "openrouter");
     const showXai = value === "xai" || value === "builtin";
     document.getElementById("aiKeyBox_xai")?.classList.toggle("hidden", !showXai);
     document.getElementById("aiKeyBox_gemini")?.classList.toggle("hidden", value !== "gemini");
@@ -1815,6 +1823,7 @@
     settings.xaiApiKey = read("aiKeyBox_xai");
     settings.openaiApiKey = read("aiKeyBox_openai");
     settings.openrouterApiKey = read("aiKeyBox_openrouter");
+    settings.groqApiKey = read("aiKeyBox_groq");
     settings.aiModel = document.getElementById("aiModelInput")?.value.trim() || "";
     this.saveState();
     this.toast("تم حفظ إعداد التحليل");
@@ -1826,7 +1835,7 @@
     if (box) box.textContent = "جارٍ تجربة الاتصال…";
     const result = await this.askAi({ mode: "ping", prompt: "ping" });
     if (!box) return;
-    if (result && result.ok) box.textContent = "تم قبول المفتاح. الاتصال ناجح عبر " + ((this.state.settings || {}).aiProvider || "builtin") + ". التحليل والصور جاهزان.";
+    if (result && result.ok) box.textContent = ((this.state.settings || {}).aiProvider === "groq" ? "تم قبول مفتاح Groq. النص والترجمة يعملان. هذا النموذج لا يقرأ الصور." : "تم قبول المفتاح. الاتصال ناجح عبر " + ((this.state.settings || {}).aiProvider || "builtin") + ". التحليل والصور جاهزان.");
     else if (result && result.error === "no_builtin") box.textContent = "التحليل المدمج غير متاح. اختر Gemini أو Grok والصق المفتاح ثم أعد التجربة.";
     else if (result && result.error === "missing_key") box.textContent = "المفتاح غير محفوظ. الصقه ثم اضغط حفظ المفتاح.";
     else if (result && String(result.error || "").indexOf("provider_402") === 0) box.textContent = "المفتاح صحيح، لكن رصيد OpenRouter لا يكفي لهذا النموذج. اترك النموذج openai/gpt-4o-mini أو اشحن الرصيد.";
@@ -1874,6 +1883,7 @@
   APP.aiStatusLine = function () {
     const settings = this.state.settings || {};
     const provider = settings.aiProvider || "builtin";
+    if (provider === "groq") return settings.groqApiKey ? "مفتاح Groq محفوظ. النموذج openai/gpt-oss-120b يقرأ النص ولا يقرأ الصور." : "ألصق مفتاح Groq الذي يبدأ بـ gsk_.";
     if (provider === "openrouter") return settings.openrouterApiKey ? "مفتاح OpenRouter محفوظ، والنموذج openai/gpt-4o ما لم تغيّره." : "ألصق مفتاح OpenRouter الذي يبدأ بـ sk-or.";
     if (provider === "gemini") return settings.geminiApiKey ? "Gemini محفوظ على هذا الجهاز ويُستخدم في التحليل والترجمة." : "اختر Gemini من الإعدادات وألصق المفتاح.";
     if (provider === "xai") return settings.xaiApiKey ? "مفتاح Grok محفوظ على هذا الجهاز." : "ألصق مفتاح xAI في الإعدادات.";

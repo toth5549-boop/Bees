@@ -167,6 +167,7 @@
     if (typeof state.settings.xaiApiKey !== "string") state.settings.xaiApiKey = "";
     if (typeof state.settings.openaiApiKey !== "string") state.settings.openaiApiKey = "";
     if (typeof state.settings.openrouterApiKey !== "string") state.settings.openrouterApiKey = "";
+    if (typeof state.settings.groqApiKey !== "string") state.settings.groqApiKey = "";
     if (typeof state.settings.aiModel !== "string") state.settings.aiModel = "";
     if (typeof state.settings.theme !== "string") state.settings.theme = "field";
     if (typeof state.settings.fontScale !== "string") state.settings.fontScale = "normal";

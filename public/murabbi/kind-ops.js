@@ -142,7 +142,8 @@
     const key = String(raw || "").trim().replace(/\s+/g, "");
     if (key.length < 16) return "";
     let provider = "";
-    if (key.indexOf("AIza") === 0) provider = "gemini";
+    if (key.indexOf("gsk_") === 0) provider = "groq";
+    else if (key.indexOf("AIza") === 0) provider = "gemini";
     else if (key.indexOf("xai-") === 0) provider = "xai";
     else if (key.indexOf("sk-or-") === 0) provider = "openrouter";
     else if (key.indexOf("sk-") === 0) provider = "openai";
@@ -152,6 +153,7 @@
     if (provider === "xai") settings.xaiApiKey = key;
     if (provider === "openai") settings.openaiApiKey = key;
     if (provider === "openrouter") settings.openrouterApiKey = key;
+    if (provider === "groq") settings.groqApiKey = key;
     settings.aiProvider = provider;
     this.saveState();
     return provider;
@@ -163,7 +165,8 @@
     const settings = this.state.settings || (this.state.settings = {});
     if (!settings.aiProvider) settings.aiProvider = "builtin";
     if (settings.aiProvider === "builtin") {
-      if (settings.openrouterApiKey) settings.aiProvider = "openrouter";
+      if (settings.groqApiKey) settings.aiProvider = "groq";
+      else if (settings.openrouterApiKey) settings.aiProvider = "openrouter";
       else if (settings.geminiApiKey) settings.aiProvider = "gemini";
       else if (settings.xaiApiKey) settings.aiProvider = "xai";
       else if (settings.openaiApiKey) settings.aiProvider = "openai";
@@ -174,7 +177,7 @@
     }
     const ping = await this.askAi({ mode: "ping", provider: "builtin", prompt: "ping" });
     settings.aiBuiltinReady = !!(ping && ping.ok);
-    if (settings.aiBuiltinReady && !settings.geminiApiKey && !settings.xaiApiKey && !settings.openaiApiKey && !settings.openrouterApiKey) {
+    if (settings.aiBuiltinReady && !settings.geminiApiKey && !settings.xaiApiKey && !settings.openaiApiKey && !settings.openrouterApiKey && !settings.groqApiKey) {
       settings.aiProvider = "builtin";
     }
     this.saveState();
@@ -183,7 +186,7 @@
   APP.commitPastedAiKey = function (value) {
     const provider = this.detectAndStoreAiKey(value);
     if (!provider) {
-      this.toast("لم يُعرف المفتاح. الصق مفتاح OpenRouter الذي يبدأ بـ sk-or");
+      this.toast("لم يُعرف المفتاح. الصق مفتاح Groq الذي يبدأ بـ gsk_");
       return;
     }
     this.toast("حُفظ مفتاح " + provider + " على هذا الجهاز");
@@ -200,7 +203,7 @@
     }
     const provider = this.detectAndStoreAiKey(text);
     if (!provider) {
-      this.toast("لم يُعثر في الحافظة على مفتاح OpenRouter أو Gemini أو xAI");
+      this.toast("لم يُعثر في الحافظة على مفتاح Groq أو OpenRouter");
       return;
     }
     this.toast("حُفظ مفتاح " + provider + " تلقائياً");
@@ -218,7 +221,7 @@
         '<p class="text-[11px] text-slate-500">لا تُسحب المفاتيح من الإنترنت. الصق مفتاحك هنا فيُعرف نوعه ويُحفظ على هذا الجهاز. Grok المدمج ' +
         (ready ? "جاهز على الخادم." : "يُجرَّب تلقائياً عند فتح التطبيق.") +
         "</p>" +
-        '<input id="aiKeyCatch" type="password" placeholder="الصق sk-or-… أو AIza… أو xai-…" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs" onchange="APP.commitPastedAiKey(this.value)" />' +
+        '<input id="aiKeyCatch" type="password" placeholder="الصق gsk_… أو sk-or-…" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs" onchange="APP.commitPastedAiKey(this.value)" />' +
         '<button type="button" onclick="APP.pasteAiKeyFromClipboard()" class="w-full py-2.5 rounded-xl bg-slate-900 text-white text-xs font-extrabold">قراءة الحافظة وحفظ المفتاح</button></div>'
       );
     };
