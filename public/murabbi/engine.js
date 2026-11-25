@@ -1475,8 +1475,11 @@
       renderInspectionFormView(hiveId) {
         const h = this.state.hives.find(x => x.id === hiveId);
         if (!h) return '';
-        this.recordedAudioUrl = '';
-        this.recSeconds = 0;
+        if (this._audioHiveId !== hiveId) {
+          this.recordedAudioUrl = '';
+          this.recSeconds = 0;
+          this._audioHiveId = hiveId;
+        }
 
         // تفعيل حماية التعديلات غير المحفوظة لهذه الشاشة
         setTimeout(() => {
@@ -1485,7 +1488,7 @@
         }, 0);
 
         return `
-          <div data-guard-form="true" class="bg-white rounded-2xl border-2 border-emerald-200 p-4 shadow-sm space-y-4 animate-fade-in">
+          <div data-guard-form="true" data-live-inspection="${h.id}" class="bg-white rounded-2xl border-2 border-emerald-200 p-4 shadow-sm space-y-4 animate-fade-in">
             <div class="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <span class="text-[11px] font-extrabold text-emerald-700">🛡️ شاشة محمية ضد الخروج غير المقصود (NAV_GUARD V4)</span>
@@ -4277,12 +4280,15 @@
     window.bootMurabbi = function () {
       try {
         if (window.__murabbiDidBoot) {
+          const top = (APP.viewStack || []).slice(-1)[0];
+          const live = document.querySelector("[data-live-inspection]");
+          if (top && top.name === "inspection_form" && live && live.getAttribute("data-live-inspection") === top.hiveId) return;
           APP.renderHeader();
           APP.render();
           return;
         }
         window.__murabbiDidBoot = true;
-        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=20261124-ui').catch(() => {});
+        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=20261125-inspect').catch(() => {});
         APP.init();
         window.dispatchEvent(new Event('murabbi:app-ready'));
       } catch (err) {

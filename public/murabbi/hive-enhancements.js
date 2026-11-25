@@ -106,9 +106,11 @@
             isNonBeeDemo: false,
           };
           APP._pendingInspectionPhotos.push({ hiveId, side, photo });
+          if (typeof APP.persistInspectionDraft === "function") APP.persistInspectionDraft(hiveId);
+          if (typeof APP.paintPendingInspectionPhotos === "function") APP.paintPendingInspectionPhotos(hiveId);
           const hint = document.getElementById("inspectionPhotoHint");
           const count = APP._pendingInspectionPhotos.filter((item) => item.hiveId === hiveId).length;
-          if (hint) hint.textContent = "بانتظار حفظ الفحص: " + count + " صورة (لا تُحفظ قبل اعتماد الفحص)";
+          if (hint && typeof APP.paintPendingInspectionPhotos !== "function") hint.textContent = "بانتظار حفظ الفحص: " + count + " صورة (لا تُحفظ قبل اعتماد الفحص)";
         })
         .catch(() => APP.toast("⚠️ تعذر قراءة الصورة"));
     });

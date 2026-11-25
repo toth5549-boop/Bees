@@ -1798,9 +1798,11 @@
     if (box) box.textContent = "جارٍ تجربة الاتصال…";
     const result = await this.askAi({ mode: "ping", prompt: "ping" });
     if (!box) return;
-    if (result && result.ok) box.textContent = "الاتصال ناجح عبر " + ((this.state.settings || {}).aiProvider || "builtin") + ". التحليل والصور جاهزان.";
+    if (result && result.ok) box.textContent = "تم قبول المفتاح. الاتصال ناجح عبر " + ((this.state.settings || {}).aiProvider || "builtin") + ". التحليل والصور جاهزان.";
     else if (result && result.error === "no_builtin") box.textContent = "التحليل المدمج غير متاح. اختر Gemini أو Grok والصق المفتاح ثم أعد التجربة.";
     else if (result && result.error === "missing_key") box.textContent = "المفتاح غير محفوظ. الصقه ثم اضغط حفظ المفتاح.";
+    else if (result && String(result.error || "").indexOf("provider_401") === 0) box.textContent = "المفتاح مرفوض. تأكد أنه من المصدر الذي اخترته، ثم الصقه كاملاً من جديد.";
+    else if (result && String(result.error || "").indexOf("provider_403") === 0) box.textContent = "المفتاح موجود لكن الحساب لا يسمح بهذا الطلب. راجع صلاحية المفتاح.";
     else box.textContent = "تعذر الاتصال: " + ((result && result.error) || "غير معروف") + ". تأكد أن المفتاح صحيح وأن المصدر المختار يطابقه.";
   };
 
