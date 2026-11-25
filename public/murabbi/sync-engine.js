@@ -565,19 +565,39 @@
     }
   }
 
+  function screenBusy() {
+    const app = root.APP;
+    const doc = root.document;
+    if (!app || !doc) return false;
+    const el = doc.activeElement;
+    const tag = el && el.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (el && el.isContentEditable)) return true;
+    if (root.NAV_GUARD && root.NAV_GUARD.isDirty) return true;
+    const modal = doc.getElementById("modalContainer");
+    if (modal && !modal.classList.contains("hidden")) return true;
+    const guard = doc.getElementById("unsavedGuardModal");
+    if (guard && !guard.classList.contains("hidden")) return true;
+    const top = (app.viewStack || [])[app.viewStack.length - 1];
+    return Boolean(top && (top.name === "inspection_form" || top.name === "care_form"));
+  }
+
+  function showCloudChanges() {
+    const app = root.APP;
+    if (!app || typeof app.render !== "function" || screenBusy()) return;
+    app._allowCloudPaint = true;
+    try { app.render(); } catch (error) { noteLag("paint"); }
+    app._allowCloudPaint = false;
+  }
+
   async function cloudCycle() {
     if (cloudBusy || !root.murabbiCloud || !root.APP || !root.APP.state) return;
-    if (userHolding()) {
-      setBadge(true, "المزامنة تنتظر");
-      quietPhotos();
-      return;
-    }
     if (root.navigator && root.navigator.onLine === false) {
       setBadge(false, "محلي بلا شبكة");
       return;
     }
     cloudBusy = true;
     root.APP._fromCloud = true;
+    let changed = false;
     try {
       const pulled = await root.murabbiCloud({ action: "pull" });
       if (!pulled || pulled.configured === false) {
@@ -589,7 +609,6 @@
         return;
       }
       const times = Object.assign({}, readTimes(), pulled.times || {});
-      await syncAudio();
       const merged = mergeApiary(root.APP.state, pulled.state || {}, times);
       const before = canonical(stripState(root.APP.state));
       if (canonical(stripState(merged)) !== before) {
@@ -599,6 +618,7 @@
         root.APP._cloudWrite = true;
         try { save.call(root.APP); } catch (error) { noteLag("save"); }
         root.APP._cloudWrite = false;
+        changed = true;
       }
       const pushed = await root.murabbiCloud({ action: "push", state: stripState(root.APP.state), times });
       if (pushed && pushed.ok && pushed.state) {
@@ -612,11 +632,9 @@
           root.APP._cloudWrite = true;
           try { save.call(root.APP); } catch (error) { noteLag("save"); }
           root.APP._cloudWrite = false;
+          changed = true;
         }
         setBadge(true, "تمت المزامنة");
-        const photos = await syncPhotos();
-        const audio = await syncAudio();
-        if (photos.up || photos.down || audio.up || audio.down) setBadge(true, "تمت المزامنة مع الوسائط");
       } else setBadge(false, "تعذر الرفع");
     } catch (error) {
       setBadge(false, "محلي بلا شبكة");
@@ -627,6 +645,12 @@
       }
       cloudBusy = false;
     }
+    if (root.APP && typeof root.APP.refreshSmartNotices === "function") {
+      try { root.APP.refreshSmartNotices(); } catch (error) { noteLag("notices"); }
+    }
+    if (changed) showCloudChanges();
+    syncPhotos().catch(() => noteLag("photos"));
+    syncAudio().catch(() => noteLag("audio"));
   }
 
   function photoNeedsUpload(photo) {
@@ -788,6 +812,7 @@
     if (typeof previousRender === "function" && !app.__murabbiRenderLocked) {
       app.__murabbiRenderLocked = true;
       app.render = function () {
+        if (this._allowCloudPaint) return previousRender.apply(this, arguments);
         if (this._fromCloud) return;
         const doc = root.document;
         const el = doc && doc.activeElement;
@@ -803,7 +828,7 @@
       app.init = function () {
         const result = previousInit.apply(this, arguments);
         Promise.resolve().then(() => recoverMirror()).then(() => scheduleCloud()).catch(() => noteLag("recover"));
-        if (root.setInterval) root.setInterval(() => scheduleCloud(), 20000);
+        if (root.setInterval) root.setInterval(() => scheduleCloud(), 8000);
         if (root.addEventListener) root.addEventListener("online", () => scheduleCloud());
         return result;
       };

@@ -2865,6 +2865,8 @@
         modal.style.padding = '';
         modal.style.alignItems = '';
         modal.style.justifyContent = '';
+        document.documentElement.style.overflow = "";
+        document.body.style.overflow = "";
         modal.classList.add('hidden');
         modal.innerHTML = '';
       },
@@ -2947,7 +2949,7 @@
         NAV_GUARD.pushHistoryState('modal_grafting');
 
         modal.innerHTML = `
-          <div data-guard-form="true" class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-3 animate-fade-in">
+          <div data-guard-form="true" class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-3 animate-fade-in max-h-[92dvh] overflow-y-auto overscroll-contain">
             <div class="flex items-center justify-between">
               <h3 class="font-extrabold text-base text-amber-950">👑 دفعة تطعيم وتربية ملكات جديدة</h3>
               <button type="button" onclick="APP.closeModal()" class="w-8 h-8 rounded-full bg-slate-100 font-bold">✕</button>
@@ -3103,7 +3105,7 @@
         NAV_GUARD.pushHistoryState('modal_boost_withdraw');
 
         modal.innerHTML = `
-          <div data-guard-form="true" class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-3 animate-fade-in">
+          <div data-guard-form="true" class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-3 animate-fade-in max-h-[92dvh] overflow-y-auto overscroll-contain">
             <div class="flex items-center justify-between">
               <h3 class="font-extrabold text-base text-amber-950">🔄 دعم وسحب براويز (${h1.code})</h3>
               <button type="button" onclick="APP.closeModal()" class="w-8 h-8 rounded-full bg-slate-100 font-bold">✕</button>
@@ -3225,7 +3227,7 @@
         NAV_GUARD.pushHistoryState('modal_pedigree');
 
         modal.innerHTML = `
-          <div data-guard-form="true" class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-3 animate-fade-in">
+          <div data-guard-form="true" class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-3 animate-fade-in max-h-[92dvh] overflow-y-auto overscroll-contain">
             <div class="flex items-center justify-between">
               <h3 class="font-extrabold text-base text-amber-950">👑 شجرة النسب الوراثي للملكة (${h.code})</h3>
               <button type="button" onclick="APP.closeModal()" class="w-8 h-8 rounded-full bg-slate-100 font-bold">✕</button>
@@ -3296,7 +3298,7 @@
         NAV_GUARD.pushHistoryState('modal_message');
 
         modal.innerHTML = `
-          <div data-guard-form="true" class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-3 animate-fade-in">
+          <div data-guard-form="true" class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-3 animate-fade-in max-h-[92dvh] overflow-y-auto overscroll-contain">
             <div class="flex items-center justify-between">
               <h3 class="font-extrabold text-base">💬 إرسال رسالة / صوتية / بطاقة ميدانية</h3>
               <button type="button" onclick="APP.closeModal()" class="w-8 h-8 rounded-full bg-slate-100 font-bold">✕</button>
@@ -3699,7 +3701,7 @@
         NAV_GUARD.pushHistoryState('modal_expense');
 
         modal.innerHTML = `
-          <div data-guard-form="true" class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-3 animate-fade-in">
+          <div data-guard-form="true" class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-3 animate-fade-in max-h-[92dvh] overflow-y-auto overscroll-contain">
             <div class="flex items-center justify-between">
               <h3 class="font-extrabold text-base">🧾 إضافة مصروف جديد</h3>
               <button type="button" onclick="APP.closeModal()" class="w-8 h-8 rounded-full bg-slate-100 font-bold">✕</button>
@@ -3752,7 +3754,7 @@
         NAV_GUARD.pushHistoryState('modal_payment');
 
         modal.innerHTML = `
-          <div data-guard-form="true" class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-3 animate-fade-in">
+          <div data-guard-form="true" class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-3 animate-fade-in max-h-[92dvh] overflow-y-auto overscroll-contain">
             <div class="flex items-center justify-between">
               <h3 class="font-extrabold text-base">💳 تسجيل سند سداد شريك</h3>
               <button type="button" onclick="APP.closeModal()" class="w-8 h-8 rounded-full bg-slate-100 font-bold">✕</button>
@@ -3816,7 +3818,7 @@
         NAV_GUARD.pushHistoryState('modal_add_hive');
 
         modal.innerHTML = `
-          <div data-guard-form="true" class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-3 animate-fade-in">
+          <div data-guard-form="true" class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-3 animate-fade-in max-h-[92dvh] overflow-y-auto overscroll-contain">
             <div class="flex items-center justify-between">
               <h3 class="font-extrabold text-base">🐝 إضافة خلية جديدة</h3>
               <button type="button" onclick="APP.closeModal()" class="w-8 h-8 rounded-full bg-slate-100 font-bold">✕</button>
@@ -4288,7 +4290,7 @@
           return;
         }
         window.__murabbiDidBoot = true;
-        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=v31').catch(() => {});
+        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=v32').catch(() => {});
         APP.init();
         window.dispatchEvent(new Event('murabbi:app-ready'));
       } catch (err) {
