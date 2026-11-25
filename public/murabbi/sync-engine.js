@@ -545,7 +545,7 @@
         if (typeof root.murabbiNormalizeState === "function") root.murabbiNormalizeState(root.APP.state);
         const save = root.APP.saveState;
         try { save.call(root.APP); } catch (error) { noteLag("save"); }
-        // لا نعيد رسم الصفحة من الخلفية؛ ذلك كان يمسح ما يكتبه المستخدم كل دورة مزامنة.
+        if (typeof root.APP.render === "function" && inspectionIdle(root)) root.APP.render();
       }
       const pushed = await root.murabbiCloud({ action: "push", state: stripState(root.APP.state), times });
       if (pushed && pushed.ok && pushed.state) {
@@ -557,6 +557,7 @@
           if (typeof root.murabbiNormalizeState === "function") root.murabbiNormalizeState(root.APP.state);
           const save = root.APP.saveState;
           try { save.call(root.APP); } catch (error) { noteLag("save"); }
+          if (typeof root.APP.render === "function" && inspectionIdle(root)) root.APP.render();
         }
         setBadge(true, "تمت المزامنة");
         const photos = await syncPhotos();
@@ -649,6 +650,7 @@
     }
     if (changed) {
       try { app.saveState(); } catch (error) { noteLag("photo-save"); }
+      if (typeof app.render === "function" && inspectionIdle(root)) app.render();
     }
     return { up, down };
   }
@@ -686,6 +688,7 @@
     }
     if (changed) {
       try { app.saveState(); } catch (error) { noteLag("audio-save"); }
+      if (typeof app.render === "function" && inspectionIdle(root)) app.render();
     }
     return { up, down };
   }

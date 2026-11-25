@@ -4280,8 +4280,9 @@
     window.bootMurabbi = function () {
       try {
         if (window.__murabbiDidBoot) {
-          const main = document.getElementById("appMain");
-          if (main && main.childElementCount > 0) return;
+          const top = (APP.viewStack || []).slice(-1)[0];
+          const live = document.querySelector("[data-live-inspection]");
+          if (top && top.name === "inspection_form" && live && live.getAttribute("data-live-inspection") === top.hiveId) return;
           APP.renderHeader();
           APP.render();
           return;
