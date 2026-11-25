@@ -121,7 +121,12 @@ async function complete(req: AiRequest): Promise<AiResult> {
         { "Content-Type": "application/json" },
         { contents: [{ parts }], generationConfig: { maxOutputTokens: maxTokens } },
       );
-      if (!result.ok) return { ok: false, error: "provider_" + result.status };
+      if (!result.ok) {
+        const body = result.json as { error?: { message?: string } | string };
+        const message = typeof body?.error === "string" ? body.error : body?.error?.message || "";
+        const brief = String(message).replace(/\s+/g, " ").slice(0, 140);
+        return { ok: false, error: "provider_" + result.status + (brief ? ":" + brief : "") };
+      }
       const text = geminiText(result.json).trim();
       if (req.mode === "translate") {
         const translated = parseTranslations(text);
@@ -142,7 +147,12 @@ async function complete(req: AiRequest): Promise<AiResult> {
       { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
       { model, max_tokens: maxTokens, messages: [{ role: "user", content }] },
     );
-    if (!result.ok) return { ok: false, error: "provider_" + result.status };
+    if (!result.ok) {
+      const body = result.json as { error?: { message?: string } | string };
+      const message = typeof body?.error === "string" ? body.error : body?.error?.message || "";
+      const brief = String(message).replace(/\s+/g, " ").slice(0, 140);
+      return { ok: false, error: "provider_" + result.status + (brief ? ":" + brief : "") };
+    }
     const text = chatText(result.json).trim();
     if (req.mode === "translate") {
       const translated = parseTranslations(text);

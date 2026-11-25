@@ -69,6 +69,8 @@
       button.style.borderColor = "#065f46";
       button.style.boxShadow = "inset 0 -3px 0 #d4a017";
     }
+    const top = (this.viewStack || []).slice(-1)[0];
+    if (top && top.name === "inspection_form" && typeof this.persistInspectionDraft === "function") this.persistInspectionDraft(top.hiveId);
   };
 
   function visualChoices(id, value, items, cols) {
@@ -853,7 +855,7 @@
 
   function photoLead(hive, record) {
     if (!hive) return "";
-    const hint = '<p id="inspectionPhotoHint" class="text-[11px] font-bold text-sky-900">أول خطوة هي تصوير الجوال نفسه. تُحفظ الصور مع الفحص عند الضغط على حفظ.</p>';
+    const hint = '<p id="inspectionPhotoHint" class="text-[11px] font-bold text-sky-900">أول خطوة هي تصوير الجوال نفسه. الصورة تُحفظ فوراً على الجهاز ولا تُحذف إذا تأخر اعتماد الفحص.</p><div id="pendingPhotoStrip" class="flex gap-1 overflow-x-auto"></div>';
     const tiles = photoTiles(hive, record);
     if (hive.hiveCategory === "traditional") {
       return '<div class="rounded-2xl border border-amber-300 bg-amber-50 p-3 space-y-2"><div class="text-sm font-black text-amber-950">تصوير الخلية البلدية</div>' + hint +
@@ -1036,6 +1038,7 @@
       });
     });
     this.saveState();
+    this._repaintInspection = true;
     this.render();
   };
 

@@ -652,6 +652,163 @@
     this.render();
   };
 
+  function draftStore() {
+    return new Promise((resolve, reject) => {
+      if (typeof indexedDB === "undefined") {
+        reject(new Error("no-idb"));
+        return;
+      }
+      const request = indexedDB.open("murabbi-inspection-drafts", 1);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains("drafts")) request.result.createObjectStore("drafts");
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  function readInspectionSnap(hiveId) {
+    const form = document.querySelector("[data-guard-form='true']");
+    if (!form || !document.getElementById("insNotes") && !document.getElementById("visStrength")) return null;
+    const fields = [];
+    form.querySelectorAll("input, textarea, select").forEach((node) => {
+      if (!node.id) return;
+      fields.push({ id: node.id, value: node.value, checked: !!node.checked });
+    });
+    const photos = (APP._pendingInspectionPhotos || []).filter((item) => item.hiveId === hiveId);
+    const audio = APP._audioHiveId === hiveId ? APP.recordedAudioUrl || "" : "";
+    const filled = fields.some((item) => String(item.value || "").trim()) || photos.length || audio;
+    if (!filled) return null;
+    return { hiveId, fields, photos, audio, seconds: APP.recSeconds || 0, at: Date.now() };
+  }
+
+  function applyInspectionSnap(snap) {
+    if (!snap) return;
+    (snap.fields || []).forEach((item) => {
+      const node = document.getElementById(item.id);
+      if (node && "value" in node) node.value = item.value;
+      document.querySelectorAll("[data-pick='" + item.id + "']").forEach((button) => {
+        const list = APP._pickLists && APP._pickLists[item.id];
+        const choice = list && list[Number(button.getAttribute("data-index"))];
+        const on = !!(choice && item.value && choice.value === item.value);
+        button.style.borderColor = on ? "#065f46" : "#e2e8f0";
+        button.style.boxShadow = on ? "inset 0 -3px 0 #d4a017" : "none";
+      });
+    });
+    if (snap.audio) {
+      APP.recordedAudioUrl = snap.audio;
+      APP.recSeconds = snap.seconds || 0;
+      APP._audioHiveId = snap.hiveId;
+    }
+    if (Array.isArray(snap.photos)) {
+      APP._pendingInspectionPhotos = (APP._pendingInspectionPhotos || []).filter((item) => item.hiveId !== snap.hiveId).concat(snap.photos);
+    }
+    const hint = document.getElementById("inspectionPhotoHint");
+    if (hint && snap.photos && snap.photos.length) hint.textContent = "محفوظة على الجهاز حتى اعتماد الفحص: " + snap.photos.length + " صورة";
+    const strip = document.getElementById("pendingPhotoStrip");
+    if (strip) {
+      strip.innerHTML = (snap.photos || []).map((item) => {
+        const photo = item.photo || item;
+        if (!photo || !photo.dataUrl) return "";
+        return '<img src="' + photo.dataUrl + '" alt="" class="w-16 h-16 rounded-lg object-cover border border-white shrink-0" />';
+      }).join("");
+    }
+  }
+
+  APP.paintPendingInspectionPhotos = function (hiveId) {
+    const photos = (APP._pendingInspectionPhotos || []).filter((item) => item.hiveId === hiveId);
+    if (!photos.length) return;
+    const hint = document.getElementById("inspectionPhotoHint");
+    if (hint) hint.textContent = "محفوظة على الجهاز حتى اعتماد الفحص: " + photos.length + " صورة";
+    const strip = document.getElementById("pendingPhotoStrip");
+    if (!strip) return;
+    strip.innerHTML = photos.map((item) => {
+      const photo = item.photo || item;
+      if (!photo || !photo.dataUrl) return "";
+      return '<img src="' + photo.dataUrl + '" alt="" class="w-16 h-16 rounded-lg object-cover border border-white shrink-0" />';
+    }).join("");
+  };
+
+  const OPEN_INSPECTION_KEY = "murabbi_open_inspection";
+
+  function writeSessionDraft(snap) {
+    try {
+      sessionStorage.setItem(OPEN_INSPECTION_KEY, JSON.stringify(snap));
+      return;
+    } catch (error) {}
+    try {
+      const slim = Object.assign({}, snap, { photos: [] });
+      sessionStorage.setItem(OPEN_INSPECTION_KEY, JSON.stringify(slim));
+    } catch (error) {}
+  }
+
+  function readSessionDraft() {
+    try {
+      const raw = sessionStorage.getItem(OPEN_INSPECTION_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  APP.persistInspectionDraft = function (hiveId) {
+    const snap = readInspectionSnap(hiveId);
+    if (!snap) return Promise.resolve();
+    this._inspectionSnap = snap;
+    writeSessionDraft(snap);
+    return draftStore()
+      .then((db) => new Promise((resolve) => {
+        const tx = db.transaction("drafts", "readwrite");
+        tx.objectStore("drafts").put(snap, hiveId);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      }))
+      .catch(() => undefined);
+  };
+
+  APP.clearInspectionDraft = function (hiveId) {
+    this._inspectionSnap = null;
+    try { sessionStorage.removeItem(OPEN_INSPECTION_KEY); } catch (error) {}
+    return draftStore()
+      .then((db) => new Promise((resolve) => {
+        const tx = db.transaction("drafts", "readwrite");
+        tx.objectStore("drafts").delete(hiveId);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      }))
+      .catch(() => undefined);
+  };
+
+  APP.loadInspectionDraft = function (hiveId) {
+    return draftStore()
+      .then((db) => new Promise((resolve) => {
+        const request = db.transaction("drafts", "readonly").objectStore("drafts").get(hiveId);
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => resolve(null);
+      }))
+      .catch(() => null);
+  };
+
+  if (!APP._draftHideBound && typeof window !== "undefined") {
+    APP._draftHideBound = true;
+    const flushDraft = () => {
+      const top = (APP.viewStack || []).slice(-1)[0];
+      if (top && top.name === "inspection_form") APP.persistInspectionDraft(top.hiveId);
+    };
+    window.addEventListener("pagehide", flushDraft);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") flushDraft();
+    });
+    document.addEventListener("pointerdown", (event) => {
+      const label = event.target && event.target.closest ? event.target.closest("label") : null;
+      if (!label || !label.querySelector("input[type='file']")) return;
+      flushDraft();
+    }, true);
+    document.addEventListener("input", flushDraft, true);
+    document.addEventListener("change", flushDraft, true);
+    setInterval(flushDraft, 2000);
+  }
+
   APP.rememberInspectionDraft = function (hiveId) {
     const read = (id) => (document.getElementById(id) ? document.getElementById(id).value : "");
     if (!document.getElementById("insFramesBees") && !document.getElementById("insNotes")) return;
@@ -665,7 +822,6 @@
       userTouched: true,
       at: new Date().toISOString(),
     };
-    this.saveState();
   };
 
   const originalInspectionView = APP.renderInspectionFormView;
@@ -689,6 +845,7 @@
     APP.saveInspectionForm = function (hiveId) {
       const ok = originalSaveInspection.apply(this, arguments);
       if (ok !== false && this.state.inspectionDrafts) delete this.state.inspectionDrafts[hiveId];
+      if (ok !== false && typeof this.clearInspectionDraft === "function") this.clearInspectionDraft(hiveId);
       return ok;
     };
   }
@@ -713,8 +870,30 @@
       const form = document.querySelector("[data-guard-form='true']");
       if (form && !form.dataset.draftBound) {
         form.dataset.draftBound = "1";
-        form.addEventListener("change", () => APP.rememberInspectionDraft(top.hiveId));
+        const keep = () => APP.persistInspectionDraft(top.hiveId);
+        form.addEventListener("input", keep);
+        form.addEventListener("change", () => {
+          APP.rememberInspectionDraft(top.hiveId);
+          keep();
+        });
+        form.addEventListener("click", () => setTimeout(keep, 0));
       }
+      const memory = this._inspectionSnap && this._inspectionSnap.hiveId === top.hiveId ? this._inspectionSnap : readSessionDraft();
+      if (!this._suppressDraftReplay && memory && memory.hiveId === top.hiveId) setTimeout(() => applyInspectionSnap(memory), 40);
+      if (!this._suppressDraftReplay) this.loadInspectionDraft(top.hiveId).then((snap) => {
+        if (!snap || snap.hiveId !== top.hiveId) return;
+        const current = (APP.viewStack || []).slice(-1)[0];
+        if (!current || current.name !== "inspection_form" || current.hiveId !== top.hiveId) return;
+        const newer = APP._inspectionSnap && APP._inspectionSnap.hiveId === top.hiveId ? APP._inspectionSnap : readSessionDraft();
+        if (newer && newer.hiveId === top.hiveId && (newer.at || 0) >= (snap.at || 0)) {
+          if ((!newer.photos || !newer.photos.length) && snap.photos && snap.photos.length) {
+            newer.photos = snap.photos;
+            applyInspectionSnap(newer);
+          }
+          return;
+        }
+        applyInspectionSnap(snap);
+      });
     }
     return result;
   };
@@ -1020,6 +1199,14 @@
 
   const originalRender = APP.render;
   APP.render = function () {
+    const topLive = (this.viewStack || [])[this.viewStack.length - 1];
+    const liveForm = document.querySelector("[data-live-inspection]");
+    if (!this._repaintInspection && topLive && topLive.name === "inspection_form" && liveForm && liveForm.getAttribute("data-live-inspection") === topLive.hiveId) {
+      if (typeof this.paintSmartBell === "function") this.paintSmartBell();
+      if (typeof this.paintPendingInspectionPhotos === "function") this.paintPendingInspectionPhotos(topLive.hiveId);
+      return;
+    }
+    this._repaintInspection = false;
     if (typeof this.refreshSmartNotices === "function") this.refreshSmartNotices();
     const top = (this.viewStack || [])[this.viewStack.length - 1];
     if (top && top.name === "smart_notices" && typeof this.renderSmartNotices === "function") {
@@ -1047,7 +1234,22 @@
       if (typeof this.translateVisiblePage === "function") this.translateVisiblePage();
       return;
     }
+    const topBefore = (this.viewStack || [])[this.viewStack.length - 1];
+    const snap = topBefore && topBefore.name === "inspection_form" ? readInspectionSnap(topBefore.hiveId) : null;
+    if (snap) this._suppressDraftReplay = true;
     const rendered = originalRender.apply(this, arguments);
+    this._suppressDraftReplay = false;
+    const topAfter = (this.viewStack || [])[this.viewStack.length - 1];
+    if (topAfter && topAfter.name === "inspection_form") {
+      if (snap && snap.hiveId === topAfter.hiveId) applyInspectionSnap(snap);
+      else this.loadInspectionDraft(topAfter.hiveId).then((saved) => {
+        const still = (this.viewStack || []).slice(-1)[0];
+        if (!saved || !still || still.hiveId !== topAfter.hiveId || readInspectionSnap(topAfter.hiveId)) return;
+        const newer = APP._inspectionSnap && APP._inspectionSnap.hiveId === topAfter.hiveId ? APP._inspectionSnap : readSessionDraft();
+        if (newer && (newer.at || 0) > (saved.at || 0)) return;
+        applyInspectionSnap(saved);
+      });
+    }
     this.armOpenForms();
     return rendered;
   };
@@ -1271,7 +1473,8 @@
   if (typeof originalPhotoOffload === "function") {
     APP.handleHivePhotoWebpLocalSave = function (event, hiveId) {
       const result = originalPhotoOffload.apply(this, arguments);
-      setTimeout(() => APP.offloadHivePhotos(hiveId), 700);
+      const top = (this.viewStack || []).slice(-1)[0];
+      if (!(top && top.name === "inspection_form")) setTimeout(() => APP.offloadHivePhotos(hiveId), 700);
       return result;
     };
   }
@@ -1849,7 +2052,11 @@
   if (typeof NAV_GUARD !== "undefined" && !NAV_GUARD._discardWrapped) {
     const discardLeave = NAV_GUARD.handleDiscardAndLeave.bind(NAV_GUARD);
     NAV_GUARD.handleDiscardAndLeave = function () {
-      if (window.APP) APP._pendingInspectionPhotos = [];
+      if (window.APP) {
+        const top = (APP.viewStack || []).slice(-1)[0];
+        if (top && top.name === "inspection_form" && typeof APP.clearInspectionDraft === "function") APP.clearInspectionDraft(top.hiveId);
+        APP._pendingInspectionPhotos = [];
+      }
       return discardLeave();
     };
     NAV_GUARD._discardWrapped = true;
@@ -1872,6 +2079,16 @@
     this.ensureLogins();
     this.showLoginGate();
     if (sessionStorage.getItem("murabbi_session")) this.showDeviceLock();
+    const storedInspection = readSessionDraft();
+    if (storedInspection && storedInspection.hiveId && (this.state.hives || []).some((hive) => hive.id === storedInspection.hiveId)) {
+      this._inspectionSnap = storedInspection;
+      this._pendingInspectionPhotos = storedInspection.photos || [];
+      this.viewStack = this.viewStack || [];
+      if (!this.viewStack.some((view) => view.name === "inspection_form" && view.hiveId === storedInspection.hiveId)) {
+        this.viewStack.push({ name: "inspection_form", hiveId: storedInspection.hiveId });
+      }
+      this.render();
+    }
     if (typeof this.hydratePhotos === "function") {
       this.hydratePhotos().then(() => this.render());
     }
