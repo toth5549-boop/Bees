@@ -157,8 +157,10 @@ export function renderInstallPageHtml(template, { host, url } = {}) {
     .replaceAll("{{APP_URL}}", escapeHtml(stripInstallParams(url)));
 }
 
-export function renderWebManifest(hostHeader) {
-  const name = appNameFromHost(hostHeader);
+export function renderWebManifest(hostHeader, fallbackName = "") {
+  const fromHost = appNameFromHost(hostHeader);
+  const fallback = String(fallbackName || "").trim();
+  const name = fromHost !== DEFAULT_APP_NAME ? fromHost : fallback || "المربي الذكي";
   return JSON.stringify(
     {
       name,
