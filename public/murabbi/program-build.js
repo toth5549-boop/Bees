@@ -2137,9 +2137,9 @@
       }
       this.render();
     }
-    if (typeof this.hydratePhotos === "function") {
-      this.hydratePhotos();
-    }
+    setTimeout(() => {
+      if (typeof this.hydratePhotos === "function") this.hydratePhotos();
+    }, 2500);
     if (!this._idleBound) {
       this._idleBound = true;
       this._lastInput = Date.now();

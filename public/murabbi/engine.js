@@ -762,7 +762,7 @@
             dot: '🟡',
             label: this.t('light_medium'),
             badgeCls: 'bg-amber-100 text-amber-900 border-amber-300',
-            cardBorder: 'border-amber-300 hover:border-amber-500',
+            cardBorder: 'border-orange-300 hover:border-orange-400',
             barCls: 'bg-amber-500'
           };
         }
@@ -802,7 +802,7 @@
             dot: '🟡',
             label: this.t('light_medium'),
             badgeCls: 'bg-amber-100 text-amber-900 border-amber-300',
-            cardBorder: 'border-amber-300 hover:border-amber-500',
+            cardBorder: 'border-orange-300 hover:border-orange-400',
             barCls: 'bg-amber-500'
           };
         }
@@ -814,6 +814,20 @@
           cardBorder: 'border-rose-300 hover:border-rose-500',
           barCls: 'bg-rose-600'
         };
+      },
+
+      hiveFreshness(h) {
+        const dates = ((h && h.inspections) || []).map((item) => String(item.date || "").slice(0, 10)).filter((item) => /^\d{4}-\d{2}-\d{2}$/.test(item)).sort();
+        const last = dates[dates.length - 1] || "";
+        if (!last) return { bg: "bg-rose-100", label: "بلا فحص" };
+        const todayDate = new Date();
+        todayDate.setHours(0, 0, 0, 0);
+        const diff = Math.round((todayDate.getTime() - new Date(last + "T00:00:00").getTime()) / 86400000);
+        if (diff <= 0) return { bg: "bg-emerald-100", label: "اليوم" };
+        if (diff <= 7) return { bg: "bg-sky-100", label: "خلال أسبوع" };
+        if (diff <= 14) return { bg: "bg-yellow-100", label: "خلال 14 يوماً" };
+        if (diff <= 21) return { bg: "bg-orange-100", label: "خلال 3 أسابيع" };
+        return { bg: "bg-rose-100", label: "متأخر" };
       },
 
       hasHiveScore(h) {
@@ -916,14 +930,17 @@
 
       render() {
         this.rememberRoute();
-        const byNew = (a, b) => ((b.date || "") + " " + (b.time || "") + " " + (b.id || "")).localeCompare((a.date || "") + " " + (a.time || "") + " " + (a.id || ""));
-        (this.state.hives || []).forEach((hive) => {
-          if (Array.isArray(hive.inspections)) hive.inspections.sort(byNew);
-          if (Array.isArray(hive.photos)) hive.photos.sort(byNew);
-        });
-        ["tasks", "messages", "expenses", "payments", "activity"].forEach((key) => {
-          if (Array.isArray(this.state[key])) this.state[key].sort(byNew);
-        });
+        if (!this._listsSorted) {
+          const byNew = (a, b) => ((b.date || "") + " " + (b.time || "") + " " + (b.id || "")).localeCompare((a.date || "") + " " + (a.time || "") + " " + (a.id || ""));
+          (this.state.hives || []).forEach((hive) => {
+            if (Array.isArray(hive.inspections)) hive.inspections.sort(byNew);
+            if (Array.isArray(hive.photos)) hive.photos.sort(byNew);
+          });
+          ["tasks", "messages", "expenses", "payments", "activity"].forEach((key) => {
+            if (Array.isArray(this.state[key])) this.state[key].sort(byNew);
+          });
+          this._listsSorted = true;
+        }
         const main = document.getElementById('appMain');
         if (this.viewStack.length > 0) {
           const top = this.viewStack[this.viewStack.length - 1];
@@ -1247,6 +1264,7 @@
               </div>
             </div>
             <!--/view:hives_tools-->
+            <p class="text-[10px] font-bold text-slate-500 px-1">الخلفية: أخضر اليوم، أزرق خلال أسبوع، أصفر 14 يوماً، برتقالي 3 أسابيع، أحمر بعدها. الحافة: أخضر قوية، برتقالي فاتح متوسطة، أحمر ضعيفة.</p>
             ${filtered.length === 0 ? `
               <div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
                 لا توجد خلايا مطابقة لخيارات البحث أو الفلترة الحالية.
@@ -1255,11 +1273,12 @@
               <div class="grid ${gridClass}">
                 ${filtered.map(h => {
                   const tl = this.getTrafficLight(h);
+                  const age = this.hiveFreshness(h);
                   const letter = h.partner || String(h.code || '').split('-')[0] || '•';
                   const serial = h.num || String(h.code || '').split('-').slice(1).join('-') || h.code;
                   if (this.hivesGridCols === 4) {
                     return `
-                      <div onclick="APP.pushView({ name: 'hive_detail', hiveId: '${h.id}' })" class="bg-white rounded-2xl border-2 ${tl.cardBorder} px-1 py-2 shadow-sm cursor-pointer min-w-0 flex flex-col items-center justify-center gap-1 text-center min-h-[92px]">
+                      <div onclick="APP.pushView({ name: 'hive_detail', hiveId: '${h.id}' })" class="${age.bg} rounded-2xl border-2 ${tl.cardBorder} px-1 py-2 shadow-sm cursor-pointer min-w-0 flex flex-col items-center justify-center gap-1 text-center min-h-[92px]">
                         <span class="inline-flex items-center justify-center min-w-[1.7rem] h-6 px-1.5 rounded-md bg-emerald-800 text-white font-black text-sm leading-none">${letter}</span>
                         <span class="block w-full font-black text-slate-950 leading-none ${String(serial).length > 4 ? 'text-[13px]' : 'text-[17px]'} tabular-nums">${serial}</span>
                         <span class="text-sm leading-none" title="${tl.label}">${tl.dot}</span>
@@ -1267,7 +1286,7 @@
                     `;
                   }
                   return `
-                    <div class="bg-white rounded-2xl border-2 ${tl.cardBorder} p-2.5 sm:p-3 shadow-sm transition flex flex-col justify-between min-w-0">
+                    <div class="${age.bg} rounded-2xl border-2 ${tl.cardBorder} p-2.5 sm:p-3 shadow-sm transition flex flex-col justify-between min-w-0">
                       <div onclick="APP.pushView({ name: 'hive_detail', hiveId: '${h.id}' })" class="cursor-pointer min-w-0">
                         <div class="flex items-start justify-between gap-1 mb-1">
                           <div class="min-w-0 flex items-baseline gap-1">
@@ -1337,9 +1356,10 @@
                     <div class="flex flex-wrap gap-1.5">
                       ${hs.map(h => {
                         const tl = this.getTrafficLight(h);
+                        const age = this.hiveFreshness(h);
                         return `
                           <button onclick="APP.pushView({ name: 'hive_detail', hiveId: '${h.id}' })"
-                            class="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-extrabold text-slate-800 hover:border-emerald-500">
+                            class="px-2.5 py-1.5 rounded-lg ${age.bg} border-2 ${tl.cardBorder} text-xs font-extrabold text-slate-800">
                             ${tl.dot} ${h.code} <span class="text-[10px] text-emerald-700">(${h.status==='active'?(this.hiveStrengthWord ? this.hiveStrengthWord(h) : (this.hasHiveScore(h)?h.score+'%':'لم تُفحص')):tl.label})</span>
                           </button>
                         `;
@@ -3661,6 +3681,7 @@
               </div>
             </div>
             <input id="taskNotes" type="text" placeholder="ملاحظات أو تعليمات للعامل (اختياري)" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs" />
+            <label class="flex items-center gap-2 text-xs font-bold text-slate-800"><input id="taskRequirePhoto" type="checkbox" class="accent-emerald-700" /> يطلب تصوير الخلية عند التنفيذ</label>
             <button type="button" onclick="APP.saveNewTask()" class="w-full py-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-sm">
               💾 حفظ المهمة
             </button>
@@ -4290,7 +4311,7 @@
           return;
         }
         window.__murabbiDidBoot = true;
-        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=v32').catch(() => {});
+        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=v34').catch(() => {});
         APP.init();
         window.dispatchEvent(new Event('murabbi:app-ready'));
       } catch (err) {

@@ -500,6 +500,7 @@
 
   let cloudTimer = 0;
   let cloudBusy = false;
+  let lastMediaSync = 0;
 
   function inspectionIdle(root) {
     const app = root.APP;
@@ -583,7 +584,13 @@
 
   function showCloudChanges() {
     const app = root.APP;
-    if (!app || typeof app.render !== "function" || screenBusy()) return;
+    if (!app) return;
+    if (typeof app.paintSmartBell === "function") {
+      try { app.paintSmartBell(); } catch (error) { noteLag("bell"); }
+    }
+    if (screenBusy()) return;
+    if (app._lastInput && Date.now() - app._lastInput < 12000) return;
+    if (typeof app.render !== "function") return;
     app._allowCloudPaint = true;
     try { app.render(); } catch (error) { noteLag("paint"); }
     app._allowCloudPaint = false;
@@ -591,6 +598,10 @@
 
   async function cloudCycle() {
     if (cloudBusy || !root.murabbiCloud || !root.APP || !root.APP.state) return;
+    if (root.APP._lastInput && Date.now() - root.APP._lastInput < 2000) {
+      scheduleCloud();
+      return;
+    }
     if (root.navigator && root.navigator.onLine === false) {
       setBadge(false, "محلي بلا شبكة");
       return;
@@ -613,6 +624,7 @@
       const before = canonical(stripState(root.APP.state));
       if (canonical(stripState(merged)) !== before) {
         root.APP.state = merged;
+        root.APP._listsSorted = false;
         if (typeof root.murabbiNormalizeState === "function") root.murabbiNormalizeState(root.APP.state);
         const save = root.APP.saveState;
         root.APP._cloudWrite = true;
@@ -620,22 +632,29 @@
         root.APP._cloudWrite = false;
         changed = true;
       }
-      const pushed = await root.murabbiCloud({ action: "push", state: stripState(root.APP.state), times });
-      if (pushed && pushed.ok && pushed.state) {
-        const finalTimes = Object.assign({}, times, pushed.times || {});
-        writeTimes(finalTimes);
-        const finalState = mergeApiary(root.APP.state, pushed.state, finalTimes);
-        if (canonical(stripState(finalState)) !== canonical(stripState(root.APP.state))) {
-          root.APP.state = finalState;
-          if (typeof root.murabbiNormalizeState === "function") root.murabbiNormalizeState(root.APP.state);
-          const save = root.APP.saveState;
-          root.APP._cloudWrite = true;
-          try { save.call(root.APP); } catch (error) { noteLag("save"); }
-          root.APP._cloudWrite = false;
-          changed = true;
-        }
+      const localDirty = root.APP._localRev !== root.APP._pushedRev;
+      if (!localDirty) {
         setBadge(true, "تمت المزامنة");
-      } else setBadge(false, "تعذر الرفع");
+      } else {
+        const pushed = await root.murabbiCloud({ action: "push", state: stripState(root.APP.state), times });
+        if (pushed && pushed.ok && pushed.state) {
+          root.APP._pushedRev = root.APP._localRev;
+          const finalTimes = Object.assign({}, times, pushed.times || {});
+          writeTimes(finalTimes);
+          const finalState = mergeApiary(root.APP.state, pushed.state, finalTimes);
+          if (canonical(stripState(finalState)) !== canonical(stripState(root.APP.state))) {
+            root.APP.state = finalState;
+            root.APP._listsSorted = false;
+            if (typeof root.murabbiNormalizeState === "function") root.murabbiNormalizeState(root.APP.state);
+            const save = root.APP.saveState;
+            root.APP._cloudWrite = true;
+            try { save.call(root.APP); } catch (error) { noteLag("save"); }
+            root.APP._cloudWrite = false;
+            changed = true;
+          }
+          setBadge(true, "تمت المزامنة");
+        } else setBadge(false, "تعذر الرفع");
+      }
     } catch (error) {
       setBadge(false, "محلي بلا شبكة");
     } finally {
@@ -645,12 +664,16 @@
       }
       cloudBusy = false;
     }
-    if (root.APP && typeof root.APP.refreshSmartNotices === "function") {
+    if (changed && root.APP && typeof root.APP.refreshSmartNotices === "function") {
       try { root.APP.refreshSmartNotices(); } catch (error) { noteLag("notices"); }
     }
     if (changed) showCloudChanges();
-    syncPhotos().catch(() => noteLag("photos"));
-    syncAudio().catch(() => noteLag("audio"));
+    const now = Date.now();
+    if (now - lastMediaSync > 45000) {
+      lastMediaSync = now;
+      syncPhotos().catch(() => noteLag("photos"));
+      syncAudio().catch(() => noteLag("audio"));
+    }
   }
 
   function photoNeedsUpload(photo) {
@@ -700,9 +723,6 @@
     if (!app || !app.state || !root.murabbiCloud || photoSyncing) return { up: 0, down: 0 };
     photoSyncing = true;
     try {
-    if (typeof app.hydratePhotos === "function") {
-      try { await app.hydratePhotos(); } catch (error) { noteLag("hydrate"); }
-    }
     const photos = [];
     (app.state.hives || []).forEach((hive) => (hive.photos || []).forEach((photo) => photos.push(photo)));
     let changed = false;
@@ -803,6 +823,8 @@
     app.saveState = function () {
       const result = previousSave.apply(this, arguments);
       if (result !== false && this.state && !this._cloudWrite) {
+        this._listsSorted = false;
+        this._localRev = (this._localRev || 0) + 1;
         const snapshot = this.state;
         Promise.resolve().then(() => journal(snapshot)).catch(() => noteLag("journal"));
       }
@@ -827,8 +849,10 @@
     if (typeof previousInit === "function") {
       app.init = function () {
         const result = previousInit.apply(this, arguments);
+        if (this._localRev == null) this._localRev = 1;
+        if (this._pushedRev == null) this._pushedRev = 0;
         Promise.resolve().then(() => recoverMirror()).then(() => scheduleCloud()).catch(() => noteLag("recover"));
-        if (root.setInterval) root.setInterval(() => scheduleCloud(), 8000);
+        if (root.setInterval) root.setInterval(() => scheduleCloud(), 25000);
         if (root.addEventListener) root.addEventListener("online", () => scheduleCloud());
         return result;
       };

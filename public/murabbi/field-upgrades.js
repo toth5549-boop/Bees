@@ -1181,6 +1181,7 @@
             completedHiveIds: [],
             hiveDoneMeta: {},
             notes: "مرتبطة برسالة",
+            requirePhoto: /تصوير|صورة/.test(text),
             templateId: message.templateId || templateId || "",
             i18n: message.i18n,
           });
@@ -1204,10 +1205,12 @@
   APP.saveNewTask = function () {
     const title = (document.getElementById("taskTitle")?.value || "").trim();
     const templateId = document.getElementById("taskTemplateId")?.value || "";
+    const requirePhoto = Boolean(document.getElementById("taskRequirePhoto") && document.getElementById("taskRequirePhoto").checked);
     const ok = originalSaveTask.call(this);
     if (ok === false) return false;
     const task = (this.state.tasks || [])[0];
     if (task && title) {
+      task.requirePhoto = requirePhoto || /تصوير|صورة/.test(title + " " + (task.notes || ""));
       this.fillI18n(task, title, templateId);
       const ids = assigneeIds(task);
       this.pushWorkNotice({ kind: "task", title: task.title, taskId: task.id, userIds: ids });
@@ -1255,13 +1258,29 @@
     return APP.getAccessibleHives().some((hive) => hive.id === hiveId);
   }
 
+  APP.notifyTaskProgress = function (task) {
+    const total = (task.hiveIds || []).length;
+    const done = (task.completedHiveIds || []).length;
+    if (!total || !done) return;
+    const partial = done < total;
+    const title = (partial ? "تنفيذ جزئي " + done + " من " + total + ": " : "اكتملت المهمة: ") + (task.title || "تكليف");
+    const ids = []
+      .concat(task.createdById || [])
+      .concat(assigneeIds(task))
+      .concat((this.state.users || []).filter((user) => user.role === "admin").map((user) => user.id));
+    this.pushWorkNotice({ kind: partial ? "task-partial" : "task-done", title, taskId: task.id, userIds: Array.from(new Set(ids.filter(Boolean))) });
+  };
+
   APP.markHiveCompletedInTasks = function (hiveId, reason) {
     const why = reason || "action";
     (this.state.tasks || []).forEach((task) => {
       if (!(task.hiveIds || []).includes(hiveId)) return;
       task.completedHiveIds = task.completedHiveIds || [];
       task.hiveDoneMeta = task.hiveDoneMeta || {};
-      if (!task.completedHiveIds.includes(hiveId)) task.completedHiveIds.push(hiveId);
+      if (!task.completedHiveIds.includes(hiveId)) {
+        task.completedHiveIds.push(hiveId);
+        this.notifyTaskProgress(task);
+      }
       if (!task.hiveDoneMeta[hiveId]) task.hiveDoneMeta[hiveId] = why;
     });
   };
@@ -1275,8 +1294,11 @@
     }
     task.completedHiveIds = task.completedHiveIds || [];
     task.hiveDoneMeta = task.hiveDoneMeta || {};
-    if (!task.completedHiveIds.includes(hiveId)) task.completedHiveIds.push(hiveId);
-    task.hiveDoneMeta[hiveId] = "manual";
+    if (!task.completedHiveIds.includes(hiveId)) {
+      task.completedHiveIds.push(hiveId);
+      task.hiveDoneMeta[hiveId] = "manual";
+      this.notifyTaskProgress(task);
+    } else task.hiveDoneMeta[hiveId] = "manual";
     if (!this.saveState()) return;
     this.render();
     this.toast("تم التنفيذ على هذه الخلية");
@@ -1439,6 +1461,12 @@
   APP.refreshSmartNotices = function () {
     const me = this.state && this.state.currentUserId;
     if (!me || !this.state) return;
+    const noticeKey = (this.state.tasks || []).reduce((sum, task) => sum + (task.completedHiveIds || []).length, (this.state.tasks || []).length) + ":" + (this.state.messages || []).length + ":" + (this.state.hives || []).length;
+    if (noticeKey === this._noticeKey && this._smartSig) {
+      this.paintSmartBell();
+      return;
+    }
+    this._noticeKey = noticeKey;
     const todayStr = new Date().toISOString().slice(0, 10);
     const user = typeof this.getCurrentUser === "function" ? this.getCurrentUser() : null;
     const myName = user && user.name ? user.name : "";
@@ -1563,6 +1591,12 @@
     this.pushView({ name: "smart_notices" });
   };
 
+  APP.openTaskHivePhoto = function (taskId, hiveId) {
+    const hive = (this.state.hives || []).find((item) => item.id === hiveId);
+    this.toast(hive ? "صوّر الخلية " + hive.code + " من شاشته" : "افتح الخلية للتصوير");
+    this.pushView({ name: "hive_detail", hiveId: hiveId });
+  };
+
   APP.renderTasksTab = function () {
     const accessibleIds = new Set(this.getAccessibleHives().map((hive) => hive.id));
     const tasks = (this.state.tasks || []).filter((task) =>
@@ -1579,6 +1613,9 @@
         ? task.assigneeNames
         : (task.assignedToIds || [task.assignedTo]).map((id) => this.state.users.find((user) => user.id === id)?.name || "غير محدد")
       ).join("، ");
+      const doneNames = (task.hiveIds || []).filter((id) => (task.completedHiveIds || []).includes(id)).map((id) => ((this.state.hives || []).find((hive) => hive.id === id) || {}).code).filter(Boolean);
+      const leftNames = (task.hiveIds || []).filter((id) => !(task.completedHiveIds || []).includes(id)).map((id) => ((this.state.hives || []).find((hive) => hive.id === id) || {}).code).filter(Boolean);
+      const wantsPhoto = task.requirePhoto || /تصوير|صورة/.test((task.title || "") + " " + (task.notes || ""));
       const rows = (task.hiveIds || []).map((hiveId) => {
         const hive = hiveOf(hiveId);
         if (!hive) return "";
@@ -1594,7 +1631,7 @@
             ? '<div class="text-left shrink-0"><div class="text-[11px] font-extrabold text-emerald-800">نُفذت</div><div class="text-[10px] text-emerald-700">' + whyText + '</div><button type="button" onclick="APP.undoTaskHive(\'' + task.id + "','" + hiveId + '\')" class="text-[10px] font-bold text-slate-500">تراجع</button></div>'
             : proof.blocked
               ? '<div class="text-left shrink-0"><div class="text-[11px] font-extrabold text-slate-700">تعذر</div><div class="text-[10px] text-slate-500">' + esc(proof.blocked) + '</div><button type="button" onclick="APP.clearHiveBlock(\'' + task.id + "','" + hiveId + '\')" class="text-[10px] font-bold text-emerald-800">إعادة فتح</button></div>'
-              : '<div class="flex flex-wrap gap-1 shrink-0 justify-end"><button type="button" onclick="APP.markHiveWorkStarted(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-sky-50 text-sky-900 text-[11px] font-extrabold">بدأ</button><button type="button" onclick="APP.attachTaskPhoto(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-white border text-[11px] font-extrabold">صورة</button><button type="button" onclick="APP.markTaskPlace(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-white border text-[11px] font-extrabold">موقع</button><button type="button" onclick="APP.blockHiveTask(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-slate-100 text-[11px] font-extrabold">تعذر</button><button type="button" onclick="APP.markTaskHiveExecuted(\'' + task.id + "','" + hiveId + '\')" class="px-3 py-2 rounded-xl bg-emerald-700 text-white text-[11px] font-extrabold">نفذت</button></div>') +
+              : '<div class="flex flex-wrap gap-1 shrink-0 justify-end"><button type="button" onclick="APP.markHiveWorkStarted(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-sky-50 text-sky-900 text-[11px] font-extrabold">بدأ</button>' + (wantsPhoto ? '<button type="button" onclick="APP.openTaskHivePhoto(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-sky-700 text-white text-[11px] font-extrabold">تصوير</button>' : '<button type="button" onclick="APP.attachTaskPhoto(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-white border text-[11px] font-extrabold">صورة</button>') + '<button type="button" onclick="APP.markTaskPlace(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-white border text-[11px] font-extrabold">موقع</button><button type="button" onclick="APP.blockHiveTask(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-slate-100 text-[11px] font-extrabold">تعذر</button><button type="button" onclick="APP.markTaskHiveExecuted(\'' + task.id + "','" + hiveId + '\')" class="px-3 py-2 rounded-xl bg-emerald-700 text-white text-[11px] font-extrabold">نفذت</button></div>') +
           "</div>"
         );
       }).join("");
@@ -1607,6 +1644,8 @@
         '<div class="flex items-start justify-between gap-2"><div><h3 class="font-extrabold text-sm text-slate-900">' + esc(localized(task)) + "</h3>" +
         '<p class="text-[11px] text-slate-500">المكلّفون: <b>' + esc(names) + "</b> · الموعد: " + esc(task.dueDate || "") + "</p>" +
         (task.notes ? '<p class="text-[11px] text-slate-600 mt-0.5">' + esc(task.notes) + "</p>" : "") +
+        '<p class="text-[11px] font-bold text-emerald-800">أُنجز: ' + esc(doneNames.join("، ") || "لا شيء بعد") + "</p>" +
+        '<p class="text-[11px] font-bold text-rose-800">المتبقي: ' + esc(leftNames.join("، ") || "لا شيء") + "</p>" +
         '</div><span class="px-2.5 py-1 rounded-lg text-[11px] font-black shrink-0 ' + (waiting === "اكتملت" || waiting === "نُفذت" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900") + '">' + waiting + "</span></div>" +
         '<div class="text-[11px] text-slate-600">' + ticks + "</div>" +
         '<div class="flex flex-wrap gap-1.5">' +
