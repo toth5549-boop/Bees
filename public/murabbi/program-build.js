@@ -233,10 +233,10 @@
       ["مهام متأخرة", overdue.length],
     ];
     return (
-      '<section class="bg-white rounded-2xl border border-slate-200 p-3 space-y-2"><div class="flex items-center justify-between"><h3 class="font-extrabold text-sm">متابعة اليوم</h3><span class="text-[10px] text-slate-500">' + esc(sync) + '</span></div>' +
+      '<!--view:home_follow--><section class="bg-white rounded-2xl border border-slate-200 p-3 space-y-2"><div class="flex items-center justify-between"><h3 class="font-extrabold text-sm">متابعة اليوم</h3><span class="text-[10px] text-slate-500">' + esc(sync) + '</span></div>' +
       '<button type="button" onclick="APP.pushView({name:\'daily_follow\'})" class="w-full py-2.5 rounded-xl bg-emerald-800 text-white text-xs font-extrabold">فتح المتابعة اليومية</button>' +
       '<div class="grid grid-cols-5 gap-1">' + boxes.map((box) => '<div class="rounded-xl bg-slate-50 p-1.5 text-center"><div class="font-black text-sm">' + box[1] + '</div><div class="text-[9px] text-slate-500">' + box[0] + "</div></div>").join("") + "</div>" +
-      "</section>"
+      "</section><!--/view:home_follow-->"
     );
   };
 

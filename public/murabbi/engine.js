@@ -1374,7 +1374,14 @@
                   const band = this.strengthBand(tl);
                   const letter = h.partner || String(h.code || '').split('-')[0] || '•';
                   const serial = h.num || String(h.code || '').split('-').slice(1).join('-') || h.code;
-                  const head = `<div class="${band.bg} ${band.text} flex items-center justify-between gap-1 px-1.5 py-1.5"><span class="font-black leading-none tabular-nums ${String(serial).length > 4 ? 'text-[13px]' : 'text-base'}">${letter}-${serial}</span><span class="font-black text-[11px] leading-none">${band.word}</span></div>`;
+                  const showStrength = !this.canSee || this.canSee("view_hives_strength") || (this.canAction && this.canAction("inspect_strength"));
+                  const showCounts = !this.canSee || this.canSee("view_hives_counts");
+                  const showQueen = !this.canSee || this.canSee("view_hives_queen");
+                  const showInspect = this.canAction("hive_inspect") && (!this.canSee || this.canSee("view_hives_inspect"));
+                  const showBoost = this.canAction("hive_boost") && (!this.canSee || this.canSee("view_hives_boost"));
+                  const named = this.hiveStrengthWord ? this.hiveStrengthWord(h) : "";
+                  const strengthWord = named && named !== "لم تُفحص" && !String(named).endsWith("%") ? named : band.word;
+                  const head = `<div class="${band.bg} ${band.text} flex items-center justify-between gap-1 px-1.5 py-1.5"><span class="min-w-0 truncate font-black leading-none tabular-nums ${String(serial).length > 4 ? 'text-[13px]' : 'text-base'}">${letter}-${serial}</span>${showStrength ? `<span class="shrink-0 font-black text-[11px] leading-none">${strengthWord}</span>` : ""}</div>`;
                   if (this.hivesGridCols === 4) {
                     return `
                       <div onclick="APP.pushView({ name: 'hive_detail', hiveId: '${h.id}' })" data-hive-anchor="${h.id}" class="rounded-2xl border-2 ${tl.cardBorder} shadow-sm cursor-pointer min-w-0 overflow-hidden min-h-[92px] flex flex-col">
@@ -1393,22 +1400,22 @@
                           <span class="shrink-0 text-[9px] text-slate-500">${h.stand}</span>
                         </div>
                         ${this.hivesGridCols <= 2 ? `<div class="mt-1 text-[9px] text-emerald-900 font-bold truncate">${this.getHiveTypeLabel(h)}${h.hiveCategory==='modern' ? ' • ' + this.getHiveFrameCapacityLabel(h) : ''}</div>` : ''}
-                        ${this.hivesGridCols <= 3 ? `
+                        ${showCounts && this.hivesGridCols <= 3 ? `
                           <div class="mt-2 pt-1.5 border-t border-black/10 grid grid-cols-3 text-center text-[10px] text-slate-800 font-bold">
                             <span>🐝 ${this.hiveFace ? this.hiveFace(h, "bees") : this.shownCount(h.framesBees)}</span>
                             <span>🥚 ${this.hiveFace ? this.hiveFace(h, "brood") : this.shownCount(h.framesBrood)}</span>
                             <span>🍯 ${this.hiveFace ? this.hiveFace(h, "honey") : this.shownCount(h.framesHoney)}</span>
                           </div>
-                          ${this.hivesGridCols <= 2 ? `<div class="mt-1 text-[10px] text-emerald-900 truncate">👑 ${this.shownText(h.queenOrigin)} (${this.shownText(h.queenYear)})</div>` : ''}
+                          ${showQueen && this.hivesGridCols <= 2 ? `<div class="mt-1 text-[10px] text-emerald-900 truncate">👑 ${this.shownText(h.queenOrigin)} (${this.shownText(h.queenYear)})</div>` : ''}
                         ` : ''}
                         ${this.hivesGridCols <= 3 ? `
                           <div class="mt-2 pt-1.5 border-t border-black/10 flex gap-1">
-                            ${this.canAction('hive_inspect') ? `
+                            ${showInspect ? `
                               <button type="button" onclick="event.stopPropagation(); APP.pushView({ name: 'inspection_form', hiveId: '${h.id}' })"
                                 class="flex-1 py-1 rounded-lg bg-white/80 text-emerald-900 text-[10px] font-extrabold">
                                 📋 فحص
                               </button>` : ''}
-                            ${this.canAction('hive_boost') ? `
+                            ${showBoost ? `
                               <button type="button" onclick="event.stopPropagation(); APP.openBoostWithdrawModal('${h.id}')"
                                 class="flex-1 py-1 rounded-lg bg-white/80 text-amber-950 text-[10px] font-extrabold">
                                 🔄 دعم
@@ -1488,10 +1495,11 @@
                   ${this.canAction('hive_classify') ? `<button onclick="APP.openHiveClassificationModal('${h.id}')" class="mt-1 px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[10px] font-bold">تعديل نوع الصندوق/البراويز</button>` : ''}
                 </div>
                 <span class="px-3 py-1.5 rounded-xl border ${tl.badgeCls} font-black text-xs shrink-0">
-                  ${tl.label} ${h.status==='active' && !(h.evaluation && h.evaluation.strength) && !(((h.inspections || [])[0] || {}).visual || {}).strength && this.hasHiveScore(h) ? '(' + h.score + '%)' : ''}
+                  ${(!this.canSee || this.canSee('view_detail_strength') || (this.canAction && this.canAction('inspect_strength'))) ? (this.hiveStrengthWord ? this.hiveStrengthWord(h) : tl.label) : ''} ${h.status==='active' && !(h.evaluation && h.evaluation.strength) && !(((h.inspections || [])[0] || {}).visual || {}).strength && this.hasHiveScore(h) ? '(' + h.score + '%)' : ''}
                 </span>
               </div>
 
+              <!--view:detail_eval-->
               <!-- عدادات البراويز -->
               <div class="grid grid-cols-4 gap-2 text-center">
                 <div class="bg-slate-50 rounded-xl p-2"><div class="font-black text-sm text-slate-900">${this.shownCount(h.framesBees)}</div><div class="text-[10px] text-slate-500">براويز نحل</div></div>
@@ -1499,14 +1507,17 @@
                 <div class="bg-slate-50 rounded-xl p-2"><div class="font-black text-sm text-slate-900">${this.shownCount(h.framesHoney)}</div><div class="text-[10px] text-slate-500">عسل</div></div>
                 <div class="bg-slate-50 rounded-xl p-2"><div class="font-black text-sm text-slate-900">${this.shownText(h.queenYear)}</div><div class="text-[10px] text-slate-500">الملكة</div></div>
               </div>
+              <!--/view:detail_eval-->
 
-              <!-- سجل علاج الفاروا بالأوكساليك والزيوت العطرية -->
+              <!--view:detail_varroa-->
               <div class="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs text-emerald-950">
                 🌿 <b>آخر علاج فاروا:</b> ${h.lastVarroaTreatment || 'لم يسجل'} (${h.lastVarroaDate || '-'})
               </div>
+              <!--/view:detail_varroa-->
 
               ${h.notes ? `<div class="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200/70 text-xs text-slate-700">📝 ${h.notes}</div>` : ''}
 
+              <!--view:detail_actions-->
               <!-- الأزرار الميدانية الثلاثة -->
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 ${this.canAction('hive_inspect') ? `
@@ -1534,7 +1545,9 @@
                   🤖 فتح استوديو التحليل البصري والتاريخي لهذه الخلية (AI Vision)
                 </button>
               ` : ''}
+              <!--/view:detail_actions-->
             </div>
+            <!--view:detail_photos-->
             <!-- أرشيف صور الخلية وعارض الصور الزمني (Timeline Photo Viewer + WebP) -->
             <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
               <div class="flex items-center justify-between">
@@ -1556,7 +1569,9 @@
                 </div>
               `}
             </div>
+            <!--/view:detail_photos-->
 
+            <!--view:detail_history-->
             <!-- سجل الفحوصات السابقة (يشمل الفحوصات التاريخية المسحوبة والملاحظات الصوتية) -->
             <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2">
               <h3 class="font-extrabold text-sm text-slate-800">📜 سجل الفحوصات السابقة (${(h.inspections||[]).length})</h3>
@@ -1577,6 +1592,7 @@
                 </div>
               `).join('')}
             </div>
+            <!--/view:detail_history-->
           </div>
         `;
       },
@@ -2000,6 +2016,7 @@
               </div>
               <!--/view:messages_compose-->
 
+              <!--view:messages_filters-->
               <div class="flex gap-1.5 overflow-x-auto no-scrollbar pt-1 text-[11px]">
                 ${[
                   ['all', 'الكل'],
@@ -2014,6 +2031,7 @@
                   </button>
                 `).join('')}
               </div>
+              <!--/view:messages_filters-->
             </div>
 
             <div class="space-y-3">
@@ -4403,7 +4421,7 @@
           return;
         }
         window.__murabbiDidBoot = true;
-        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=v39').catch(() => {});
+        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=v40').catch(() => {});
         APP.init();
         window.dispatchEvent(new Event('murabbi:app-ready'));
       } catch (err) {

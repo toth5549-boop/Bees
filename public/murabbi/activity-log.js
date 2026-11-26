@@ -417,13 +417,13 @@
       );
     }).join("");
     return (
-      '<section class="space-y-2">' +
+      '<!--view:home_notices--><section class="space-y-2">' +
       '<div class="flex items-center justify-between"><h3 class="font-extrabold text-sm text-slate-800">المهام والإشعارات' +
       (unread ? ' <span class="inline-flex min-w-5 h-5 px-1 rounded-full bg-rose-600 text-white text-[10px] items-center justify-center">' + unread + "</span>" : "") +
       '</h3><button type="button" onclick="APP.openSmartNotices()" class="text-[11px] font-bold text-emerald-700">كل التنبيهات</button></div>' +
       (noticeCards || '<p class="text-[11px] text-slate-400">لا توجد إشعارات جديدة.</p>') +
       (taskCards || '<p class="text-[11px] text-slate-400">لا توجد مهام ظاهرة.</p>') +
-      "</section>"
+      "</section><!--/view:home_notices-->"
     );
   };
 

@@ -106,6 +106,7 @@
         ["view_home_actions", "أزرار الرئيسية"],
         ["view_home_messages", "آخر الرسائل"],
         ["view_home_follow", "المتابعة اليومية"],
+        ["view_home_notices", "المهام والإشعارات في الرئيسية"],
       ],
     },
     {
@@ -114,6 +115,24 @@
       items: [
         ["view_hives_search", "البحث والفلتر"],
         ["view_hives_tools", "الترحيل وإضافة خلية"],
+        ["view_hives_strength", "إظهار حالة قوة الخلية"],
+        ["view_hives_counts", "أرقام النحل والحضنة والعسل"],
+        ["view_hives_queen", "سطر الملكة على البطاقة"],
+        ["view_hives_inspect", "زر الفحص على البطاقة"],
+        ["view_hives_boost", "زر الدعم على البطاقة"],
+      ],
+    },
+    {
+      id: "detail_view",
+      title: "ما يظهر داخل الخلية",
+      items: [
+        ["view_detail_strength", "شارة قوة الخلية"],
+        ["view_detail_eval", "تقييم آخر فحص"],
+        ["view_detail_varroa", "آخر علاج فاروا"],
+        ["view_detail_photos", "صور الخلية"],
+        ["view_detail_history", "سجل الفحوصات"],
+        ["view_detail_queen", "الملكة والنسب"],
+        ["view_detail_actions", "أزرار الفحص والدعم والتصوير"],
       ],
     },
     {
@@ -129,6 +148,8 @@
       title: "ما يظهر في الرسائل",
       items: [
         ["view_messages_compose", "أزرار إرسال الرسالة"],
+        ["view_messages_send", "زر رسالة جديدة"],
+        ["view_messages_filters", "تصفية أنواع الرسائل"],
         ["view_messages_list", "قائمة الرسائل"],
       ],
     },
@@ -139,8 +160,9 @@
     "hive_open", "hive_inspect", "hive_boost", "hive_ocr", "task_complete",
     "msg_send", "msg_assignment", "msg_voice",
     "inspect_queen", "inspect_varroa", "inspect_voice", "inspect_photo", "inspect_notes",
+    "inspect_strength", "inspect_brood", "inspect_bees", "inspect_honey", "inspect_pollen", "inspect_fill",
   ];
-  const INSPECT_ACTIONS = ["hive_open", "hive_inspect", "inspect_notes", "inspect_photo", "inspect_queen"];
+  const INSPECT_ACTIONS = ["hive_open", "hive_inspect", "inspect_notes", "inspect_photo", "inspect_queen", "inspect_strength", "inspect_fill", "inspect_brood", "inspect_bees", "inspect_honey", "inspect_pollen"];
 
   const EXTRA = {
     set_appearance: ["المظهر", "Appearance", "ገጽታ"],
@@ -263,8 +285,15 @@
     const user = this.getCurrentUser();
     if (!user || user.role === "admin") return true;
     const views = user.access && user.access.views;
-    if (!views || !Object.prototype.hasOwnProperty.call(views, key)) return true;
-    return views[key] === true;
+    if (!views) return true;
+    const aliases = {
+      view_hives_strength: ["view_hive_strength", "view_strength", "show_hive_strength"],
+      view_detail_strength: ["view_hive_strength", "view_hives_strength"],
+    };
+    const names = [key].concat(aliases[key] || []);
+    const known = names.find((name) => Object.prototype.hasOwnProperty.call(views, name));
+    if (!known) return true;
+    return views[known] === true;
   };
 
   APP.stageWorkerAccess = function (workerId, preset) {
@@ -322,8 +351,11 @@
         ? worker.access
         : blankAccess({ pages: FIELD_PAGES, actions: FIELD_ACTIONS });
     if (!stored.views) stored.views = {};
+    const aliases = { view_hives_strength: ["view_hive_strength", "view_strength", "show_hive_strength"] };
     VIEW_KEYS.forEach((key) => {
-      if (!Object.prototype.hasOwnProperty.call(stored.views, key)) stored.views[key] = true;
+      if (Object.prototype.hasOwnProperty.call(stored.views, key)) return;
+      const old = (aliases[key] || []).find((name) => Object.prototype.hasOwnProperty.call(stored.views, name));
+      stored.views[key] = old ? stored.views[old] === true : true;
     });
     return stored;
   }

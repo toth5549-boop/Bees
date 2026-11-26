@@ -603,11 +603,11 @@
     const quality = this.queenQuality(hive);
     const lines = (this.state.queenLine || []).filter((item) => item.hiveId === hive.id || item.otherId === hive.id).slice(0, 6);
     const panel =
-      '<div class="bg-white rounded-2xl border p-3 space-y-2"><div class="flex items-center justify-between"><h3 class="font-extrabold text-sm">الملكة والنسب</h3><span class="text-[11px] font-bold text-slate-500">' + quality.label + "</span></div>" +
+      '<!--view:detail_queen--><div class="bg-white rounded-2xl border p-3 space-y-2"><div class="flex items-center justify-between"><h3 class="font-extrabold text-sm">الملكة والنسب</h3><span class="text-[11px] font-bold text-slate-500">' + quality.label + "</span></div>" +
       '<p class="text-[11px] text-slate-500">لون الخلية أعلاه من آخر فحص فقط. المتوسط لا يغيّر اللون.</p>' +
       treatmentBanner(hive) +
       lines.map((item) => '<p class="text-[11px] text-slate-700">' + esc(item.date) + " • " + esc(item.kind) + " • " + esc(item.hiveCode) + (item.otherCode ? " → " + esc(item.otherCode) : "") + " " + esc(item.noteRole || item.notes || "") + "</p>").join("") +
-      "</div>";
+      "</div><!--/view:detail_queen-->";
     html = html.replace("📜 سجل الفحوصات السابقة", panel + "<h3 class=\"font-extrabold text-sm text-slate-800\">📜 سجل الفحوصات السابقة");
     const evalStart = html.indexOf("<!-- عدادات البراويز -->");
     const evalMark = html.indexOf("الملكة</div></div>");
@@ -761,7 +761,8 @@
       ["honey", "العسل"],
       ["pollen", "حبوب اللقاح"],
     ].map(([key, title]) => {
-      const word = (VISUAL_TEXT[key] && VISUAL_TEXT[key][ev[key]]) || "";
+      let word = (VISUAL_TEXT[key] && VISUAL_TEXT[key][ev[key]]) || "";
+      if (!word && key === "strength" && APP.hiveStrengthWord) word = APP.hiveStrengthWord(hive);
       const number = frameCountOf(inspection, key);
       if (!word && number === "") return "";
       const colored = !!(word && tone[ev[key]]);
@@ -1684,19 +1685,13 @@
   };
 
   function hideMarked(html) {
-    const keys = ["view_home_summary", "view_home_varroa", "view_home_actions", "view_home_messages", "view_hives_search", "view_hives_tools", "view_tasks_create", "view_tasks_list", "view_messages_compose", "view_messages_send", "view_messages_list"];
-    keys.forEach((key) => {
-      if (typeof APP.canSee === "function" && APP.canSee(key)) return;
-      const name = key.slice(5);
-      html = html.replace(new RegExp("<!--view:" + name + "-->[\\s\\S]*?<!--/view:" + name + "-->", "g"), "");
+    return String(html || "").replace(/<!--view:([a-z0-9_]+)-->[\s\S]*?<!--\/view:\1-->/g, (block, name) => {
+      if (typeof APP.canSee === "function" && APP.canSee("view_" + name)) return block;
+      return "";
     });
-    if (typeof APP.canSee === "function" && !APP.canSee("view_home_follow")) {
-      html = html.replace(/<button type="button" onclick="APP\.pushView\(\{name:'daily_follow'\}\)"[\s\S]*?<\/button>/, "");
-    }
-    return html;
   }
 
-  ["renderHomeTab", "renderHivesTab", "renderTasksTab", "renderMessagesTab"].forEach((name) => {
+  ["renderHomeTab", "renderHivesTab", "renderTasksTab", "renderMessagesTab", "renderHiveDetailView"].forEach((name) => {
     const original = APP[name];
     if (typeof original !== "function") return;
     APP[name] = function () {
