@@ -637,7 +637,8 @@
         const dict = I18N[lang] || I18N.ar;
         const customLang = (this.state?.languages || []).find(item => item.code === lang);
         document.documentElement.lang = lang;
-        document.documentElement.dir = (customLang && customLang.dir) || dict.dir || 'rtl';
+        document.documentElement.dir = "rtl";
+        if (document.body) document.body.dir = "rtl";
 
         const title = document.getElementById('headerTitle');
         const sub = document.getElementById('headerSubtitle');
@@ -4314,7 +4315,7 @@
           return;
         }
         window.__murabbiDidBoot = true;
-        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=v36').catch(() => {});
+        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=v37').catch(() => {});
         APP.init();
         window.dispatchEvent(new Event('murabbi:app-ready'));
       } catch (err) {

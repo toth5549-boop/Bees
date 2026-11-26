@@ -682,13 +682,13 @@
     const seen = new Set();
     const remember = (text) => {
       const trimmed = String(text || "").trim();
-      if (!trimmed || trimmed.length < 2 || trimmed.length > 120 || seen.has(trimmed) || map.has(trimmed)) return;
+      if (!trimmed || trimmed.length < 2 || trimmed.length > 220 || seen.has(trimmed) || map.has(trimmed)) return;
       if (!/[\u0600-\u06FF]/.test(trimmed)) return;
       const letters = (trimmed.match(/[\u0600-\u06FF]/g) || []).length;
       if (letters < 2) return;
       if (this._pageMissed && this._pageMissed.has(lang + "|" + trimmed)) return;
       seen.add(trimmed);
-      if (missing.length < 18) missing.push(trimmed);
+      if (missing.length < 40) missing.push(trimmed);
     };
     roots.forEach((root) => {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
@@ -729,7 +729,7 @@
       const data = await response.json();
       const value = data && data.responseData && data.responseData.translatedText;
       if (!value || /MYMEMORY WARNING|QUERY LENGTH/i.test(value)) return "";
-      return String(value).trim().slice(0, 240);
+      return String(value).trim().slice(0, 500);
     } catch (error) {
       return "";
     }
@@ -744,7 +744,7 @@
       this._pageBatchTab = this.activeTab;
       this._pageBatches = 0;
     }
-    if (this._pageBatches >= 5) return;
+    if (this._pageBatches >= 12) return;
     const meta = (this.state.languages || []).find((item) => item.code === lang);
     this._pageTrBusy = true;
     this._pageBatches += 1;
@@ -768,7 +768,7 @@
     let added = 0;
     const leftover = [];
     missing.forEach((source) => {
-      const value = found[source] ? String(found[source]).trim().slice(0, 240) : "";
+      const value = found[source] ? String(found[source]).trim().slice(0, 500) : "";
       if (!value || value === source) {
         leftover.push(source);
         return;
@@ -776,7 +776,7 @@
       this.state.pageI18n[lang][source] = value;
       added += 1;
     });
-    for (let index = 0; index < leftover.length && index < 8; index += 1) {
+    for (let index = 0; index < leftover.length && index < 20; index += 1) {
       const source = leftover[index];
       const web = await webTranslate(source, lang);
       if (!web || web === source) {
@@ -786,9 +786,9 @@
       this.state.pageI18n[lang][source] = web;
       added += 1;
     }
-    leftover.slice(8).forEach((source) => this._pageMissed.add(lang + "|" + source));
+    leftover.slice(20).forEach((source) => this._pageMissed.add(lang + "|" + source));
     const keys = Object.keys(this.state.pageI18n[lang]);
-    if (keys.length > 500) keys.slice(0, keys.length - 500).forEach((key) => delete this.state.pageI18n[lang][key]);
+    if (keys.length > 2000) keys.slice(0, keys.length - 2000).forEach((key) => delete this.state.pageI18n[lang][key]);
     if (added) {
       this.saveState();
       this.translateVisiblePage();

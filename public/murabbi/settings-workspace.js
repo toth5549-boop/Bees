@@ -407,7 +407,7 @@
       .join("");
     return (
       `<div class="space-y-3 animate-fade-in">${pageHead(app.t("set_appearance"), "يُحفظ المظهر على هذا الجهاز")}` +
-      `<div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2"><h3 class="font-extrabold text-sm">اللغة</h3><div class="grid grid-cols-3 gap-2">${langs}</div></div>` +
+      `<div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2"><h3 class="font-extrabold text-sm">اللغة</h3><p class="text-[11px] text-slate-500">تتغير الكلمات فقط. ترتيب الصفحات يبقى كما في العربية من اليمين.</p><div class="grid grid-cols-3 gap-2">${langs}</div></div>` +
       `<div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2"><h3 class="font-extrabold text-sm">الألوان</h3><div class="grid grid-cols-3 gap-2">${themeBtn("field", "نهاري")}${themeBtn("honey", "عسلي")}${themeBtn("night", "ليلي")}</div></div>` +
       `<div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2"><h3 class="font-extrabold text-sm">حجم الخط</h3><div class="grid grid-cols-3 gap-2">${fontBtn("normal", "عادي")}${fontBtn("large", "كبير")}${fontBtn("xlarge", "أكبر")}</div></div>` +
       `<div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2"><h3 class="font-extrabold text-sm">الخلايا في الصف</h3><p class="text-[11px] text-slate-500">عند أربع خلايا يظهر حرف المالك ورقم التسلسل فقط حتى يسهل الاختيار.</p><div class="grid grid-cols-3 gap-2">${colBtn(2)}${colBtn(3)}${colBtn(4)}</div></div></div>`
@@ -703,11 +703,15 @@
       })
       .join(" • ");
     const rows = keys
-      .slice(0, 80)
+      .slice(0, app.lexiconLimit || 160)
       .map((key) => {
         const ar = lexiconText("ar", key) || key;
         const gaps = langs.filter((lang) => lang.code !== "ar" && !String(lexiconText(lang.code, key)).trim()).length;
-        return `<button type="button" onclick="APP.openLexiconEditor('${key}')" class="w-full text-right p-2.5 rounded-xl border ${gaps ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-white"}"><div class="text-xs font-extrabold">${esc(ar)}</div><div class="text-[10px] text-slate-500">${esc(langs.filter((lang) => lang.code !== "ar").map((lang) => lang.code + ": " + (lexiconText(lang.code, key) || "—")).join("  |  "))}</div></button>`;
+        const lines = langs
+          .filter((lang) => lang.code !== "ar")
+          .map((lang) => `<div class="text-[11px] leading-5 text-slate-700 whitespace-normal break-words"><b>${esc(lang.name)}:</b> ${esc(lexiconText(lang.code, key) || "— غير مترجمة")}</div>`)
+          .join("");
+        return `<button type="button" onclick="APP.openLexiconEditor('${key}')" class="w-full text-right p-2.5 rounded-xl border ${gaps ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-white"}"><div class="text-xs font-extrabold whitespace-normal break-words">${esc(ar)}</div>${lines}</button>`;
       })
       .join("");
     const langButtons = langs
@@ -730,10 +734,10 @@
       `<button type="button" onclick="APP.searchLanguageOnline(document.getElementById('langCatalogQuery').value, true)" class="px-3 rounded-xl bg-sky-700 text-white text-xs font-extrabold">بحث</button></div>` +
       `<div id="langCatalogHits" class="space-y-1"></div>` +
       `<div class="grid grid-cols-2 gap-2"><input id="newLangCode" placeholder="رمز مثل fr" class="border rounded-xl p-2 text-xs font-bold" dir="ltr" /><input id="newLangName" placeholder="اسم اللغة" class="border rounded-xl p-2 text-xs font-bold" /></div>` +
-      `<select id="newLangDir" class="w-full border rounded-xl p-2 text-xs font-bold"><option value="ltr">من اليسار</option><option value="rtl">من اليمين</option></select>` +
+      `<select id="newLangDir" class="w-full border rounded-xl p-2 text-xs font-bold"><option value="ltr">لغة تُكتب من اليسار، والواجهة تبقى عربية</option><option value="rtl">لغة تُكتب من اليمين، والواجهة تبقى عربية</option></select>` +
       `<button class="w-full py-2.5 rounded-xl bg-emerald-700 text-white text-xs font-extrabold" type="submit">إضافة اللغة التي اخترتها</button></form>` +
       `<form onsubmit="APP.addLexiconWord(event)" class="bg-white rounded-2xl border p-3 space-y-2"><h3 class="font-extrabold text-sm">كلمة جديدة</h3><input id="newWordAr" placeholder="الكلمة بالعربية" class="w-full border rounded-xl p-2 text-xs font-bold" /><button class="w-full py-2 rounded-xl border text-xs font-extrabold" type="submit">أضفها إلى القاموس</button></form>` +
-      `<div class="space-y-1.5">${rows || `<p class="text-xs text-slate-400">لا توجد كلمات مطابقة.</p>`}${keys.length > 80 ? `<p class="text-[11px] text-slate-400">يُعرض أول 80. ضيّق البحث لرؤية الباقي.</p>` : ""}</div>` +
+      `<div class="space-y-1.5">${rows || `<p class="text-xs text-slate-400">لا توجد كلمات مطابقة.</p>`}${keys.length > (app.lexiconLimit || 160) ? `<button type="button" onclick="APP.lexiconLimit=(APP.lexiconLimit||160)+160; APP.render()" class="w-full py-2 rounded-xl bg-white border text-xs font-extrabold">عرض بقية الكلمات</button>` : ""}</div>` +
       (langs.some((lang) => !lang.builtin) ? `<div class="space-y-1">${langs.filter((lang) => !lang.builtin).map((lang) => `<button type="button" onclick="APP.removeLanguage('${lang.code}')" class="w-full py-2 rounded-xl bg-rose-50 text-rose-800 text-xs font-bold">حذف لغة ${esc(lang.name)}</button>`).join("")}</div>` : "") +
       `</div>`
     );
@@ -841,7 +845,7 @@
       }
       slice.forEach((key) => {
         if (translated[key]) {
-          this.state.i18nOverrides[lang][key] = String(translated[key]).slice(0, 240);
+          this.state.i18nOverrides[lang][key] = String(translated[key]).slice(0, 500);
           done += 1;
         }
       });
