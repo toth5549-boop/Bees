@@ -69,6 +69,7 @@
       button.style.borderColor = "#0f172a";
       button.style.boxShadow = "inset 0 0 0 3px #fff";
     }
+    if (typeof NAV_GUARD !== "undefined") NAV_GUARD.markDirty();
     const top = (this.viewStack || []).slice(-1)[0];
     if (top && top.name === "inspection_form" && typeof this.persistInspectionDraft === "function") this.persistInspectionDraft(top.hiveId);
   };
@@ -1061,8 +1062,9 @@
     const filled = button.getAttribute("data-fill") !== "active";
     button.setAttribute("data-fill", filled ? "active" : "empty");
     input.value = filled ? "active" : "empty";
-    button.textContent = filled ? "✓ مليانة" : "فارغة";
+    button.textContent = APP.uiText(filled ? "مليانة" : "فارغة");
     button.style.background = filled ? "#16a34a" : "#f97316";
+    if (typeof NAV_GUARD !== "undefined") NAV_GUARD.markDirty();
   };
 
   APP.togglePreciseInspect = function () {

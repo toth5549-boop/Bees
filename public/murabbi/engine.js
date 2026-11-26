@@ -13,12 +13,16 @@
         this.activeFormLabel = label || 'الشاشة الحالية';
         this.saveCallback = typeof onSaveFn === 'function' ? onSaveFn : null;
         this.updateBadge();
+        const bar = document.getElementById('inspectionSaveBar');
+        if (bar) bar.classList.add('hidden');
       },
 
       // تعليم النموذج بأن المستخدم أدخل أو غيّر بيانات فيه
       markDirty() {
         this.isDirty = true;
         this.updateBadge();
+        const bar = document.getElementById('inspectionSaveBar');
+        if (bar) bar.classList.remove('hidden');
       },
 
       // تصفير حالة الحماية بعد الحفظ أو الإلغاء الصريح
@@ -28,6 +32,8 @@
         this.saveCallback = null;
         this.pendingAction = null;
         this.updateBadge();
+        const bar = document.getElementById('inspectionSaveBar');
+        if (bar) bar.classList.add('hidden');
       },
 
       updateBadge() {
@@ -120,9 +126,11 @@
 
     // التقاط تلقائي لأي كتابة أو تغيير داخل أي شاشة تحمل data-guard-form="true"
     document.addEventListener('input', (e) => {
+      if (!e.isTrusted) return;
       if (e.target.closest('[data-guard-form="true"]')) NAV_GUARD.markDirty();
     });
     document.addEventListener('change', (e) => {
+      if (!e.isTrusted) return;
       if (e.target.closest('[data-guard-form="true"]')) NAV_GUARD.markDirty();
     });
 
@@ -233,6 +241,35 @@
         boost_withdraw: 'Boost / Withdraw Frames',
         capture_webp: 'Capture / Upload (WebP)',
         pedigree_title: 'Queen Genetic Pedigree'
+      },
+      aa: {
+        dir: 'ltr',
+        appTitle: 'Shawkah Al-Namas',
+        appSub: 'Qafar oggoyta • buxa',
+        nav_home: 'Buxa',
+        nav_hives: 'Oggoyta',
+        nav_tasks: 'Hoya',
+        nav_messages: 'Faxe',
+        nav_expenses: 'Gubat',
+        nav_reports: 'Gabbaqis',
+        nav_settings: 'Qadoyta',
+        active_hives: 'Qari oggoyta',
+        empty_hives: 'Kamil saqla',
+        avg_strength: 'Duma kaxxan',
+        light_strong: 'Kaxxan',
+        light_medium: 'Duma',
+        light_weak: 'Kassisa',
+        light_empty: 'Kamil',
+        qa_ocr: 'Nambar akah',
+        qa_voice: 'Qal faxe',
+        qa_boost: 'Oggoyta melle',
+        qa_ai: 'AI qoki',
+        status_done: 'Digga',
+        status_pending: 'Sugte',
+        new_inspection: 'Cusub qoki',
+        boost_withdraw: 'Melle / bah',
+        capture_webp: 'Taswir',
+        pedigree_title: 'Gabbala'
       },
       am: {
         dir: 'ltr',
@@ -1509,7 +1546,6 @@
         // تفعيل حماية التعديلات غير المحفوظة لهذه الشاشة
         setTimeout(() => {
           NAV_GUARD.watchForm(`فحص الخلية ${h.code}`, () => APP.saveInspectionForm(h.id));
-          NAV_GUARD.markDirty();
         }, 0);
 
         return `
@@ -1620,8 +1656,8 @@
             <div id="aiQuickEvalBox" class="hidden p-3 rounded-xl bg-purple-50/80 border border-purple-200 text-xs text-purple-950 leading-relaxed whitespace-pre-line"></div>
             <!--/perm:inspect_ai-->
 
-            <button type="button" onclick="APP.saveInspectionForm('${h.id}')"
-              class="w-full py-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-sm shadow-md">
+            <button type="button" id="inspectionSaveBar" onclick="APP.saveInspectionForm('${h.id}')"
+              class="hidden sticky bottom-2 z-20 w-full py-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-sm shadow-md">
               💾 حفظ الفحص واعتماد الإشارة الضوئية والمهام
             </button>
           </div>
@@ -4315,7 +4351,7 @@
           return;
         }
         window.__murabbiDidBoot = true;
-        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=v37').catch(() => {});
+        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=v38').catch(() => {});
         APP.init();
         window.dispatchEvent(new Event('murabbi:app-ready'));
       } catch (err) {

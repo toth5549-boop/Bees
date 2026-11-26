@@ -1,5 +1,5 @@
-const CACHE = "murabbi-shell-v37";
-const BUILD = "v37";
+const CACHE = "murabbi-shell-v38";
+const BUILD = "v38";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();

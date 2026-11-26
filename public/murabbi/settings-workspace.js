@@ -180,6 +180,7 @@
         { code: "ar", name: "العربية", dir: "rtl", builtin: true },
         { code: "en", name: "English", dir: "ltr", builtin: true },
         { code: "am", name: "አማርኛ", dir: "ltr", builtin: true },
+        { code: "aa", name: "عفرية", dir: "ltr", builtin: true },
       ];
     }
   }
@@ -863,6 +864,7 @@
     ["hi", "हिन्दी", "ltr", "الهندية"],
     ["bn", "বাংলা", "ltr", "البنغالية"],
     ["ne", "नेपाली", "ltr", "النيبالية"],
+    ["aa", "عفرية", "ltr", "العفرية"],
     ["so", "Soomaali", "ltr", "الصومالية"],
     ["fil", "Filipino", "ltr", "الفلبينية"],
     ["id", "Indonesia", "ltr", "الإندونيسية"],

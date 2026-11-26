@@ -120,6 +120,7 @@
       { code: "ar", name: "العربية", dir: "rtl", builtin: true },
       { code: "en", name: "English", dir: "ltr", builtin: true },
       { code: "am", name: "አማርኛ", dir: "ltr", builtin: true },
+      { code: "aa", name: "عفرية", dir: "ltr", builtin: true },
     ];
     base.forEach((item) => {
       if (!this.state.languages.some((lang) => lang.code === item.code)) this.state.languages.push(item);
@@ -127,8 +128,8 @@
     const codes = new Set(this.state.languages.map((lang) => lang.code));
     if (!codes.has(this.state.lang)) this.state.lang = "ar";
     this.registerUiPhrases();
-    if (removedAuto || this.state.baseLangV !== 2) {
-      this.state.baseLangV = 2;
+    if (removedAuto || this.state.baseLangV !== 3) {
+      this.state.baseLangV = 3;
       this.saveState();
       if (typeof this.applyLanguage === "function") this.applyLanguage();
     }
@@ -582,6 +583,7 @@
     ["خلايا عامرة", "Active hives", "ንብ ያላቸው"],
     ["صناديق فارغة", "Empty boxes", "ባዶ ቀፎዎች"],
     ["متوسط القوة", "Average strength", "አማካይ ጥንካሬ"],
+    ["مليانة", "Full", "ሙሉ"],
   ];
 
   APP.registerUiPhrases = function () {
@@ -597,6 +599,63 @@
       if (!dict.en[key]) dict.en[key] = row[1];
       if (!dict.am[key]) dict.am[key] = row[2];
     });
+  };
+
+  const AFAR = {
+    "الرئيسية": "Buxa",
+    "الخلايا": "Oggoyta",
+    "المهام": "Hoya",
+    "الرسائل": "Faxe",
+    "المصروفات": "Gubat",
+    "التقارير": "Gabbaqis",
+    "الإعدادات": "Qadoyta",
+    "فارغة": "Kamil",
+    "مليانة": "Qari",
+    "قوية": "Kaxxan",
+    "متوسطة": "Duma",
+    "ضعيفة": "Kassisa",
+    "ممتازة": "Kaxxan",
+    "وسط": "Duma",
+    "لا توجد": "Ma kinnim",
+    "كاملة": "Qari",
+    "نصف": "Duma",
+    "قليلة": "Kassisa",
+    "لا نحل": "Kimbir ma kinnim",
+    "كثير": "Qari",
+    "متوسط": "Duma",
+    "قليل": "Kassisa",
+    "لا يوجد": "Ma kinnim",
+    "جيد": "Qari",
+    "حفظ": "Diggos",
+    "رجوع": "Sarra",
+    "فحص": "Qoki",
+    "خلية": "Oggoytu",
+    "تسجيل فحص جديد": "Cusub qoki",
+    "تقييم دقيق": "Qoki kaxxan",
+    "قوة الطائفة": "Kimbir kaxxan",
+    "الحضنة": "Kulul",
+    "تغطية النحل": "Kimbir qari",
+    "العسل": "Malab",
+    "حبوب اللقاح": "Kaxxa",
+    "صورة الخلية": "Oggoytu taswir",
+    "براويز": "Farim",
+    "صورة أمام": "Kabxah taswir",
+    "صورة خلف": "Rorrah taswir",
+    "الملكة": "Gabbala",
+    "اليوم": "Asaaku",
+    "الأسبوع": "Ayro",
+    "الشهر": "Alsa",
+  };
+
+  APP.uiText = function (arabic) {
+    const lang = this.state?.lang || "ar";
+    const text = String(arabic || "");
+    if (!text || lang === "ar") return text;
+    const map = this.phraseMapFor ? this.phraseMapFor(lang) : null;
+    if (map && map.has(text)) return map.get(text);
+    const bare = text.replace(/^[^\u0600-\u06FF]+/, "").replace(/[^\u0600-\u06FF]+$/g, "").trim();
+    if (map && bare && map.has(bare)) return text.replace(bare, map.get(bare));
+    return text;
   };
 
   APP.phraseMapFor = function (lang) {
@@ -619,6 +678,7 @@
     Object.keys(cached).forEach((source) => {
       if (source && cached[source]) map.set(source, cached[source]);
     });
+    if (lang === "aa") Object.keys(AFAR).forEach((source) => { if (!map.has(source)) map.set(source, AFAR[source]); });
     return map;
   };
 

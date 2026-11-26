@@ -2087,10 +2087,18 @@
 
   APP.armOpenForms = function () {
     if (typeof NAV_GUARD === "undefined") return;
-    document.querySelectorAll("#appMain form, #modalContainer [data-guard-form='true']").forEach((node) => {
+    const top = (this.viewStack || []).slice(-1)[0];
+    const readOnly = !top || top.name === "hive_detail" || top.name === "hive_timeline" || top.name === "daily_follow" || top.name === "smart_notices";
+    if (readOnly) {
+      NAV_GUARD.clear();
+      return;
+    }
+    const live = document.querySelector("#appMain [data-live-inspection]");
+    if (live) return;
+    document.querySelectorAll("#appMain form").forEach((node) => {
       node.setAttribute("data-guard-form", "true");
     });
-    const form = document.querySelector("#modalContainer [data-guard-form='true'], #appMain [data-guard-form='true']");
+    const form = document.querySelector("#appMain [data-guard-form='true']");
     if (!form || (NAV_GUARD.isDirty && NAV_GUARD.saveCallback)) return;
     const label = form.getAttribute("data-guard-label") || "هذه الإضافة";
     NAV_GUARD.watchForm(label, function () {
