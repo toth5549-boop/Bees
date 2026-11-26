@@ -461,6 +461,13 @@
       const prev = map.get(key);
       if (!prev || when >= (score.get(key) || 0)) {
         const next = Object.assign({}, prev || {}, item);
+        if (prev && item && (prev.access || item.access || prev.accessUpdatedAt || item.accessUpdatedAt)) {
+          const prevAt = Date.parse(prev.accessUpdatedAt || "") || 0;
+          const itemAt = Date.parse(item.accessUpdatedAt || "") || 0;
+          const source = itemAt >= prevAt ? item : prev;
+          if (source.access) next.access = JSON.parse(JSON.stringify(source.access));
+          if (source.accessUpdatedAt) next.accessUpdatedAt = source.accessUpdatedAt;
+        }
         if (prev && (Array.isArray(prev.inspections) || Array.isArray(item.inspections))) next.inspections = mergeList(prev.inspections, item.inspections, times);
         if (prev && (Array.isArray(prev.photos) || Array.isArray(item.photos))) next.photos = mergeList(prev.photos, item.photos, times);
         if (prev && (Array.isArray(prev.transfers) || Array.isArray(item.transfers))) next.transfers = mergeList(prev.transfers, item.transfers, times);

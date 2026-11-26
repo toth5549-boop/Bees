@@ -4094,7 +4094,10 @@
         if (!w) return false;
         w.scopeType = document.getElementById('workerScopeType').value;
         w.scopeValues = Array.from(document.querySelectorAll('input[name="scopeValCb"]:checked')).map(cb => cb.value);
+        w.accessUpdatedAt = w.accessUpdatedAt || new Date().toISOString();
+        w.updatedAt = new Date().toISOString();
         this.saveState();
+        if (window.MurabbiSync && typeof window.MurabbiSync.pushPending === "function") window.MurabbiSync.pushPending();
         this.forceCloseModal();
         this.render();
         this.toast('✅ تم تحديث نطاق صلاحيات العامل');
@@ -4421,7 +4424,7 @@
           return;
         }
         window.__murabbiDidBoot = true;
-        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=v40').catch(() => {});
+        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=v41').catch(() => {});
         APP.init();
         window.dispatchEvent(new Event('murabbi:app-ready'));
       } catch (err) {

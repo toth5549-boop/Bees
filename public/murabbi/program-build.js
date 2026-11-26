@@ -1952,6 +1952,8 @@
     const cover = document.getElementById("loginGate");
     if (cover) cover.remove();
     if (typeof this.applyLanguage === "function") this.applyLanguage();
+    if (typeof this.updateNavStyles === "function") this.updateNavStyles();
+    this._userNav = true;
     this.render();
     this.showDeviceLock();
   };

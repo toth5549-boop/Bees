@@ -334,13 +334,21 @@
 
   APP.saveWorkerAccess = function (workerId) {
     const user = this.state.users.find((item) => item.id === workerId);
-    const draft = this._accessDraft && this._accessDraft[workerId];
-    if (!user || !draft) return;
-    if (!Object.values(draft.pages).some(Boolean)) draft.pages.home = true;
+    if (!user) return;
+    if (!this._accessDraft) this._accessDraft = {};
+    if (!this._accessDraft[workerId]) this._accessDraft[workerId] = accessFor(this, user);
+    const draft = JSON.parse(JSON.stringify(this._accessDraft[workerId]));
+    if (!draft.pages || !Object.values(draft.pages).some(Boolean)) {
+      draft.pages = draft.pages || {};
+      draft.pages.home = true;
+    }
     user.access = draft;
+    user.accessUpdatedAt = new Date().toISOString();
+    delete this._accessDraft[workerId];
     this.saveState();
     this.updateNavStyles();
-    this.toast("حُفظ نطاق عمل " + user.name.split(" ")[0]);
+    if (window.MurabbiSync && typeof window.MurabbiSync.pushPending === "function") window.MurabbiSync.pushPending();
+    this.toast("حُفظت صلاحيات " + user.name.split(" ")[0] + " وستصل لحسابه");
     this.render();
   };
 
@@ -607,9 +615,11 @@
     (this.state.users || []).forEach((user) => {
       if (user.role === "admin") return;
       user.access = JSON.parse(JSON.stringify(preset));
+      user.accessUpdatedAt = new Date().toISOString();
     });
     this._accessDraft = {};
     this.saveState();
+    if (window.MurabbiSync && typeof window.MurabbiSync.pushPending === "function") window.MurabbiSync.pushPending();
     this.render();
     this.toast("طُبقت الصلاحيات الافتراضية على العمال");
   };
@@ -618,12 +628,16 @@
     this.state.currentUserId = id;
     const user = this.getCurrentUser();
     if (user && user.lang) this.state.lang = user.lang;
+    this.viewStack = [];
+    this.settingsStack = [];
+    this.activeTab = "home";
     this.saveState();
     if (typeof this.applyLanguage === "function") this.applyLanguage();
     this.updateNavStyles();
     this.renderHeader();
+    this._userNav = true;
     this.render();
-    this.toast("تم التبديل إلى " + (user ? user.name : ""));
+    this.toast("تم التبديل إلى " + (user ? user.name : "") + (user && user.role !== "admin" ? " بصلاحياته" : ""));
   };
 
   function renderAccess(app) {
