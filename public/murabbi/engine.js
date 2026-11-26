@@ -830,6 +830,15 @@
         return { bg: "bg-rose-100", label: "متأخر" };
       },
 
+      strengthBand(light) {
+        const code = light && light.code;
+        if (code === "strong") return { bg: "bg-emerald-600", text: "text-white", word: "قوية" };
+        if (code === "medium") return { bg: "bg-amber-400", text: "text-amber-950", word: "متوسطة" };
+        if (code === "weak") return { bg: "bg-rose-600", text: "text-white", word: "ضعيفة" };
+        if (code === "empty") return { bg: "bg-slate-400", text: "text-white", word: "فارغة" };
+        return { bg: "bg-slate-300", text: "text-slate-900", word: "لم تُفحص" };
+      },
+
       hasHiveScore(h) {
         return !!(h && h.score != null && h.score !== '' && !Number.isNaN(Number(h.score)));
       },
@@ -1264,7 +1273,7 @@
               </div>
             </div>
             <!--/view:hives_tools-->
-            <p class="text-[10px] font-bold text-slate-500 px-1">الخلفية: أخضر اليوم، أزرق خلال أسبوع، أصفر 14 يوماً، برتقالي 3 أسابيع، أحمر بعدها. الحافة: أخضر قوية، برتقالي فاتح متوسطة، أحمر ضعيفة.</p>
+            <p class="text-[10px] font-bold text-slate-500 px-1">أعلى المربع لون القوة: أخضر قوية، أصفر متوسطة، أحمر ضعيفة. أسفل المربع تاريخ الفحص: أخضر اليوم، أزرق أسبوع، أصفر 14 يوماً، برتقالي 3 أسابيع، أحمر بعدها.</p>
             ${filtered.length === 0 ? `
               <div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
                 لا توجد خلايا مطابقة لخيارات البحث أو الفلترة الحالية.
@@ -1274,58 +1283,52 @@
                 ${filtered.map(h => {
                   const tl = this.getTrafficLight(h);
                   const age = this.hiveFreshness(h);
+                  const band = this.strengthBand(tl);
                   const letter = h.partner || String(h.code || '').split('-')[0] || '•';
                   const serial = h.num || String(h.code || '').split('-').slice(1).join('-') || h.code;
+                  const head = `<div class="${band.bg} ${band.text} flex items-center justify-between gap-1 px-1.5 py-1.5"><span class="font-black leading-none tabular-nums ${String(serial).length > 4 ? 'text-[13px]' : 'text-base'}">${letter}-${serial}</span><span class="font-black text-[11px] leading-none">${band.word}</span></div>`;
                   if (this.hivesGridCols === 4) {
                     return `
-                      <div onclick="APP.pushView({ name: 'hive_detail', hiveId: '${h.id}' })" class="${age.bg} rounded-2xl border-2 ${tl.cardBorder} px-1 py-2 shadow-sm cursor-pointer min-w-0 flex flex-col items-center justify-center gap-1 text-center min-h-[92px]">
-                        <span class="inline-flex items-center justify-center min-w-[1.7rem] h-6 px-1.5 rounded-md bg-emerald-800 text-white font-black text-sm leading-none">${letter}</span>
-                        <span class="block w-full font-black text-slate-950 leading-none ${String(serial).length > 4 ? 'text-[13px]' : 'text-[17px]'} tabular-nums">${serial}</span>
-                        <span class="text-sm leading-none" title="${tl.label}">${tl.dot}</span>
+                      <div onclick="APP.pushView({ name: 'hive_detail', hiveId: '${h.id}' })" class="rounded-2xl border-2 ${tl.cardBorder} shadow-sm cursor-pointer min-w-0 overflow-hidden min-h-[92px] flex flex-col">
+                        ${head}
+                        <div class="${age.bg} flex-1"></div>
                       </div>
                     `;
                   }
                   return `
-                    <div class="${age.bg} rounded-2xl border-2 ${tl.cardBorder} p-2.5 sm:p-3 shadow-sm transition flex flex-col justify-between min-w-0">
+                    <div class="rounded-2xl border-2 ${tl.cardBorder} shadow-sm transition flex flex-col justify-between min-w-0 overflow-hidden">
                       <div onclick="APP.pushView({ name: 'hive_detail', hiveId: '${h.id}' })" class="cursor-pointer min-w-0">
-                        <div class="flex items-start justify-between gap-1 mb-1">
-                          <div class="min-w-0 flex items-baseline gap-1">
-                            <span class="font-black text-emerald-800 text-sm leading-none shrink-0">${letter}</span>
-                            <span class="font-black text-slate-950 ${this.hivesGridCols === 3 ? 'text-[15px]' : 'text-lg'} leading-none tabular-nums">${serial}</span>
-                          </div>
-                          <span class="text-[9px] sm:text-[10px] font-extrabold px-1.5 py-0.5 rounded-md border ${tl.badgeCls} shrink-0">
-                            ${h.status==='active' ? (this.hiveStrengthWord ? this.hiveStrengthWord(h) : (this.hasHiveScore(h) ? h.score + '%' : 'لم تُفحص')) : tl.label}
-                          </span>
-                        </div>
-                        <div class="flex items-center justify-between gap-1 text-[10px] text-slate-500">
+                        ${head}
+                        <div class="${age.bg} px-2.5 py-2">
+                        <div class="flex items-center justify-between gap-1 text-[10px] text-slate-600">
                           <span class="truncate">${h.site}</span>
-                          <span class="shrink-0 text-[9px] text-slate-400">${h.stand}</span>
+                          <span class="shrink-0 text-[9px] text-slate-500">${h.stand}</span>
                         </div>
-                        ${this.hivesGridCols <= 2 ? `<div class="mt-1 text-[9px] text-emerald-800 font-bold truncate">${this.getHiveTypeLabel(h)}${h.hiveCategory==='modern' ? ' • ' + this.getHiveFrameCapacityLabel(h) : ''}</div>` : ''}
+                        ${this.hivesGridCols <= 2 ? `<div class="mt-1 text-[9px] text-emerald-900 font-bold truncate">${this.getHiveTypeLabel(h)}${h.hiveCategory==='modern' ? ' • ' + this.getHiveFrameCapacityLabel(h) : ''}</div>` : ''}
                         ${this.hivesGridCols <= 3 ? `
-                          <div class="mt-2 pt-1.5 border-t border-slate-100 grid grid-cols-3 text-center text-[10px] text-slate-600 font-bold">
+                          <div class="mt-2 pt-1.5 border-t border-black/10 grid grid-cols-3 text-center text-[10px] text-slate-800 font-bold">
                             <span>🐝 ${this.hiveFace ? this.hiveFace(h, "bees") : this.shownCount(h.framesBees)}</span>
                             <span>🥚 ${this.hiveFace ? this.hiveFace(h, "brood") : this.shownCount(h.framesBrood)}</span>
                             <span>🍯 ${this.hiveFace ? this.hiveFace(h, "honey") : this.shownCount(h.framesHoney)}</span>
                           </div>
-                          ${this.hivesGridCols <= 2 ? `<div class="mt-1 text-[10px] text-emerald-800 truncate">👑 ${this.shownText(h.queenOrigin)} (${this.shownText(h.queenYear)})</div>` : ''}
+                          ${this.hivesGridCols <= 2 ? `<div class="mt-1 text-[10px] text-emerald-900 truncate">👑 ${this.shownText(h.queenOrigin)} (${this.shownText(h.queenYear)})</div>` : ''}
                         ` : ''}
-                      </div>
-
-                      ${this.hivesGridCols <= 3 ? `
-                        <div class="mt-2 pt-1.5 border-t border-slate-100 flex gap-1">
-                          ${this.canAction('hive_inspect') ? `
-                            <button onclick="APP.pushView({ name: 'inspection_form', hiveId: '${h.id}' })"
-                              class="flex-1 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">
-                              📋 فحص
-                            </button>` : ''}
-                          ${this.canAction('hive_boost') ? `
-                            <button onclick="APP.openBoostWithdrawModal('${h.id}')"
-                              class="flex-1 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 text-[10px] font-extrabold">
-                              🔄 دعم
-                            </button>` : ''}
+                        ${this.hivesGridCols <= 3 ? `
+                          <div class="mt-2 pt-1.5 border-t border-black/10 flex gap-1">
+                            ${this.canAction('hive_inspect') ? `
+                              <button onclick="APP.pushView({ name: 'inspection_form', hiveId: '${h.id}' })"
+                                class="flex-1 py-1 rounded-lg bg-white/80 text-emerald-900 text-[10px] font-extrabold">
+                                📋 فحص
+                              </button>` : ''}
+                            ${this.canAction('hive_boost') ? `
+                              <button onclick="APP.openBoostWithdrawModal('${h.id}')"
+                                class="flex-1 py-1 rounded-lg bg-white/80 text-amber-950 text-[10px] font-extrabold">
+                                🔄 دعم
+                              </button>` : ''}
+                          </div>
+                        ` : ''}
                         </div>
-                      ` : ''}
+                      </div>
                     </div>
                   `;
                 }).join('')}
@@ -4311,7 +4314,7 @@
           return;
         }
         window.__murabbiDidBoot = true;
-        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=v34').catch(() => {});
+        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=v35').catch(() => {});
         APP.init();
         window.dispatchEvent(new Event('murabbi:app-ready'));
       } catch (err) {

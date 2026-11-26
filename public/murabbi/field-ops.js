@@ -62,12 +62,12 @@
     const same = input.value === item.value;
     input.value = same ? "" : item.value;
     button.parentElement.querySelectorAll("[data-pick='" + id + "']").forEach((node) => {
-      node.style.borderColor = "#e2e8f0";
       node.style.boxShadow = "none";
+      node.style.borderColor = node.style.backgroundColor || "#e2e8f0";
     });
     if (!same) {
-      button.style.borderColor = "#065f46";
-      button.style.boxShadow = "inset 0 -3px 0 #d4a017";
+      button.style.borderColor = "#0f172a";
+      button.style.boxShadow = "inset 0 0 0 3px #fff";
     }
     const top = (this.viewStack || []).slice(-1)[0];
     if (top && top.name === "inspection_form" && typeof this.persistInspectionDraft === "function") this.persistInspectionDraft(top.hiveId);
@@ -78,11 +78,13 @@
     APP._pickLists[id] = items;
     const many = items.length > 5;
     const columns = many ? (cols || 3) : items.length;
+    const ink = (bg) => (bg === "#d4a017" || bg === "#f8fafc" || bg === "#f1f5f9" || bg === "#e2e8f0" || bg === "#fef3c7" || bg === "#d1fae5" || bg === "#dbeafe" || bg === "#fce7f3" || bg === "#ffedd5" || bg === "#e0e7ff" ? "#1c1917" : "#ffffff");
     return '<input type="hidden" id="' + id + '" value="' + esc(value) + '" />' +
       '<div class="grid gap-2" style="grid-template-columns:repeat(' + Math.max(1, columns) + ',minmax(0,1fr))">' +
       items.map((item, index) => {
         const on = item.value === value;
-        return '<button type="button" data-pick="' + id + '" data-index="' + index + '" onclick="APP.pickVisual(this)" class="rounded-2xl border bg-white px-2 py-3 text-center shadow-sm" style="border-color:' + (on ? "#065f46" : "#e2e8f0") + ";box-shadow:" + (on ? "inset 0 -3px 0 #d4a017" : "none") + '"><span class="mx-auto mb-1 block h-2 w-8 rounded-full" style="background:' + item.bg + '"></span><span class="block text-sm font-black text-slate-900">' + esc(item.title) + "</span></button>";
+        const color = ink(item.bg);
+        return '<button type="button" data-pick="' + id + '" data-index="' + index + '" onclick="APP.pickVisual(this)" class="rounded-2xl border-2 px-2 py-3 text-center" style="background:' + item.bg + ";color:" + color + ";border-color:" + (on ? "#0f172a" : item.bg) + ";box-shadow:" + (on ? "inset 0 0 0 3px #fff" : "none") + '"><span class="block text-sm font-black" style="color:' + color + '">' + esc(item.title) + "</span></button>";
       }).join("") +
       "</div>";
   }
@@ -927,7 +929,7 @@
       (lineAllowed("inspect_brood", "hive_inspect") ? '<p class="text-[11px] font-extrabold text-slate-500">الحضنة</p>' + visualRow("visBrood", pick("brood"), [
         { value: "great", title: "ممتازة", mark: "●", bg: "#047857" },
         { value: "mid", title: "وسط", mark: "▲", bg: "#d4a017" },
-        { value: "weak", title: "ضعيفة", mark: "◆", bg: "#ea580c" },
+        { value: "weak", title: "ضعيفة", mark: "◆", bg: "#b91c1c" },
         { value: "none", title: "لا توجد", mark: "○", bg: "#b91c1c" },
       ], 4, frameBox("visBroodCount", "brood")) : "") +
       (lineAllowed("inspect_bees", "hive_inspect") ? '<p class="text-[11px] font-extrabold text-slate-500">تغطية النحل</p>' + visualRow("visBees", pick("bees"), [
