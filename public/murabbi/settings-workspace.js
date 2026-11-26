@@ -309,6 +309,8 @@
               : { pages: FIELD_PAGES, actions: FIELD_ACTIONS };
     this._accessDraft = this._accessDraft || {};
     this._accessDraft[workerId] = blankAccess(flags);
+    this._accessDirty = this._accessDirty || {};
+    this._accessDirty[workerId] = true;
     this.permissionUserId = workerId;
     this.render();
   };
@@ -322,6 +324,8 @@
       if (!Object.prototype.hasOwnProperty.call(this._accessDraft[workerId].views, key)) this._accessDraft[workerId].views[key] = true;
     });
     this._accessDraft[workerId][bucket][key] = checked;
+    this._accessDirty = this._accessDirty || {};
+    this._accessDirty[workerId] = true;
   };
 
   APP.toggleAccessGroup = function (workerId, groupId, on) {
@@ -344,7 +348,9 @@
     }
     user.access = draft;
     user.accessUpdatedAt = new Date().toISOString();
+    user.updatedAt = user.accessUpdatedAt;
     delete this._accessDraft[workerId];
+    if (this._accessDirty) delete this._accessDirty[workerId];
     this.saveState();
     this.updateNavStyles();
     if (window.MurabbiSync && typeof window.MurabbiSync.pushPending === "function") window.MurabbiSync.pushPending();
@@ -353,10 +359,11 @@
   };
 
   function accessFor(app, worker) {
-    const stored = app._accessDraft && app._accessDraft[worker.id]
-      ? app._accessDraft[worker.id]
+    const draft = app._accessDraft && app._accessDraft[worker.id];
+    const stored = draft
+      ? draft
       : worker.access && worker.access.pages && worker.access.actions
-        ? worker.access
+        ? JSON.parse(JSON.stringify(worker.access))
         : blankAccess({ pages: FIELD_PAGES, actions: FIELD_ACTIONS });
     if (!stored.views) stored.views = {};
     const aliases = { view_hives_strength: ["view_hive_strength", "view_strength", "show_hive_strength"] };
@@ -365,6 +372,10 @@
       const old = (aliases[key] || []).find((name) => Object.prototype.hasOwnProperty.call(stored.views, name));
       stored.views[key] = old ? stored.views[old] === true : true;
     });
+    if (!draft) {
+      app._accessDraft = app._accessDraft || {};
+      app._accessDraft[worker.id] = stored;
+    }
     return stored;
   }
 
@@ -477,7 +488,7 @@
         return (
           `<button type="button" onclick="APP.switchActiveUser('${user.id}')" class="w-full text-right p-3 rounded-xl border ${active ? "bg-emerald-50 border-emerald-500" : "bg-white border-slate-200"}">` +
           `<div class="font-extrabold text-sm">${esc(user.name)}</div>` +
-          `<div class="text-[11px] text-slate-500">${user.role === "admin" ? "مدير" : user.role === "regional" ? "مدير نطاق" : "عامل • " + esc(user.scopeType)}${user.lang ? " • " + esc(user.lang) : ""}</div></button>`
+          `<div class="text-[11px] text-slate-500">${user.role === "admin" ? "مدير" : user.role === "regional" ? "مدير نطاق" : "عامل • " + esc(user.scopeType)}${user.loginName ? " • " + esc(user.loginName) : ""}${user.lang ? " • " + esc(user.lang) : ""}</div></button>`
         );
       })
       .join("");
@@ -548,6 +559,10 @@
     }
     if (!window.confirm("حذف " + user.name + "؟ السجلات القديمة تبقى باسمه.")) return;
     this.state.users = this.state.users.filter((item) => item.id !== id);
+    this.state.settings = this.state.settings || {};
+    this.state.settings.deletedUserIds = Array.isArray(this.state.settings.deletedUserIds) ? this.state.settings.deletedUserIds : [];
+    if (!this.state.settings.deletedUserIds.includes(id)) this.state.settings.deletedUserIds.push(id);
+    if (this._accessDraft) delete this._accessDraft[id];
     if (this.state.currentUserId === id) this.state.currentUserId = (this.state.users.find((item) => item.role === "admin") || this.state.users[0] || {}).id;
     this.saveState();
     this.render();
@@ -616,12 +631,21 @@
       if (user.role === "admin") return;
       user.access = JSON.parse(JSON.stringify(preset));
       user.accessUpdatedAt = new Date().toISOString();
+      user.updatedAt = user.accessUpdatedAt;
     });
     this._accessDraft = {};
     this.saveState();
     if (window.MurabbiSync && typeof window.MurabbiSync.pushPending === "function") window.MurabbiSync.pushPending();
     this.render();
     this.toast("طُبقت الصلاحيات الافتراضية على العمال");
+  };
+
+  APP.selectPermissionUser = function (id) {
+    if (this.permissionUserId && this.permissionUserId !== id && this._accessDirty && this._accessDirty[this.permissionUserId]) {
+      this.saveWorkerAccess(this.permissionUserId);
+    }
+    this.permissionUserId = id;
+    this.render();
   };
 
   APP.switchActiveUser = function (id) {
@@ -647,7 +671,11 @@
     app.permissionUserId = selected.id;
     const access = accessFor(app, selected);
     const chips = workers
-      .map((user) => `<button type="button" onclick="APP.permissionUserId='${user.id}'; APP.render()" class="px-3 py-2 rounded-xl text-xs font-extrabold border ${user.id === selected.id ? "bg-emerald-800 text-white border-emerald-800" : "bg-white"}">${esc(user.name.split("-")[0].trim())}</button>`)
+      .map((user) => {
+        const saved = user.accessUpdatedAt ? "محفوظ" : "لم يُحفظ";
+        const login = user.loginName ? " • " + user.loginName : "";
+        return `<button type="button" onclick="APP.selectPermissionUser('${user.id}')" class="px-3 py-2 rounded-xl text-xs font-extrabold border ${user.id === selected.id ? "bg-emerald-800 text-white border-emerald-800" : "bg-white"}">${esc(user.name.split("-")[0].trim())}<span class="block text-[9px] font-bold opacity-80">${esc(saved + login)}</span></button>`;
+      })
       .join("");
     const pages = PAGE_DEFS.map(([key, label]) => checkRow(selected.id, "pages", key, label, access.pages[key] === true)).join("");
     const viewBlocks = VIEW_GROUPS.map((group) => {

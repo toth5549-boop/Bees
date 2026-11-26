@@ -58,6 +58,56 @@ function recordKey(item: unknown, index: number): string {
   return "raw:" + JSON.stringify(row).slice(0, 180);
 }
 
+function accessStamp(user: Record<string, unknown>): number {
+  const parsed = Date.parse(String(user.accessUpdatedAt || ""));
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+function mergeUserRecords(prev: Record<string, unknown>, item: Record<string, unknown>): Record<string, unknown> {
+  const prevProfile = Date.parse(String(prev.updatedAt || "")) || 0;
+  const itemProfile = Date.parse(String(item.updatedAt || "")) || 0;
+  const next: Record<string, unknown> = itemProfile >= prevProfile ? { ...prev, ...item } : { ...item, ...prev };
+  const source = accessStamp(item) >= accessStamp(prev) ? item : prev;
+  if (source.access && typeof source.access === "object") next.access = JSON.parse(JSON.stringify(source.access));
+  if (source.accessUpdatedAt) next.accessUpdatedAt = source.accessUpdatedAt;
+  return next;
+}
+
+function stabilizeUsers(list: unknown, settings: Record<string, unknown>): unknown[] {
+  const deleted = new Set(Array.isArray(settings.deletedUserIds) ? settings.deletedUserIds.map(String) : []);
+  const purgeDemo = settings.purgedDemoV1 === true;
+  const demo = new Set(["u_w1", "u_w2", "u_w3"]);
+  const byId = new Map<string, Record<string, unknown>>();
+  (Array.isArray(list) ? list : []).forEach((item) => {
+    if (!item || typeof item !== "object") return;
+    const user = item as Record<string, unknown>;
+    const id = String(user.id || "");
+    if (!id || deleted.has(id) || (purgeDemo && demo.has(id))) return;
+    const prev = byId.get(id);
+    byId.set(id, prev ? mergeUserRecords(prev, user) : { ...user });
+  });
+  const byLogin = new Map<string, Record<string, unknown>>();
+  const out: Record<string, unknown>[] = [];
+  byId.forEach((user) => {
+    const login = String(user.loginName || "").trim().toLowerCase();
+    if (!login) {
+      out.push(user);
+      return;
+    }
+    const prev = byLogin.get(login);
+    if (!prev) {
+      byLogin.set(login, user);
+      out.push(user);
+      return;
+    }
+    const kept = mergeUserRecords(prev, user);
+    const index = out.findIndex((item) => item === prev);
+    if (index >= 0) out[index] = kept;
+    byLogin.set(login, kept);
+  });
+  return out;
+}
+
 function stamp(item: Record<string, unknown>, times: Record<string, number>, key: string): number {
   if (typeof times[key] === "number") return times[key];
   const raw = item.updatedAt || item.createdAt || item.date || "";
@@ -77,6 +127,10 @@ function mergeList(left: unknown, right: unknown, times: Record<string, number>)
     const prev = map.get(key);
     if (!prev || when >= (score.get(key) || 0)) {
       const next = { ...(prev || {}), ...row };
+      if (prev && (prev.role || row.role || prev.loginName || row.loginName || prev.access || row.access)) {
+        const mergedUser = mergeUserRecords(prev, row);
+        Object.assign(next, mergedUser);
+      }
       if (prev && (Array.isArray(prev.inspections) || Array.isArray(row.inspections))) next.inspections = mergeList(prev.inspections, row.inspections, times);
       if (prev && (Array.isArray(prev.photos) || Array.isArray(row.photos))) next.photos = mergeList(prev.photos, row.photos, times);
       if (prev && (Array.isArray(prev.transfers) || Array.isArray(row.transfers))) next.transfers = mergeList(prev.transfers, row.transfers, times);
@@ -97,7 +151,15 @@ export function mergeApiary(local: Record<string, unknown>, remote: Record<strin
   });
   const localSettings = (local.settings && typeof local.settings === "object" ? local.settings : {}) as Record<string, unknown>;
   const remoteSettings = (remote.settings && typeof remote.settings === "object" ? remote.settings : {}) as Record<string, unknown>;
-  out.settings = { ...remoteSettings, ...localSettings, deviceId: localSettings.deviceId || remoteSettings.deviceId || "" };
+  const deletedUserIds = Array.from(new Set([...(Array.isArray(remoteSettings.deletedUserIds) ? remoteSettings.deletedUserIds : []), ...(Array.isArray(localSettings.deletedUserIds) ? localSettings.deletedUserIds : [])].map(String)));
+  out.settings = {
+    ...remoteSettings,
+    ...localSettings,
+    deviceId: localSettings.deviceId || remoteSettings.deviceId || "",
+    purgedDemoV1: localSettings.purgedDemoV1 === true || remoteSettings.purgedDemoV1 === true,
+    deletedUserIds,
+  };
+  out.users = stabilizeUsers(out.users, out.settings as Record<string, unknown>);
   return out;
 }
 

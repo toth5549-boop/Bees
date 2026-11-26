@@ -488,8 +488,77 @@
     });
     const localSettings = local && local.settings || {};
     const remoteSettings = remote && remote.settings || {};
-    out.settings = Object.assign({}, remoteSettings, localSettings, { deviceId: localSettings.deviceId || remoteSettings.deviceId || "" });
+    const deletedUserIds = []
+      .concat(Array.isArray(remoteSettings.deletedUserIds) ? remoteSettings.deletedUserIds : [])
+      .concat(Array.isArray(localSettings.deletedUserIds) ? localSettings.deletedUserIds : [])
+      .map(String)
+      .filter((id, index, list) => id && list.indexOf(id) === index);
+    out.settings = Object.assign({}, remoteSettings, localSettings, {
+      deviceId: localSettings.deviceId || remoteSettings.deviceId || "",
+      purgedDemoV1: localSettings.purgedDemoV1 === true || remoteSettings.purgedDemoV1 === true,
+      deletedUserIds: deletedUserIds,
+    });
+    stabilizeUsers(out);
     return out;
+  }
+
+  function accessStamp(user) {
+    const parsed = Date.parse((user && user.accessUpdatedAt) || "");
+    return Number.isNaN(parsed) ? 0 : parsed;
+  }
+
+  function mergeUserRecords(prev, item) {
+    const prevProfile = Date.parse((prev && prev.updatedAt) || "") || 0;
+    const itemProfile = Date.parse((item && item.updatedAt) || "") || 0;
+    const next = itemProfile >= prevProfile ? Object.assign({}, prev, item) : Object.assign({}, item, prev);
+    const source = accessStamp(item) >= accessStamp(prev) ? item : prev;
+    if (source && source.access) next.access = JSON.parse(JSON.stringify(source.access));
+    if (source && source.accessUpdatedAt) next.accessUpdatedAt = source.accessUpdatedAt;
+    return next;
+  }
+
+  function stabilizeUsers(state) {
+    if (!state) return state;
+    const settings = state.settings || {};
+    const deleted = new Set((settings.deletedUserIds || []).map(String));
+    const demo = settings.purgedDemoV1 === true;
+    const byId = new Map();
+    (state.users || []).forEach((user) => {
+      if (!user || !user.id) return;
+      const id = String(user.id);
+      if (deleted.has(id) || (demo && (id === "u_w1" || id === "u_w2" || id === "u_w3"))) return;
+      const prev = byId.get(id);
+      const copy = Object.assign({}, user);
+      if (copy.access) copy.access = JSON.parse(JSON.stringify(copy.access));
+      byId.set(id, prev ? mergeUserRecords(prev, copy) : copy);
+    });
+    const byLogin = new Map();
+    const users = [];
+    byId.forEach((user) => {
+      const login = String(user.loginName || "").trim().toLowerCase();
+      if (!login) {
+        users.push(user);
+        return;
+      }
+      const prev = byLogin.get(login);
+      if (!prev) {
+        byLogin.set(login, user);
+        users.push(user);
+        return;
+      }
+      const kept = mergeUserRecords(prev, user);
+      if (state.currentUserId === user.id) kept.id = user.id;
+      else if (state.currentUserId === prev.id) kept.id = prev.id;
+      const index = users.indexOf(prev);
+      if (index >= 0) users[index] = kept;
+      byLogin.set(login, kept);
+    });
+    state.users = users;
+    if (state.currentUserId && !users.some((user) => user.id === state.currentUserId)) {
+      const admin = users.find((user) => user.role === "admin");
+      if (admin) state.currentUserId = admin.id;
+    }
+    return state;
   }
 
   function stripState(state) {
@@ -820,7 +889,16 @@
     return Promise.resolve({ sent: 0, reason: "scheduled" });
   }
 
-  root.MurabbiSync = Object.assign(api, { journal, recoverMirror, noteLag, storageMode, pushPending, mergeApiary, photoNeedsUpload, photoNeedsDownload, lag, heads });
+  root.murabbiStabilizeUsers = stabilizeUsers;
+  if (typeof root.murabbiNormalizeState === "function") {
+    const previousNormalize = root.murabbiNormalizeState;
+    root.murabbiNormalizeState = function (state) {
+      const result = previousNormalize(state);
+      stabilizeUsers(state);
+      return result || state;
+    };
+  }
+  root.MurabbiSync = Object.assign(api, { journal, recoverMirror, noteLag, storageMode, pushPending, mergeApiary, photoNeedsUpload, photoNeedsDownload, lag, heads, stabilizeUsers });
 
   function install() {
     const app = root.APP;

@@ -31,7 +31,20 @@
 
   APP.purgeDemoData = function () {
     const state = this.state;
-    if (!state || state.settings?.purgedDemoV1) return;
+    if (!state) return;
+    state.settings = state.settings || {};
+    state.settings.deletedUserIds = Array.isArray(state.settings.deletedUserIds) ? state.settings.deletedUserIds : [];
+    let tombstone = false;
+    DEMO_IDS.users.forEach((id) => {
+      if (!state.settings.deletedUserIds.includes(id)) {
+        state.settings.deletedUserIds.push(id);
+        tombstone = true;
+      }
+    });
+    if (state.settings.purgedDemoV1) {
+      if (tombstone) this.saveState();
+      return;
+    }
     state.hives = (state.hives || []).filter((hive) => !DEMO_HIVES.includes(hive.id));
     state.expenses = (state.expenses || []).filter((item) => !DEMO_IDS.expenses.includes(item.id));
     state.payments = (state.payments || []).filter((item) => !DEMO_IDS.payments.includes(item.id));
@@ -42,6 +55,10 @@
     state.graftingBatches = (state.graftingBatches || []).filter((item) => !DEMO_IDS.grafts.includes(item.id));
     if (!state.users.some((item) => item.id === state.currentUserId)) state.currentUserId = "u_admin";
     state.settings = state.settings || {};
+    state.settings.deletedUserIds = Array.isArray(state.settings.deletedUserIds) ? state.settings.deletedUserIds : [];
+    DEMO_IDS.users.forEach((id) => {
+      if (!state.settings.deletedUserIds.includes(id)) state.settings.deletedUserIds.push(id);
+    });
     state.settings.purgedDemoV1 = true;
     this.saveState();
   };
