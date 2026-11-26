@@ -834,7 +834,10 @@
     if (typeof previousRender === "function" && !app.__murabbiRenderLocked) {
       app.__murabbiRenderLocked = true;
       app.render = function () {
-        if (this._allowCloudPaint) return previousRender.apply(this, arguments);
+        if (this._userNav || this._allowCloudPaint) {
+          this._userNav = false;
+          return previousRender.apply(this, arguments);
+        }
         if (this._fromCloud) return;
         const doc = root.document;
         const el = doc && doc.activeElement;

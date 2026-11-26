@@ -1095,6 +1095,7 @@
   APP.handleHardwareBack = function () {
     if (this.activeTab === "settings" && this.settingsStack && this.settingsStack.length) {
       this.settingsStack.pop();
+      this._userNav = true;
       this.renderHeader();
       this.render();
       return;

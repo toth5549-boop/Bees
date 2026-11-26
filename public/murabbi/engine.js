@@ -923,6 +923,15 @@
 
       // تبديل التبويبات السفلية مع فحص وجود بيانات غير محفوظة عبر NAV_GUARD
       switchTab(tab) {
+        const guard = document.getElementById('unsavedGuardModal');
+        if (guard && !guard.classList.contains('hidden')) {
+          NAV_GUARD.handleDiscardAndLeave();
+          return;
+        }
+        const live = document.querySelector('[data-live-inspection]');
+        const modal = document.getElementById('modalContainer');
+        const modalOpen = modal && !modal.classList.contains('hidden');
+        if (!live && !modalOpen && NAV_GUARD.isDirty) NAV_GUARD.clear();
         NAV_GUARD.requestLeave(() => {
           this.viewStack = [];
           this.activeTab = tab;
@@ -930,41 +939,82 @@
             this.reportsSubTab = 'transfers';
           }
           NAV_GUARD.pushHistoryState(tab);
+          this._userNav = true;
           this.updateNavStyles();
           this.renderHeader();
           this.render();
+          window.scrollTo(0, 0);
         });
       },
 
-      // فتح شاشة فرعية مع دفعها لسجل الجوال (History API)
       pushView(viewObj) {
         NAV_GUARD.requestLeave(() => {
+          viewObj.cameFromScroll = window.scrollY || document.documentElement.scrollTop || 0;
           this.viewStack.push(viewObj);
           NAV_GUARD.pushHistoryState(viewObj.name);
+          this._userNav = true;
           this.renderHeader();
           this.render();
+          window.scrollTo(0, 0);
         });
       },
 
-      // زر الرجوع العلوي أو زر الرجوع الفعلي للجوال
       triggerBack() {
+        const guard = document.getElementById('unsavedGuardModal');
+        if (guard && !guard.classList.contains('hidden')) {
+          NAV_GUARD.handleDiscardAndLeave();
+          return;
+        }
         NAV_GUARD.requestLeave(() => {
           this.handleHardwareBack();
         });
       },
 
+      popView() {
+        const leaving = this.viewStack[this.viewStack.length - 1];
+        if (!leaving) return null;
+        this.viewStack.pop();
+        this._returnScroll = typeof leaving.cameFromScroll === 'number' ? leaving.cameFromScroll : null;
+        this._returnHive = leaving.hiveId || '';
+        return leaving;
+      },
+
+      restorePlace() {
+        const y = this._returnScroll;
+        const hiveId = this._returnHive;
+        this._returnScroll = null;
+        this._returnHive = '';
+        const go = () => {
+          const top = (this.viewStack || [])[this.viewStack.length - 1];
+          if (!top && this.activeTab === 'hives' && hiveId) {
+            const node = document.querySelector('[data-hive-anchor="' + hiveId + '"]');
+            if (node) {
+              node.scrollIntoView({ block: 'center' });
+              return;
+            }
+          }
+          if (typeof y === 'number') window.scrollTo(0, y);
+        };
+        requestAnimationFrame(go);
+        setTimeout(go, 40);
+      },
+
       handleHardwareBack() {
         if (this.viewStack.length > 0) {
-          this.viewStack.pop();
+          this.popView();
+          this._userNav = true;
           this.renderHeader();
           this.render();
+          this.restorePlace();
           return;
         }
         if (this.activeTab !== 'home') {
           this.activeTab = 'home';
+          this._userNav = true;
           this.updateNavStyles();
           this.renderHeader();
           this.render();
+          window.scrollTo(0, 0);
         }
       },
 
@@ -1327,14 +1377,14 @@
                   const head = `<div class="${band.bg} ${band.text} flex items-center justify-between gap-1 px-1.5 py-1.5"><span class="font-black leading-none tabular-nums ${String(serial).length > 4 ? 'text-[13px]' : 'text-base'}">${letter}-${serial}</span><span class="font-black text-[11px] leading-none">${band.word}</span></div>`;
                   if (this.hivesGridCols === 4) {
                     return `
-                      <div onclick="APP.pushView({ name: 'hive_detail', hiveId: '${h.id}' })" class="rounded-2xl border-2 ${tl.cardBorder} shadow-sm cursor-pointer min-w-0 overflow-hidden min-h-[92px] flex flex-col">
+                      <div onclick="APP.pushView({ name: 'hive_detail', hiveId: '${h.id}' })" data-hive-anchor="${h.id}" class="rounded-2xl border-2 ${tl.cardBorder} shadow-sm cursor-pointer min-w-0 overflow-hidden min-h-[92px] flex flex-col">
                         ${head}
                         <div class="${age.bg} flex-1"></div>
                       </div>
                     `;
                   }
                   return `
-                    <div class="rounded-2xl border-2 ${tl.cardBorder} shadow-sm transition flex flex-col justify-between min-w-0 overflow-hidden">
+                    <div data-hive-anchor="${h.id}" class="rounded-2xl border-2 ${tl.cardBorder} shadow-sm transition flex flex-col justify-between min-w-0 overflow-hidden">
                       <div onclick="APP.pushView({ name: 'hive_detail', hiveId: '${h.id}' })" class="cursor-pointer min-w-0">
                         ${head}
                         <div class="${age.bg} px-2.5 py-2">
@@ -1354,12 +1404,12 @@
                         ${this.hivesGridCols <= 3 ? `
                           <div class="mt-2 pt-1.5 border-t border-black/10 flex gap-1">
                             ${this.canAction('hive_inspect') ? `
-                              <button onclick="APP.pushView({ name: 'inspection_form', hiveId: '${h.id}' })"
+                              <button type="button" onclick="event.stopPropagation(); APP.pushView({ name: 'inspection_form', hiveId: '${h.id}' })"
                                 class="flex-1 py-1 rounded-lg bg-white/80 text-emerald-900 text-[10px] font-extrabold">
                                 📋 فحص
                               </button>` : ''}
                             ${this.canAction('hive_boost') ? `
-                              <button onclick="APP.openBoostWithdrawModal('${h.id}')"
+                              <button type="button" onclick="event.stopPropagation(); APP.openBoostWithdrawModal('${h.id}')"
                                 class="flex-1 py-1 rounded-lg bg-white/80 text-amber-950 text-[10px] font-extrabold">
                                 🔄 دعم
                               </button>` : ''}
@@ -1752,10 +1802,12 @@
         }
         NAV_GUARD.clear();
         if (this.viewStack.length > 0 && this.viewStack[this.viewStack.length - 1].name === 'inspection_form') {
-          this.viewStack.pop();
+          this.popView();
         }
+        this._userNav = true;
         this.renderHeader();
         this.render();
+        this.restorePlace();
         this.toast(`✅ تم حفظ فحص ${h.code} وتحديث المهام تلقائياً`);
         return true;
       },
@@ -4351,7 +4403,7 @@
           return;
         }
         window.__murabbiDidBoot = true;
-        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=v38').catch(() => {});
+        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=v39').catch(() => {});
         APP.init();
         window.dispatchEvent(new Event('murabbi:app-ready'));
       } catch (err) {
