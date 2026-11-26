@@ -368,7 +368,7 @@
       return (
         `<div class="space-y-2.5 animate-fade-in"><div class="px-1"><h2 class="font-black text-lg text-slate-900">إعداداتي</h2><p class="text-[11px] text-slate-500">الثيم، اللغة، وتغيير كلمة المرور.</p></div>` +
         tile("appearance", "🎨", "المظهر واللغة", "ألوان الواجهة وحجم الخط ولغة العرض") +
-        `<button type="button" onclick="APP.changeOwnPassword()" class="w-full text-right bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm flex items-center gap-3">` +
+        `<button type="button" onclick="APP.changeOwnPassword()" class="w-full text-right bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm flex items-center gap-3 ${app.getCurrentUser() && app.getCurrentUser().lockedProfile ? "hidden" : ""}">` +
         `<span class="w-11 h-11 rounded-xl bg-emerald-50 flex items-center justify-center text-xl shrink-0">🔒</span>` +
         `<span class="min-w-0 flex-1"><span class="block font-extrabold text-sm">تغيير كلمة المرور</span><span class="block text-[11px] text-slate-500">اسم الدخول والرقم السري لهذا الحساب</span></span></button>` +
         logoutTile() +
@@ -401,7 +401,8 @@
       `<button type="button" onclick="APP.setAppearance(null, '${id}', null)" class="py-3 rounded-xl border text-xs font-extrabold ${settings.fontScale === id ? "bg-emerald-800 text-white border-emerald-800" : "bg-white border-slate-200"}">${label}</button>`;
     const colBtn = (n) =>
       `<button type="button" onclick="APP.setAppearance(null, null, ${n})" class="py-3 rounded-xl border text-xs font-extrabold ${Number(settings.hivesGridCols || app.hivesGridCols) === n ? "bg-emerald-800 text-white border-emerald-800" : "bg-white border-slate-200"}">${n}</button>`;
-    const langs = app.state.languages
+    const langs = (app.state.languages || [])
+      .filter((lang) => app.isAdmin() || lang.enabledForWorkers !== false)
       .map((lang) => `<button type="button" onclick="APP.setLang('${lang.code}')" class="py-2.5 rounded-xl border text-xs font-extrabold ${app.state.lang === lang.code ? "bg-amber-400 border-amber-500 text-emerald-950" : "bg-white border-slate-200"}">${esc(lang.name)}</button>`)
       .join("");
     return (
@@ -428,42 +429,167 @@
   };
 
   function renderUsers(app, accountOnly) {
+    const langs = app.state.languages || [];
     const cards = app.state.users
       .map((user) => {
         const active = app.state.currentUserId === user.id;
         return (
           `<button type="button" onclick="APP.switchActiveUser('${user.id}')" class="w-full text-right p-3 rounded-xl border ${active ? "bg-emerald-50 border-emerald-500" : "bg-white border-slate-200"}">` +
           `<div class="font-extrabold text-sm">${esc(user.name)}</div>` +
-          `<div class="text-[11px] text-slate-500">${user.role === "admin" ? "مدير" : user.role === "regional" ? "مدير نطاق" : "عامل • " + esc(user.scopeType)}</div></button>`
+          `<div class="text-[11px] text-slate-500">${user.role === "admin" ? "مدير" : user.role === "regional" ? "مدير نطاق" : "عامل • " + esc(user.scopeType)}${user.lang ? " • " + esc(user.lang) : ""}</div></button>`
         );
+      })
+      .join("");
+    const langOptions = (user) =>
+      langs
+        .map((lang) => `<option value="${esc(lang.code)}" ${user.lang === lang.code ? "selected" : ""}>${esc(lang.name)}</option>`)
+        .join("");
+    const workerLangs = langs
+      .map((lang) => {
+        const on = lang.enabledForWorkers !== false;
+        return `<label class="flex items-center gap-2 rounded-xl border px-2 py-2 text-[11px] font-bold ${on ? "border-emerald-300 bg-emerald-50" : "border-slate-200"}"><input type="checkbox" class="accent-emerald-700" ${on ? "checked" : ""} onchange="APP.toggleWorkerLanguage('${lang.code}', this.checked)" />${esc(lang.name)}</label>`;
       })
       .join("");
     const scopes = accountOnly
       ? ""
       : app.state.users
           .filter((user) => user.role !== "admin")
-          .map(
-            (user) =>
-              `<div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200"><div class="min-w-0"><div class="text-xs font-extrabold">${esc(user.name)}</div><div class="text-[11px] text-emerald-800 truncate">${user.loginName ? "مستخدم: " + esc(user.loginName) + " • " : ""}${user.role === "regional" ? "مدير نطاق" : "عامل"} • ${esc(user.scopeType)}: ${esc((user.scopeValues || []).join("، ") || "غير محدد")}${user.pinHash ? " • له رمز" : ""}</div></div><div class="flex gap-1 shrink-0"><button type="button" onclick="APP.setUserCredentials('${user.id}')" class="px-2 py-1.5 rounded-lg bg-white border text-[10px] font-bold">دخول</button><button type="button" onclick="APP.setAccountPin('${user.id}')" class="px-2 py-1.5 rounded-lg bg-white border text-[10px] font-bold">رمز</button><button type="button" onclick="APP.setUserRole('${user.id}','${user.role === "regional" ? "worker" : "regional"}')" class="px-2 py-1.5 rounded-lg bg-white border text-[10px] font-bold">${user.role === "regional" ? "اجعله عاملاً" : "مدير نطاق"}</button><button type="button" onclick="APP.openWorkerScopeModal('${user.id}')" class="px-2.5 py-1.5 rounded-lg bg-white border text-[11px] font-bold">نطاق الخلايا</button></div></div>`,
-          )
+          .map((user) => {
+            const locked = user.lockedProfile === true;
+            return (
+              `<div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2"><div class="flex items-center justify-between gap-2"><div class="min-w-0"><div class="text-xs font-extrabold">${esc(user.name)}</div><div class="text-[11px] text-emerald-800 truncate">${user.loginName ? "مستخدم: " + esc(user.loginName) + " • " : ""}${user.role === "regional" ? "مدير نطاق" : "عامل"}${locked ? " • البيانات مقفلة" : ""}</div></div></div>` +
+              `<div class="flex flex-wrap gap-1"><button type="button" onclick="APP.renameUser('${user.id}')" class="px-2 py-1.5 rounded-lg bg-white border text-[10px] font-bold">الاسم</button><button type="button" onclick="APP.setUserCredentials('${user.id}')" class="px-2 py-1.5 rounded-lg bg-white border text-[10px] font-bold">الدخول</button><button type="button" onclick="APP.setAccountPin('${user.id}')" class="px-2 py-1.5 rounded-lg bg-white border text-[10px] font-bold">رمز</button><button type="button" onclick="APP.toggleUserLock('${user.id}')" class="px-2 py-1.5 rounded-lg ${locked ? "bg-rose-700 text-white" : "bg-white border"} text-[10px] font-bold">${locked ? "فك القفل" : "قفل البيانات"}</button><button type="button" onclick="APP.setUserRole('${user.id}','${user.role === "regional" ? "worker" : "regional"}')" class="px-2 py-1.5 rounded-lg bg-white border text-[10px] font-bold">${user.role === "regional" ? "اجعله عاملاً" : "مدير نطاق"}</button><button type="button" onclick="APP.openWorkerScopeModal('${user.id}')" class="px-2 py-1.5 rounded-lg bg-white border text-[10px] font-bold">نطاق الخلايا</button><button type="button" onclick="APP.deleteUser('${user.id}')" class="px-2 py-1.5 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 text-[10px] font-bold">حذف</button></div>` +
+              `<label class="block text-[11px] font-bold text-slate-700">لغة هذا المستخدم<select onchange="APP.setUserLang('${user.id}', this.value)" class="mt-1 w-full border rounded-xl p-2 text-xs font-extrabold bg-white"><option value="">لغة الجهاز</option>${langOptions(user)}</select></label></div>`
+            );
+          })
           .join("");
     return (
       `<div class="space-y-3 animate-fade-in">${pageHead(accountOnly ? "الحساب" : app.t("set_users"), "التبديل لا يحذف البيانات")}` +
       `<div class="grid grid-cols-1 gap-2">${cards}</div>` +
       (accountOnly ? "" : `<button type="button" onclick="APP.openCreateUser()" class="w-full py-3 rounded-2xl bg-emerald-800 text-white text-sm font-extrabold">إضافة مستخدم</button>`) +
       `<button type="button" onclick="APP.setUserCredentials('${app.state.currentUserId}')" class="w-full py-2.5 rounded-xl bg-slate-900 text-white text-xs font-extrabold">اسم الدخول وكلمة المرور للحساب الحالي</button>` +
-      (scopes ? `<div class="bg-white rounded-2xl border border-slate-200 p-3 space-y-2"><h3 class="font-extrabold text-sm">نطاق الخلايا</h3><p class="text-[11px] text-slate-500">يحدد أي خلايا يراها العامل. خيارات الأزرار في صفحة الصلاحيات.</p>${scopes}</div>` : "") +
+      (scopes
+        ? `<div class="bg-white rounded-2xl border border-slate-200 p-3 space-y-2"><h3 class="font-extrabold text-sm">بيانات المستخدمين</h3><p class="text-[11px] text-slate-500">قفل البيانات يمنع المستخدم من تغيير اسمه أو دخوله أو كلمة مروره أو حذف حسابه. اللغة التي تحددها تُفعَّل له عند الدخول.</p>${scopes}</div>` +
+          `<div class="bg-white rounded-2xl border border-slate-200 p-3 space-y-2"><h3 class="font-extrabold text-sm">اللغات المتاحة للعمال</h3><p class="text-[11px] text-slate-500">أضف اللغة من صفحة الترجمة، ثم فعّلها هنا لتظهر للمستخدمين الإضافيين.</p><div class="grid grid-cols-2 gap-1.5">${workerLangs}</div></div>`
+        : "") +
       `</div>`
     );
   }
 
+  APP.renameUser = function (id) {
+    if (!this.isAdmin()) return;
+    const user = (this.state.users || []).find((item) => item.id === id);
+    if (!user) return;
+    const name = window.prompt("الاسم الظاهر", user.name || "");
+    if (!name || !name.trim()) return;
+    user.name = name.trim();
+    this.saveState();
+    this.render();
+    this.toast("تم تغيير الاسم");
+  };
+
+  APP.toggleUserLock = function (id) {
+    if (!this.isAdmin()) return;
+    const user = (this.state.users || []).find((item) => item.id === id);
+    if (!user || user.role === "admin") return;
+    user.lockedProfile = !user.lockedProfile;
+    this.saveState();
+    this.render();
+    this.toast(user.lockedProfile ? "قُفلت بيانات " + user.name : "فُك قفل بيانات " + user.name);
+  };
+
+  APP.deleteUser = function (id) {
+    if (!this.isAdmin()) return;
+    const user = (this.state.users || []).find((item) => item.id === id);
+    if (!user || user.role === "admin") {
+      this.toast("لا يُحذف حساب المدير");
+      return;
+    }
+    if (!window.confirm("حذف " + user.name + "؟ السجلات القديمة تبقى باسمه.")) return;
+    this.state.users = this.state.users.filter((item) => item.id !== id);
+    if (this.state.currentUserId === id) this.state.currentUserId = (this.state.users.find((item) => item.role === "admin") || this.state.users[0] || {}).id;
+    this.saveState();
+    this.render();
+    this.toast("حُذف المستخدم");
+  };
+
+  APP.setUserLang = function (id, code) {
+    if (!this.isAdmin()) return;
+    const user = (this.state.users || []).find((item) => item.id === id);
+    if (!user) return;
+    user.lang = code || "";
+    user.langLocked = Boolean(code);
+    if (this.state.currentUserId === id && code) this.setLang(code);
+    else {
+      this.saveState();
+      this.render();
+    }
+    this.toast(code ? "لغة " + user.name + " أصبحت " + code : "لغة " + user.name + " تتبع الجهاز");
+  };
+
+  APP.toggleWorkerLanguage = function (code, on) {
+    if (!this.isAdmin()) return;
+    const lang = (this.state.languages || []).find((item) => item.code === code);
+    if (!lang) return;
+    lang.enabledForWorkers = on === true;
+    this.saveState();
+    this.render();
+  };
+
+  APP.saveDefaultAccess = function () {
+    if (!this.isAdmin()) return;
+    const id = this.permissionUserId;
+    const draft = (this._accessDraft && this._accessDraft[id]) || ((this.state.users || []).find((user) => user.id === id) || {}).access;
+    if (!draft) {
+      this.toast("اختر عاملاً واضبط صلاحياته أولاً");
+      return;
+    }
+    this.state.settings.defaultWorkerAccess = JSON.parse(JSON.stringify(draft));
+    this.saveState();
+    this.toast("حُفظت هذه الصلاحيات كافتراضي للعمال الجدد");
+  };
+
+  const originalSetLang = APP.setLang;
+  APP.setLang = function (lang) {
+    const user = this.getCurrentUser && this.getCurrentUser();
+    if (user && user.langLocked && !this.isAdmin()) {
+      this.toast("اللغة محددة من المدير");
+      return;
+    }
+    const known = (this.state.languages || []).find((item) => item.code === lang);
+    if (user && user.role !== "admin" && known && known.enabledForWorkers === false) {
+      this.toast("هذه اللغة غير مفعّلة للعمال");
+      return;
+    }
+    return originalSetLang.call(this, lang);
+  };
+
+  APP.applyDefaultAccess = function () {
+    if (!this.isAdmin()) return;
+    const preset = this.state.settings && this.state.settings.defaultWorkerAccess;
+    if (!preset) {
+      this.toast("لم تُحفظ صلاحيات افتراضية بعد");
+      return;
+    }
+    (this.state.users || []).forEach((user) => {
+      if (user.role === "admin") return;
+      user.access = JSON.parse(JSON.stringify(preset));
+    });
+    this._accessDraft = {};
+    this.saveState();
+    this.render();
+    this.toast("طُبقت الصلاحيات الافتراضية على العمال");
+  };
+
   APP.switchActiveUser = function (id) {
     this.state.currentUserId = id;
+    const user = this.getCurrentUser();
+    if (user && user.lang) this.state.lang = user.lang;
     this.saveState();
+    if (typeof this.applyLanguage === "function") this.applyLanguage();
     this.updateNavStyles();
     this.renderHeader();
     this.render();
-    const user = this.getCurrentUser();
     this.toast("تم التبديل إلى " + (user ? user.name : ""));
   };
 
@@ -507,7 +633,9 @@
       `<button type="button" onclick="APP.stageWorkerAccess('${selected.id}','none')" class="py-2.5 rounded-xl bg-slate-200 text-slate-800 text-xs font-extrabold">إلغاء الكل</button>` +
       `<button type="button" onclick="APP.stageWorkerAccess('${selected.id}','field')" class="py-2.5 rounded-xl bg-amber-100 text-amber-950 text-xs font-extrabold">عامل ميداني</button>` +
       `<button type="button" onclick="APP.stageWorkerAccess('${selected.id}','inspect')" class="py-2.5 rounded-xl bg-sky-100 text-sky-950 text-xs font-extrabold">فحص فقط</button>` +
-      `<button type="button" onclick="APP.stageWorkerAccess('${selected.id}','simple')" class="col-span-2 py-2.5 rounded-xl bg-white border text-xs font-extrabold">أزرار قليلة على الخلية فقط</button></div>` +
+      `<button type="button" onclick="APP.stageWorkerAccess('${selected.id}','simple')" class="col-span-2 py-2.5 rounded-xl bg-white border text-xs font-extrabold">أزرار قليلة على الخلية فقط</button>` +
+      `<button type="button" onclick="APP.saveDefaultAccess()" class="py-2.5 rounded-xl bg-slate-900 text-white text-xs font-extrabold">احفظ كصلاحيات افتراضية</button>` +
+      `<button type="button" onclick="APP.applyDefaultAccess()" class="py-2.5 rounded-xl bg-white border text-xs font-extrabold">طبّق الافتراضي على كل العمال</button></div>` +
       `<div class="bg-white rounded-2xl border border-slate-200 p-3 space-y-2"><div class="flex items-center justify-between"><h3 class="font-extrabold text-sm">الصفحات</h3><span class="text-[10px] text-slate-400">الإعدادات تبقى ظاهرة</span></div><p class="text-[11px] text-slate-500">المصروفات والتقارير زر صفحة كاملة. لا تظهر للعامل إلا إذا فعّلتها هنا، ولا تُقسّم من داخل الصفحة.</p><div class="grid grid-cols-2 gap-1.5">${pages}</div>` +
       `<button type="button" onclick="APP.openWorkerScopeModal('${selected.id}')" class="w-full py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-extrabold text-emerald-900">تحديد الخلايا أو الموقع الذي يراه</button></div>` +
       viewBlocks +

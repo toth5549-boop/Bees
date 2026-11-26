@@ -1947,9 +1947,11 @@
     }
     sessionStorage.setItem("murabbi_session", user.id);
     this.state.currentUserId = user.id;
+    if (user.lang) this.state.lang = user.lang;
     this.saveState();
     const cover = document.getElementById("loginGate");
     if (cover) cover.remove();
+    if (typeof this.applyLanguage === "function") this.applyLanguage();
     this.render();
     this.showDeviceLock();
   };
@@ -1994,6 +1996,10 @@
   APP.changeOwnPassword = function () {
     const user = this.getCurrentUser();
     if (!user) return;
+    if (user.lockedProfile) {
+      this.toast("بيانات هذا الحساب مقفلة من المدير");
+      return;
+    }
     const password = window.prompt("كلمة المرور الجديدة", "");
     if (!password || password.length < 4) {
       this.toast("كلمة المرور 4 أحرف على الأقل");
@@ -2048,6 +2054,7 @@
       passwordHash: passHash(password),
       scopeType: "all",
       scopeValues: [],
+      access: this.state.settings && this.state.settings.defaultWorkerAccess ? JSON.parse(JSON.stringify(this.state.settings.defaultWorkerAccess)) : undefined,
     };
     this.state.users.push(user);
     note("add", "task", "مستخدم جديد", name + " • " + loginName);

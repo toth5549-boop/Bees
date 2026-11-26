@@ -852,8 +852,9 @@
     return tiles ? '<div class="grid grid-cols-3 gap-2">' + tiles + "</div>" : "";
   }
 
-  function nativeCameraButton(hiveId, side, label, color, mark) {
-    return '<label class="py-6 rounded-2xl text-center cursor-pointer text-white" style="background:' + color + '"><div class="text-3xl">' + mark + '</div><div class="text-sm font-extrabold mt-1">' + label + '</div><input type="file" accept="image/*" capture="environment" multiple data-side="' + side + '" class="hidden" onchange="APP.handleHivePhotoWebpLocalSave(event, \'' + hiveId + "')\" /></label>";
+  function nativeCameraButton(hiveId, side, label, color) {
+    const camera = '<svg viewBox="0 0 24 24" width="52" height="52" aria-hidden="true" fill="none" stroke="white" stroke-width="1.8"><path d="M4 8h3l1.5-2h7L17 8h3a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z"/><circle cx="12" cy="13" r="3.2" fill="white" stroke="none"/></svg>';
+    return '<label class="min-h-[8.5rem] rounded-2xl text-center cursor-pointer text-white flex flex-col items-center justify-center gap-1 px-2 py-4" style="background:' + color + '">' + camera + '<div class="text-xl font-black leading-none">' + label + '</div><div class="text-sm font-extrabold">اضغط للتصوير</div><input type="file" accept="image/*" capture="environment" multiple data-side="' + side + '" class="hidden" onchange="APP.handleHivePhotoWebpLocalSave(event, \'' + hiveId + "')\" /></label>";
   }
 
   function photoLead(hive, record) {
@@ -862,10 +863,10 @@
     const tiles = photoTiles(hive, record);
     if (hive.hiveCategory === "traditional") {
       return '<div class="rounded-2xl border border-amber-300 bg-amber-50 p-3 space-y-2"><div class="text-sm font-black text-amber-950">تصوير الخلية البلدية</div>' + hint +
-        '<div class="grid grid-cols-2 gap-2">' + nativeCameraButton(hive.id, "front", "أمام", "#0284c7", "▢") + nativeCameraButton(hive.id, "back", "خلف", "#d97706", "▣") + "</div>" + tiles + "</div>";
+        '<div class="grid grid-cols-2 gap-2">' + nativeCameraButton(hive.id, "front", "تصوير الأمام", "#0369a1") + nativeCameraButton(hive.id, "back", "تصوير الخلف", "#c2410c") + "</div>" + tiles + "</div>";
     }
     return '<div class="rounded-2xl border border-emerald-300 bg-emerald-50 p-3 space-y-2"><div class="text-sm font-black text-emerald-950">تصوير الخلية الحديثة</div>' + hint +
-      '<div class="grid grid-cols-2 gap-2">' + nativeCameraButton(hive.id, "hive", "الخلية", "#0284c7", "▢") + nativeCameraButton(hive.id, "frame", "براويز", "#047857", "▦") + "</div>" +
+      '<div class="grid grid-cols-2 gap-2">' + nativeCameraButton(hive.id, "hive", "تصوير الخلية", "#0369a1") + nativeCameraButton(hive.id, "frame", "تصوير البراويز", "#047857") + "</div>" +
       tiles + "</div>";
   }
 
