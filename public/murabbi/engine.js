@@ -1,14 +1,3 @@
-/* v45: تعقيم النصوص المدخلة قبل إدراجها في قوالب HTML (منع XSS المخزنة). */
-function mEsc(value) {
-  return String(value == null ? "" : value)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-if (typeof window !== "undefined") window.mEsc = mEsc;
-
     // =========================================================================
     // 1. محرك حماية التعديلات غير المحفوظة + زر الرجوع الفعلي للجوال (NAV_GUARD V4)
     // =========================================================================
@@ -1166,7 +1155,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
             <div class="bg-gradient-to-l from-emerald-800 to-emerald-950 text-white rounded-2xl p-4 shadow-md space-y-3">
               <div class="flex items-center justify-between">
                 <div>
-                  <p class="text-xs text-emerald-200">مرحباً، ${mEsc(currentUser.name)}</p>
+                  <p class="text-xs text-emerald-200">مرحباً، ${currentUser.name}</p>
                   <h2 class="text-lg font-extrabold">ملخص المنحل والإشارات الضوئية (${hives.length} خلية)</h2>
                 </div>
                 <span class="px-2.5 py-1 rounded-xl bg-white/15 text-[11px] font-bold">
@@ -1389,7 +1378,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
                     ${this.visibleFilters.partner ? `
                       <select onchange="APP.filters.partner=this.value; APP.filterOpen=false; APP.render()" class="bg-slate-50 border border-slate-200 rounded-xl p-2 font-bold">
                         <option value="all">كل الشركاء [T, A, Z]</option>
-                        ${this.state.partners.map(p => `<option value="${mEsc(p.code)}" ${this.filters.partner===p.code?'selected':''}>[${mEsc(p.code)}] ${mEsc(p.name)}</option>`).join('')}
+                        ${this.state.partners.map(p => `<option value="${p.code}" ${this.filters.partner===p.code?'selected':''}>[${p.code}] ${p.name}</option>`).join('')}
                       </select>
                     ` : ''}
                     ${this.visibleFilters.stand ? `
@@ -1487,7 +1476,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
                         ${head}
                         <div class="${age.bg} px-2.5 py-2">
                         <div class="flex items-center justify-between gap-1 text-[10px] text-slate-600">
-                          <span class="truncate">${mEsc(h.site)}</span>
+                          <span class="truncate">${h.site}</span>
                           <span class="shrink-0 text-[9px] text-slate-500">${h.stand}</span>
                         </div>
                         ${this.hivesGridCols <= 2 ? `<div class="mt-1 text-[9px] text-emerald-900 font-bold truncate">${this.getHiveTypeLabel(h)}${h.hiveCategory==='modern' ? ' • ' + this.getHiveFrameCapacityLabel(h) : ''}</div>` : ''}
@@ -1549,7 +1538,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
                         return `
                           <button onclick="APP.pushView({ name: 'hive_detail', hiveId: '${h.id}' })"
                             class="px-2.5 py-1.5 rounded-lg ${age.bg} border-2 ${tl.cardBorder} text-xs font-extrabold text-slate-800">
-                            ${tl.dot} ${mEsc(h.code)} ${this.hiveTrendArrow ? this.hiveTrendArrow(h) : ""} <span class="text-[10px] text-emerald-700">(${h.status==='active'?(this.hiveStrengthWord ? this.hiveStrengthWord(h) : (this.hasHiveScore(h)?h.score+'%':'لم تُفحص')):tl.label})</span>
+                            ${tl.dot} ${h.code} ${this.hiveTrendArrow ? this.hiveTrendArrow(h) : ""} <span class="text-[10px] text-emerald-700">(${h.status==='active'?(this.hiveStrengthWord ? this.hiveStrengthWord(h) : (this.hasHiveScore(h)?h.score+'%':'لم تُفحص')):tl.label})</span>
                           </button>
                         `;
                       }).join('')}
@@ -1577,11 +1566,11 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
             <div class="bg-white rounded-2xl border-2 ${tl.cardBorder} p-4 shadow-sm space-y-3">
               <div class="flex items-start justify-between gap-2">
                 <div>
-                  <span class="text-xs font-bold text-emerald-700">${mEsc(h.site)} • ${h.apiary} • ${h.stand}</span>
+                  <span class="text-xs font-bold text-emerald-700">${h.site} • ${h.apiary} • ${h.stand}</span>
                   <h2 class="text-2xl font-black text-slate-900 flex items-center gap-2">
-                    <span>${tl.dot}</span><span>خلية ${mEsc(h.code)}</span>
+                    <span>${tl.dot}</span><span>خلية ${h.code}</span>
                   </h2>
-                  <p class="text-[11px] text-slate-500">${this.getHiveTypeLabel(h)} • ${h.type || 'نوع غير مسجل'} • الشريك: [${mEsc(h.partner)}]</p>
+                  <p class="text-[11px] text-slate-500">${this.getHiveTypeLabel(h)} • ${h.type || 'نوع غير مسجل'} • الشريك: [${h.partner}]</p>
                   ${h.hiveCategory==='modern' ? `<p class="text-[10px] text-emerald-800 font-bold">${this.getHiveFrameCapacityLabel(h)}</p>` : ''}
                   ${this.canAction('hive_classify') ? `<button onclick="APP.openHiveClassificationModal('${h.id}')" class="mt-1 px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[10px] font-bold">تعديل نوع الصندوق/البراويز</button>` : ''}
                 </div>
@@ -1606,7 +1595,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
               </div>
               <!--/view:detail_varroa-->
 
-              ${h.notes ? `<div class="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200/70 text-xs text-slate-700">📝 ${mEsc(h.notes)}</div>` : ''}
+              ${h.notes ? `<div class="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200/70 text-xs text-slate-700">📝 ${h.notes}</div>` : ''}
 
               <!--view:detail_actions-->
               <!-- الأزرار الميدانية الثلاثة -->
@@ -1657,7 +1646,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
                     const shown = open ? shots : shots.slice(0, 2);
                     return shown.map((p) => `
                     <div onclick="APP.openInspectionPhoto('${h.id}', '${p.id}')" class="relative rounded-xl overflow-hidden border border-slate-200 aspect-square bg-slate-100 cursor-pointer hover:ring-2 hover:ring-emerald-500">
-                      <img data-photo="${p.id}" src="${p.dataUrl || ""}" alt="صورة الخلية ${mEsc(h.code)}" class="w-full h-full object-cover" />
+                      <img data-photo="${p.id}" src="${p.dataUrl || ""}" alt="صورة الخلية ${h.code}" class="w-full h-full object-cover" />
                       ${p.dataUrl ? "" : '<span data-photo-wait="' + p.id + '" class="absolute inset-0 flex items-center justify-center text-[10px] text-slate-500 px-1 text-center">تصل الصورة</span>'}
                       <span class="absolute top-1 left-1 bg-emerald-900/80 text-white text-[8px] px-1 rounded">${p.side === "front" ? "أمام" : p.side === "back" ? "خلف" : p.side === "hive" ? "الخلية" : p.kind === "entrance" ? "مدخل" : "براويز"}</span>
                       <span class="absolute bottom-1 right-1 bg-black/75 text-white text-[9px] px-1.5 py-0.5 rounded">${p.date}${p.time ? " " + p.time : ""}</span>
@@ -1685,7 +1674,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
                   ${this.inspectionVisualLine ? this.inspectionVisualLine(ins) : ""}
                   ${ins.varroaTreatment ? `<div class="text-emerald-800 font-bold">🌿 علاج الفاروا: ${ins.varroaTreatment}</div>` : ''}
                   ${ins.audioDataUrl ? `<div class="pt-1"><audio controls src="${ins.audioDataUrl}" class="w-full h-8"></audio></div>` : ''}
-                  ${ins.notes ? `<div class="text-slate-500">ملاحظة: ${mEsc(ins.notes)}</div>` : ''}
+                  ${ins.notes ? `<div class="text-slate-500">ملاحظة: ${ins.notes}</div>` : ''}
                   ${this.renderInspectionPhotoStrip(ins, h)}
                   <!--act:inspection:${ins.id}:${h.id}-->
                 </div>
@@ -1710,7 +1699,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
 
         // تفعيل حماية التعديلات غير المحفوظة لهذه الشاشة
         setTimeout(() => {
-          NAV_GUARD.watchForm(`فحص الخلية ${mEsc(h.code)}`, () => APP.saveInspectionForm(h.id));
+          NAV_GUARD.watchForm(`فحص الخلية ${h.code}`, () => APP.saveInspectionForm(h.id));
         }, 0);
 
         return `
@@ -1718,7 +1707,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
             <div class="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <span class="app-hint text-[11px] font-extrabold text-emerald-700">🛡️ شاشة محمية ضد الخروج غير المقصود (NAV_GUARD V4)</span>
-                <h2 class="text-xl font-black text-slate-900">تسجيل فحص الخلية ${mEsc(h.code)}</h2>
+                <h2 class="text-xl font-black text-slate-900">تسجيل فحص الخلية ${h.code}</h2>
               </div>
               <button type="button" onclick="APP.triggerBack()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">
                 رجوع
@@ -1923,7 +1912,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
         this.renderHeader();
         this.render();
         this.restorePlace();
-        this.toast(`✅ تم حفظ فحص ${mEsc(h.code)} وتحديث المهام تلقائياً`);
+        this.toast(`✅ تم حفظ فحص ${h.code} وتحديث المهام تلقائياً`);
         return true;
       },
 
@@ -1966,7 +1955,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
             this.markHiveCompletedInTasks(h.id);
             this.saveState();
             this.render();
-            this.toast(`📸 تم ضغط الصورة وحفظها محلياً بصيغة WebP وتحديث إنجاز الخلية ${mEsc(h.code)} في المهام`);
+            this.toast(`📸 تم ضغط الصورة وحفظها محلياً بصيغة WebP وتحديث إنجاز الخلية ${h.code} في المهام`);
           };
           img.src = e.target.result;
         };
@@ -2023,9 +2012,9 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
                 <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
                   <div class="flex items-start justify-between gap-2">
                     <div>
-                      <h3 class="font-extrabold text-sm text-slate-900">${mEsc(t.title)}</h3>
+                      <h3 class="font-extrabold text-sm text-slate-900">${t.title}</h3>
                       <p class="text-[11px] text-slate-500">المكلّف: <b>${assignee}</b> • الموعد: ${t.dueDate}</p>
-                      ${t.notes ? `<p class="text-[11px] text-slate-600 mt-0.5">${mEsc(t.notes)}</p>` : ''}
+                      ${t.notes ? `<p class="text-[11px] text-slate-600 mt-0.5">${t.notes}</p>` : ''}
                       <!--act:task:${t.id}:-->
                     </div>
                     <span class="px-2.5 py-1 rounded-lg text-xs font-black shrink-0 ${pct===100 ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">
@@ -2045,7 +2034,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
                       return `
                         <button onclick="APP.toggleTaskHiveDone('${t.id}', '${hid}')"
                           class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${isDone ? 'bg-emerald-50 border-emerald-300 text-emerald-800' : 'bg-amber-50 border-amber-200 text-amber-800'}">
-                          ${isDone ? '✅' : '⏳'} ${mEsc(h.code)} (${isDone ? this.t('status_done') : this.t('status_pending')})
+                          ${isDone ? '✅' : '⏳'} ${h.code} (${isDone ? this.t('status_done') : this.t('status_pending')})
                         </button>
                       `;
                     }).join('')}
@@ -2163,7 +2152,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
               <span class="text-[10px] text-slate-400">${m.date}</span>
             </div>
             <div class="text-xs font-extrabold text-emerald-900">${m.from} ⬅️ ${m.to}</div>
-            ${m.text ? `<p class="text-xs text-slate-800 leading-relaxed">${mEsc(m.text)}</p>` : ''}
+            ${m.text ? `<p class="text-xs text-slate-800 leading-relaxed">${m.text}</p>` : ''}
             ${linked ? `<p class="text-[11px] font-bold text-amber-900">مرتبطة بمهمة: ${String(linked.title || "").replace(/[<>]/g, "")} • حالة المهمة منفصلة عن قراءة الرسالة</p>` : ''}
             <!--act:message:${m.id}:-->
             ${m.audioDataUrl ? `
@@ -2176,7 +2165,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
             <div class="pt-2 border-t border-slate-200/70 flex items-center justify-between gap-2 text-[10px]">
               <div class="text-sky-700 font-bold">
                 <span class="text-sky-500 font-black">✓✓</span>
-                قرأها: ${receipts.map(r => `${mEsc(r.userName)} (${r.time})`).join('، ') || 'بانتظار الاطلاع'}
+                قرأها: ${receipts.map(r => `${r.userName} (${r.time})`).join('، ') || 'بانتظار الاطلاع'}
               </div>
               ${!isReadByMe ? `
                 <button onclick="APP.confirmMessageReceipt('${m.id}')"
@@ -2257,7 +2246,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
             ${rows.map(e => `
               <div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm flex items-center justify-between gap-2">
                 <div>
-                  <div class="font-extrabold text-sm text-slate-900">${mEsc(e.title)}</div>
+                  <div class="font-extrabold text-sm text-slate-900">${e.title}</div>
                   <div class="text-[11px] text-emerald-700 font-bold mt-0.5">${ruleLabels[e.rule] || e.rule}</div>
                   <div class="text-[10px] text-slate-400 mt-0.5">${e.date} ${e.notes ? '• ' + e.notes : ''}</div>
                   <!--act:expense:${e.id}:-->
@@ -2304,8 +2293,8 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
                 <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
                   <div class="flex items-center justify-between">
                     <div>
-                      <span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 font-black text-xs">[${mEsc(p.code)}]</span>
-                      <span class="font-extrabold text-sm text-slate-900 mr-1">${mEsc(p.name)}</span>
+                      <span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 font-black text-xs">[${p.code}]</span>
+                      <span class="font-extrabold text-sm text-slate-900 mr-1">${p.name}</span>
                     </div>
                     <span class="text-xs font-bold text-slate-500">النسبة الثابتة: ${p.sharePercent}%</span>
                   </div>
@@ -2319,7 +2308,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
                   <div class="space-y-1 text-[11px] border-t border-b border-slate-100 py-2">
                     ${breakdown.map(b => `
                       <div class="flex justify-between text-slate-600">
-                        <span class="truncate ml-2">• ${mEsc(b.title)}</span>
+                        <span class="truncate ml-2">• ${b.title}</span>
                         <span class="font-bold text-slate-800 shrink-0">${b.share.toLocaleString()} ر.س</span>
                       </div>
                     `).join('')}
@@ -2434,7 +2423,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
                 <label class="block text-xs font-bold text-slate-700 mb-1">1. اختر نطاق الدراسة (المنحل الكامل أو خلية محددة):</label>
                 <select onchange="APP.aiSelectedHiveId=this.value; APP.aiSelectedPhotoIds=[]; APP.render()" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-extrabold">
                   <option value="all" ${targetHiveId==='all'?'selected':''}>🏡 دراسة شاملة للمنحل الكامل (${this.state.hives.length} خلايا)</option>
-                  ${this.state.hives.map(h => `<option value="${h.id}" ${targetHiveId===h.id?'selected':''}>🐝 خلية محددة: ${mEsc(h.code)} (${mEsc(h.site)} - ${(h.photos||[]).length} صور)</option>`).join('')}
+                  ${this.state.hives.map(h => `<option value="${h.id}" ${targetHiveId===h.id?'selected':''}>🐝 خلية محددة: ${h.code} (${h.site} - ${(h.photos||[]).length} صور)</option>`).join('')}
                 </select>
               </div>
 
@@ -2471,7 +2460,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
               ${selectedHive ? `
                 <div class="space-y-2 pt-2 border-t border-slate-100">
                   <div class="flex flex-wrap items-center justify-between gap-2">
-                    <label class="text-xs font-bold text-slate-700">3. تحديد صور معينة داخل الخلية ${mEsc(selectedHive.code)} (${(selectedHive.photos||[]).length} صور):</label>
+                    <label class="text-xs font-bold text-slate-700">3. تحديد صور معينة داخل الخلية ${selectedHive.code} (${(selectedHive.photos||[]).length} صور):</label>
                     <div class="flex gap-1.5">
                       <button onclick="APP.generateDemoPhotoForHive('${selectedHive.id}', false)" class="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold">
                         + توليد صورة برواز نحل للتجربة
@@ -2530,7 +2519,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
         box.classList.remove('hidden');
         box.innerHTML = `
           <div class="p-4 rounded-2xl bg-emerald-50 border-2 border-emerald-400 text-emerald-950 space-y-1.5 animate-fade-in">
-            <div class="font-black text-sm">✅ التحقق البصري الحقيقي (Gemini Vision): تم التأكد من وجود برواز نحل وشمع وحضنة حقيقية (${mEsc(h.code)})</div>
+            <div class="font-black text-sm">✅ التحقق البصري الحقيقي (Gemini Vision): تم التأكد من وجود برواز نحل وشمع وحضنة حقيقية (${h.code})</div>
             <p class="text-xs text-slate-800">• <b>تحليل البرواز:</b> ${this.hasHiveScore(h) ? `كثافة نحل (${this.shownCount(h.framesBees)} براويز)، حضنة (${this.shownCount(h.framesBrood)} براويز) وعسل (${this.shownCount(h.framesHoney)} براويز).` : 'لا توجد أرقام فحص لهذه الخلية بعد.'}</p>
             <p class="text-xs text-emerald-900">• <b>التوصية الميدانية:</b> الملكة (${this.shownText(h.queenOrigin)}) ${this.hasHiveScore(h) ? 'تُقيَّم من آخر فحص مسجل.' : 'لم يُسجل لها تقييم بعد.'}</p>
           </div>
@@ -2566,7 +2555,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
           ctx.strokeRect(15, 15, 370, 270);
           ctx.fillStyle = '#b45309';
           ctx.font = 'bold 20px Tajawal, sans-serif';
-          ctx.fillText(`برواز حضنة وعسل - خلية ${mEsc(h.code)}`, 65, 140);
+          ctx.fillText(`برواز حضنة وعسل - خلية ${h.code}`, 65, 140);
           ctx.fillText('🐝🐝🐝🐝🐝🐝', 120, 180);
         } else {
           ctx.fillStyle = '#cbd5e1';
@@ -2685,7 +2674,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
                     <span>المقبول: ${b.acceptedCount}</span>
                     <span>الملقحة: ${b.matedCount}</span>
                   </div>
-                  ${b.notes ? `<div class="text-[11px] text-slate-500">${mEsc(b.notes)}</div>` : ''}
+                  ${b.notes ? `<div class="text-[11px] text-slate-500">${b.notes}</div>` : ''}
                 </div>
               `).join('')}
             </div>
@@ -2697,7 +2686,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
                 return `
                   <div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm space-y-2">
                     <div class="flex items-center justify-between">
-                      <span class="font-black text-sm text-slate-900">🐝 خلية ${mEsc(h.code)} (${ped.strain || h.queenOrigin})</span>
+                      <span class="font-black text-sm text-slate-900">🐝 خلية ${h.code} (${ped.strain || h.queenOrigin})</span>
                       <button onclick="APP.openEditPedigreeModal('${h.id}')" class="text-[11px] font-bold text-amber-800 bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200">
                         ✏️ تعديل النسب
                       </button>
@@ -2797,7 +2786,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
           if (photos.length > 0 && apiKey) {
             try {
               const parts = [{
-                text: `أنت خبير تربية نحل محترف. افحص هذه الصور للخلية ${mEsc(h.code)}. أولاً تحقق بدقة: هل هذه الصور فعلاً لخلية نحل أو براويز شمع أو نحل أم لشيء آخر غير مرتبط بالنحل؟ إذا كانت لشيء آخر ابدأ ردك بعبارة: "🚨 تنبيه: هذه الصورة لا تبدو لخلية نحل أو شمع أو براويز". وإذا كانت صور نحل حقيقية، حلل كثافة النحل، الحضنة، العسل، والتطور الزمني بين الصور مع توصية عملية مختصرة.`
+                text: `أنت خبير تربية نحل محترف. افحص هذه الصور للخلية ${h.code}. أولاً تحقق بدقة: هل هذه الصور فعلاً لخلية نحل أو براويز شمع أو نحل أم لشيء آخر غير مرتبط بالنحل؟ إذا كانت لشيء آخر ابدأ ردك بعبارة: "🚨 تنبيه: هذه الصورة لا تبدو لخلية نحل أو شمع أو براويز". وإذا كانت صور نحل حقيقية، حلل كثافة النحل، الحضنة، العسل، والتطور الزمني بين الصور مع توصية عملية مختصرة.`
               }];
               photos.slice(0, 4).forEach(p => {
                 const base64 = (p.dataUrl || '').split(',')[1];
@@ -2814,7 +2803,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
           const tl = this.getTrafficLight(h);
           box.innerHTML = `
             <div class="p-3.5 rounded-xl bg-purple-50/70 border border-purple-200 space-y-1.5">
-              <div class="font-extrabold text-purple-950 text-sm">${tl.dot} التقرير التحليلي والتاريخي للخلية ${mEsc(h.code)} (${mEsc(h.site)})</div>
+              <div class="font-extrabold text-purple-950 text-sm">${tl.dot} التقرير التحليلي والتاريخي للخلية ${h.code} (${h.site})</div>
               <p>• <b>الحالة الحالية:</b> ${h.status !== 'active' ? 'صندوق فارغ' : this.hasHiveScore(h) ? `القوة ${h.score}% (${this.shownCount(h.framesBees)} نحل / ${this.shownCount(h.framesBrood)} حضنة / ${this.shownCount(h.framesHoney)} عسل)` : 'عامرة ولم تُفحص بعد، ولا توجد بيانات نحل أو حضنة أو عسل.'}.</p>
               <p>• <b>السلالة:</b> ${this.shownText(h.queenOrigin)} (${this.shownText(h.queenYear)}) • <b>آخر علاج فاروا:</b> ${h.lastVarroaTreatment || 'لم يسجل'}.</p>
               <p>• <b>السجل الزمني في الفترة المحددة:</b> ${(h.inspections || []).length} فحوصات مسجلة | ${photos.length} صور معتمدة.</p>
@@ -2851,7 +2840,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
                   const tl = this.getTrafficLight(h);
                   return `
                     <div class="p-2 rounded-lg bg-slate-50 border border-slate-100 flex items-center justify-between text-xs">
-                      <span class="font-bold">${tl.dot} ${mEsc(h.code)} (${mEsc(h.site)} • ${this.shownText(h.queenOrigin)})</span>
+                      <span class="font-bold">${tl.dot} ${h.code} (${h.site} • ${this.shownText(h.queenOrigin)})</span>
                       <span class="font-bold text-slate-700">${h.status!=='active' ? 'صندوق فارغ' : this.hasHiveScore(h) ? `قوة ${h.score}% • ${(h.inspections||[]).length} فحوصات` : 'لم تُفحص'}</span>
                     </div>
                   `;
@@ -2914,7 +2903,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
         const notes = document.getElementById('insNotes').value;
 
         try {
-          const prompt = `بصفتك خبير تربية نحل، قيّم الخلية ${mEsc(h.code)} (${h.type}) في موقع ${mEsc(h.site)}: براويز النحل=${bees}، الحضنة=${brood}، العسل=${honey}، حالة الملكة=${queenStatus}، علاج الفاروا=${varroa}، ملاحظات=${notes}. أعطني تقييماً دقيقاً وتوصية ميدانية عملية في 3 أسطر مختصرة.`;
+          const prompt = `بصفتك خبير تربية نحل، قيّم الخلية ${h.code} (${h.type}) في موقع ${h.site}: براويز النحل=${bees}، الحضنة=${brood}، العسل=${honey}، حالة الملكة=${queenStatus}، علاج الفاروا=${varroa}، ملاحظات=${notes}. أعطني تقييماً دقيقاً وتوصية ميدانية عملية في 3 أسطر مختصرة.`;
           const data = await this.callGeminiWithRetry({ contents: [{ parts: [{ text: prompt }] }] });
           const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text;
           if (reply) {
@@ -2955,9 +2944,9 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
               <h3 class="font-extrabold text-sm text-slate-900">👤 الحساب النشط حالياً (تبديل المستخدم)</h3>
               <div class="grid grid-cols-2 gap-2">
                 ${this.state.users.map(u => `
-                  <button onclick="APP.state.currentUserId='${u.id}'; APP.saveState(); APP.renderHeader(); APP.render(); APP.toast('تم التبديل إلى: ${mEsc(u.name)}');"
+                  <button onclick="APP.state.currentUserId='${u.id}'; APP.saveState(); APP.renderHeader(); APP.render(); APP.toast('تم التبديل إلى: ${u.name}');"
                     class="p-2.5 rounded-xl border text-xs font-bold text-right transition ${this.state.currentUserId===u.id ? 'bg-emerald-50 border-emerald-500 text-emerald-900' : 'bg-slate-50 border-slate-200 text-slate-700'}">
-                    <div>${mEsc(u.name)}</div>
+                    <div>${u.name}</div>
                     <div class="text-[10px] text-slate-500">${u.role==='admin' ? 'مدير النظام الكامل' : 'نطاق: ' + u.scopeType}</div>
                   </button>
                 `).join('')}
@@ -2971,7 +2960,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
                 ${this.state.users.filter(u => u.role !== 'admin').map(w => `
                   <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
                     <div class="min-w-0">
-                      <div class="font-extrabold text-xs text-slate-900">${mEsc(w.name)}</div>
+                      <div class="font-extrabold text-xs text-slate-900">${w.name}</div>
                       <div class="text-[11px] text-emerald-700 truncate">النطاق: ${w.scopeType} (${(w.scopeValues||[]).join(', ') || 'الكل'})</div>
                     </div>
                     <button onclick="APP.openWorkerScopeModal('${w.id}')" class="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-xs font-bold shrink-0">
@@ -3147,7 +3136,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
           <div class="bg-slate-900 text-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-4 space-y-3 animate-fade-in">
             <div class="flex items-center justify-between">
               <div>
-                <h3 class="font-extrabold text-sm">🖼️ عارض الصور الزمني - خلية ${mEsc(h.code)}</h3>
+                <h3 class="font-extrabold text-sm">🖼️ عارض الصور الزمني - خلية ${h.code}</h3>
                 <p class="text-[11px] text-emerald-300">صورة ${this.photoTimelineIndex + 1} من ${h.photos.length} • التاريخ: ${p.date}</p>
               </div>
               <button type="button" onclick="APP.forceCloseModal()" class="w-8 h-8 rounded-full bg-white/15 font-bold">✕</button>
@@ -3192,7 +3181,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
               <div>
                 <label class="font-bold text-slate-600">الخلية الأم المتبرعة:</label>
                 <select id="gbMother" class="w-full mt-1 border border-slate-300 rounded-xl p-2 font-bold">
-                  ${this.state.hives.filter(h => h.status === 'active').map(h => `<option value="${mEsc(h.code)}">${mEsc(h.code)} (${h.queenOrigin})</option>`).join('')}
+                  ${this.state.hives.filter(h => h.status === 'active').map(h => `<option value="${h.code}">${h.code} (${h.queenOrigin})</option>`).join('')}
                 </select>
               </div>
               <div>
@@ -3274,7 +3263,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
                 ${accessible.map(h => `
                   <label class="flex items-center gap-1.5 p-2 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">
                     <input type="checkbox" name="relocHiveCb" value="${h.id}" class="accent-teal-700" />
-                    <span>${mEsc(h.code)}</span>
+                    <span>${h.code}</span>
                   </label>
                 `).join('')}
               </div>
@@ -3330,13 +3319,13 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
         const otherHives = this.state.hives.filter(x => x.id !== h1.id);
         const modal = document.getElementById('modalContainer');
 
-        NAV_GUARD.watchForm(`دعم / سحب براويز (${mEsc(h1.code)})`, () => APP.executeBoostWithdraw(h1.id));
+        NAV_GUARD.watchForm(`دعم / سحب براويز (${h1.code})`, () => APP.executeBoostWithdraw(h1.id));
         NAV_GUARD.pushHistoryState('modal_boost_withdraw');
 
         modal.innerHTML = `
           <div data-guard-form="true" class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-3 animate-fade-in max-h-[92dvh] overflow-y-auto overscroll-contain">
             <div class="flex items-center justify-between">
-              <h3 class="font-extrabold text-base text-amber-950">🔄 دعم وسحب براويز (${mEsc(h1.code)})</h3>
+              <h3 class="font-extrabold text-base text-amber-950">🔄 دعم وسحب براويز (${h1.code})</h3>
               <button type="button" onclick="APP.closeModal()" class="w-8 h-8 rounded-full bg-slate-100 font-bold">✕</button>
             </div>
 
@@ -3344,15 +3333,15 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
               <div>
                 <label class="font-bold text-slate-700">نوع العملية:</label>
                 <select id="bwDirection" class="w-full mt-1 border border-slate-300 rounded-xl p-2.5 font-bold">
-                  <option value="boost">📥 دعم الخلية ${mEsc(h1.code)} (أخذ برواز من خلية أخرى قوية)</option>
-                  <option value="withdraw">📤 سحب من الخلية ${mEsc(h1.code)} (منح برواز لخلية أخرى ضعيفة)</option>
+                  <option value="boost">📥 دعم الخلية ${h1.code} (أخذ برواز من خلية أخرى قوية)</option>
+                  <option value="withdraw">📤 سحب من الخلية ${h1.code} (منح برواز لخلية أخرى ضعيفة)</option>
                 </select>
               </div>
 
               <div>
                 <label class="font-bold text-slate-700">الخلية الطرف الثاني (المانحة / المستفيدة):</label>
                 <select id="bwOtherHive" class="w-full mt-1 border border-slate-300 rounded-xl p-2.5 font-bold">
-                  ${otherHives.map(oh => `<option value="${oh.id}">${mEsc(oh.code)} (${mEsc(oh.site)} - ${this.hasHiveScore(oh) ? 'قوة ' + oh.score + '%' : 'لم تُفحص'})</option>`).join('')}
+                  ${otherHives.map(oh => `<option value="${oh.id}">${oh.code} (${oh.site} - ${this.hasHiveScore(oh) ? 'قوة ' + oh.score + '%' : 'لم تُفحص'})</option>`).join('')}
                 </select>
               </div>
 
@@ -3421,7 +3410,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
         if (this.hasHiveScore(donor)) donor.score = Math.max(40, Number(donor.score) - (count * 4));
 
         const today = new Date().toISOString().slice(0, 10);
-        const summary = `نقل ${count} ${typeLabel} من ${mEsc(donor.code)} إلى ${mEsc(receiver.code)}`;
+        const summary = `نقل ${count} ${typeLabel} من ${donor.code} إلى ${receiver.code}`;
 
         this.state.frameTransfersLog = this.state.frameTransfersLog || [];
         this.state.frameTransfersLog.unshift({
@@ -3452,13 +3441,13 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
         const ped = h.pedigree || {};
         const modal = document.getElementById('modalContainer');
 
-        NAV_GUARD.watchForm(`تحديث نسب الملكة (${mEsc(h.code)})`, () => APP.savePedigree(h.id));
+        NAV_GUARD.watchForm(`تحديث نسب الملكة (${h.code})`, () => APP.savePedigree(h.id));
         NAV_GUARD.pushHistoryState('modal_pedigree');
 
         modal.innerHTML = `
           <div data-guard-form="true" class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-3 animate-fade-in max-h-[92dvh] overflow-y-auto overscroll-contain">
             <div class="flex items-center justify-between">
-              <h3 class="font-extrabold text-base text-amber-950">👑 شجرة النسب الوراثي للملكة (${mEsc(h.code)})</h3>
+              <h3 class="font-extrabold text-base text-amber-950">👑 شجرة النسب الوراثي للملكة (${h.code})</h3>
               <button type="button" onclick="APP.closeModal()" class="w-8 h-8 rounded-full bg-slate-100 font-bold">✕</button>
             </div>
             <div class="grid grid-cols-2 gap-2 text-xs">
@@ -3542,7 +3531,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
               </select>
               <select id="msgTo" class="border border-slate-300 rounded-xl p-2.5 font-bold">
                 <option value="الجميع">إلى: الجميع</option>
-                ${this.state.users.map(u => `<option value="${mEsc(u.name)}">إلى: ${mEsc(u.name)}</option>`).join('')}
+                ${this.state.users.map(u => `<option value="${u.name}">إلى: ${u.name}</option>`).join('')}
               </select>
             </div>
 
@@ -3838,7 +3827,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
           return `
             <button type="button" onclick="APP.forceCloseModal(); APP.pushView({ name: 'hive_detail', hiveId: '${h.id}' })"
               class="w-full p-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 flex items-center justify-between text-xs font-bold">
-              <span>${tl.dot} خلية ${mEsc(h.code)} (${mEsc(h.site)} • ${h.stand})</span>
+              <span>${tl.dot} خلية ${h.code} (${h.site} • ${h.stand})</span>
               <span class="text-emerald-800">فتح الخلية ←</span>
             </button>
           `;
@@ -3865,7 +3854,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
             <input id="taskTitle" type="text" placeholder="عنوان المهمة (مثل: علاج الأوكساليك والزيوت العطرية)" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold" />
             <div class="grid grid-cols-2 gap-2">
               <select id="taskAssignee" class="border border-slate-300 rounded-xl p-2.5 text-xs font-bold">
-                ${this.state.users.map(u => `<option value="${u.id}">${mEsc(u.name)}</option>`).join('')}
+                ${this.state.users.map(u => `<option value="${u.id}">${u.name}</option>`).join('')}
               </select>
               <input id="taskDueDate" type="date" value="${new Date().toISOString().slice(0,10)}" class="border border-slate-300 rounded-xl p-2.5 text-xs font-bold" />
             </div>
@@ -3883,8 +3872,8 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
               <div class="grid grid-cols-3 gap-1.5 max-h-40 overflow-y-auto p-1">
                 ${accessible.map(h => `
                   <label class="flex items-center gap-1.5 p-2 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer hover:bg-slate-50">
-                    <input type="checkbox" name="taskHiveCb" data-site="${mEsc(h.site)}" value="${h.id}" class="accent-emerald-700" />
-                    <span>${mEsc(h.code)}</span>
+                    <input type="checkbox" name="taskHiveCb" data-site="${h.site}" value="${h.id}" class="accent-emerald-700" />
+                    <span>${h.code}</span>
                   </label>
                 `).join('')}
               </div>
@@ -3990,7 +3979,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
               <button type="button" onclick="APP.closeModal()" class="w-8 h-8 rounded-full bg-slate-100 font-bold">✕</button>
             </div>
             <select id="payPartner" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold">
-              ${this.state.partners.map(p => `<option value="${mEsc(p.code)}">[${mEsc(p.code)}] ${mEsc(p.name)}</option>`).join('')}
+              ${this.state.partners.map(p => `<option value="${p.code}">[${p.code}] ${p.name}</option>`).join('')}
             </select>
             <input id="payAmount" type="number" placeholder="المبلغ المسدد (ر.س)" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold" />
             <select id="payMethod" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold">
@@ -4055,7 +4044,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
             </div>
             <div class="grid grid-cols-2 gap-2">
               <select id="newHivePartner" class="border border-slate-300 rounded-xl p-2.5 text-xs font-bold">
-                ${this.state.partners.map(p => `<option value="${mEsc(p.code)}">[${mEsc(p.code)}] ${mEsc(p.name)}</option>`).join('')}
+                ${this.state.partners.map(p => `<option value="${p.code}">[${p.code}] ${p.name}</option>`).join('')}
               </select>
               <input id="newHiveNum" type="text" placeholder="رقم الخلية (مثل 424)" class="border border-slate-300 rounded-xl p-2.5 text-xs font-bold" />
             </div>
@@ -4138,13 +4127,13 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
         if (!w) return;
         const modal = document.getElementById('modalContainer');
 
-        NAV_GUARD.watchForm(`تخصيص نطاق العامل ${mEsc(w.name)}`, () => APP.saveWorkerScope(w.id));
+        NAV_GUARD.watchForm(`تخصيص نطاق العامل ${w.name}`, () => APP.saveWorkerScope(w.id));
         NAV_GUARD.pushHistoryState('modal_worker_scope');
 
         modal.innerHTML = `
           <div data-guard-form="true" class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-3 animate-fade-in max-h-[90vh] overflow-y-auto">
             <div class="flex items-center justify-between">
-              <h3 class="font-extrabold text-base">👷 نطاق صلاحيات: ${mEsc(w.name)}</h3>
+              <h3 class="font-extrabold text-base">👷 نطاق صلاحيات: ${w.name}</h3>
               <button type="button" onclick="APP.closeModal()" class="w-8 h-8 rounded-full bg-slate-100 font-bold">✕</button>
             </div>
             <select id="workerScopeType" onchange="APP.renderScopeChoices('${w.id}', this.value)" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold">
@@ -4182,7 +4171,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
           box.innerHTML = `<div class="grid grid-cols-3 gap-1.5">${this.state.hives.map(h => `
             <label class="flex items-center gap-1.5 p-2 rounded-lg border border-slate-200 text-xs font-bold">
               <input type="checkbox" name="scopeValCb" value="${h.id}" ${(w.scopeValues||[]).includes(h.id)?'checked':''} />
-              <span>${mEsc(h.code)}</span>
+              <span>${h.code}</span>
             </label>
           `).join('')}</div>`;
         }
@@ -4523,7 +4512,7 @@ if (typeof window !== "undefined") window.mEsc = mEsc;
           return;
         }
         window.__murabbiDidBoot = true;
-        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=v45').catch(() => {});
+        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=' + 'v45').catch(() => {});
         APP.init();
         window.dispatchEvent(new Event('murabbi:app-ready'));
       } catch (err) {

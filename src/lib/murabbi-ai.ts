@@ -1,5 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
-import { checkToken, cleanToken } from "./murabbi-guard";
+import { murabbiSession } from "@/lib/murabbi-guard";
 
 type AiImage = { mime: string; data: string };
 type AiRequest = {
@@ -9,7 +9,6 @@ type AiRequest = {
   model: string;
   prompt: string;
   images: AiImage[];
-  token: string;
 };
 
 type AiResult = {
@@ -31,7 +30,6 @@ function asRequest(input: unknown): AiRequest {
     apiKey: String(raw.apiKey || "").trim().slice(0, 500),
     model: String(raw.model || "").trim().slice(0, 120),
     prompt: String(raw.prompt || "").slice(0, 4000),
-    token: cleanToken(raw.token),
     images: images
       .map((item) => {
         const img = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
@@ -101,8 +99,6 @@ function withinRateLimit(): boolean {
 }
 
 async function complete(req: AiRequest): Promise<AiResult> {
-  const gate = checkToken(req.token);
-  if (gate !== "ok") return { ok: false, error: gate };
   if (!withinRateLimit()) return { ok: false, error: "rate_limit" };
   const builtinKey = process.env.XAI_API_KEY || "";
   const provider = req.provider === "builtin" ? "xai" : req.provider;
@@ -123,8 +119,8 @@ async function complete(req: AiRequest): Promise<AiResult> {
       const parts: Record<string, unknown>[] = [{ text: userText }];
       req.images.forEach((img) => parts.push({ inline_data: { mime_type: img.mime, data: img.data } }));
       const result = await postJson(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        { "Content-Type": "application/json" },
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+        { "Content-Type": "application/json", "x-goog-api-key": apiKey },
         { contents: [{ parts }], generationConfig: { maxOutputTokens: maxTokens } },
       );
       if (!result.ok) {
@@ -180,11 +176,16 @@ async function complete(req: AiRequest): Promise<AiResult> {
       return { ok: true, text, en: translated.en, am: translated.am };
     }
     return text ? { ok: true, text } : { ok: false, error: "empty_reply" };
-  } catch {
+  } catch (error) {
+    console.error("[murabbi-ai]", error);
     return { ok: false, error: "unreachable" };
   }
 }
 
 export const murabbiAiComplete = createServerFn({ method: "POST" })
+  .middleware([murabbiSession])
   .validator((input: unknown) => asRequest(input))
-  .handler(async ({ data }): Promise<AiResult> => complete(data));
+  .handler(async ({ data, context }): Promise<AiResult> => {
+    if (!context.userId) return { ok: false, error: "unauthorized" };
+    return complete(data);
+  });

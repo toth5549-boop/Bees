@@ -20,41 +20,6 @@ import { murabbiCloud } from "@/lib/murabbi-cloud";
 import { murabbiLookupLanguage } from "@/lib/language-lookup";
 
 const FIELD_BUILD = "v45";
-const TOKEN_KEY = "murabbi_api_token";
-let promptedThisSession = false;
-
-function readToken(): string {
-  try {
-    return (window.localStorage.getItem(TOKEN_KEY) || "").trim();
-  } catch {
-    return "";
-  }
-}
-
-function storeToken(value: string) {
-  try {
-    window.localStorage.setItem(TOKEN_KEY, value.trim());
-  } catch {
-    /* التخزين غير متاح: يُطلب الرمز من جديد في الجلسة التالية */
-  }
-}
-
-type GuardedResult = { error?: string } | null | undefined;
-
-async function callGuarded<T extends GuardedResult>(run: (payload: Record<string, unknown>) => Promise<T>, payload: unknown): Promise<T> {
-  const base = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
-  let result = await run({ ...base, token: readToken() });
-  if (result && result.error === "unauthorized" && !promptedThisSession && typeof window.prompt === "function") {
-    promptedThisSession = true;
-    const entered = window.prompt("رمز الاتصال بالخادم (يعطيه لك مدير المنحل):", "");
-    if (entered && entered.trim()) {
-      storeToken(entered);
-      result = await run({ ...base, token: readToken() });
-    }
-  }
-  return result;
-}
-
 const SOURCES = [
   engineSource,
   domainSource,
@@ -92,8 +57,8 @@ function Home() {
       murabbiCloud?: (payload: unknown) => Promise<unknown>;
       murabbiLookupLanguage?: (payload: unknown) => Promise<unknown>;
     };
-    win.murabbiAskAi = (payload) => callGuarded((body) => murabbiAiComplete({ data: body as never }), payload);
-    win.murabbiCloud = (payload) => callGuarded((body) => murabbiCloud({ data: body as never }), payload);
+    win.murabbiAskAi = (payload) => murabbiAiComplete({ data: payload as never });
+    win.murabbiCloud = (payload) => murabbiCloud({ data: payload as never });
     win.murabbiLookupLanguage = (payload) => murabbiLookupLanguage({ data: payload as never });
     if (win.__murabbiScriptsReady) {
       win.bootMurabbi?.();

@@ -250,9 +250,9 @@
     if (!document.getElementById("hintStyle")) {
       const style = document.createElement("style");
       style.id = "hintStyle";
-      style.textContent = ".hide-hints .app-hint{display:none!important}";
       document.head.appendChild(style);
     }
+    document.getElementById("hintStyle").textContent = ".hide-hints .app-hint,.hide-hints .hint-mark{display:none!important}.hint-mark{display:inline-flex;align-items:center;justify-content:center;width:1.1rem;height:1.1rem;margin-inline-start:.35rem;border-radius:999px;background:#d97706;color:#fff;font-size:11px;font-weight:900;line-height:1;vertical-align:middle}.app-hint.hint-pop{display:none}.app-hint.hint-pop.hint-open{display:block}";
     if (!document.documentElement.dataset.hintWatch && document.getElementById("appMain")) {
       document.documentElement.dataset.hintWatch = "1";
       const run = () => {
@@ -530,6 +530,42 @@
       if (text.length < 16 || text.length > 320) return;
       if (!hintRe.test(text)) return;
       node.classList.add("app-hint");
+    });
+    if (typeof this.placeHintMarks === "function") this.placeHintMarks();
+  };
+
+  APP.placeHintMarks = function () {
+    const scope = document.getElementById("appMain");
+    if (!scope) return;
+    scope.querySelectorAll(".app-hint").forEach((hint) => {
+      if (hint.dataset.hintBound === "1") return;
+      const text = (hint.textContent || "").replace(/\s+/g, " ").trim();
+      if (!text) return;
+      hint.dataset.hintBound = "1";
+      hint.classList.add("hint-pop");
+      let anchor = hint.previousElementSibling;
+      if (anchor && anchor.classList.contains("app-hint")) anchor = anchor.previousElementSibling;
+      if (anchor && anchor.querySelector && !anchor.matches("h1,h2,h3,h4")) {
+        const inner = anchor.querySelector("h1,h2,h3,h4");
+        if (inner) anchor = inner;
+      }
+      if (!anchor || anchor.classList.contains("app-hint")) {
+        const parent = hint.parentElement;
+        anchor = parent ? parent.querySelector("h1,h2,h3,h4") : null;
+      }
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "hint-mark";
+      btn.textContent = "!";
+      btn.title = text;
+      btn.setAttribute("aria-label", "توضيح");
+      btn.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        hint.classList.toggle("hint-open");
+      });
+      if (anchor && anchor !== hint && !anchor.querySelector(".hint-mark")) anchor.appendChild(btn);
+      else if (hint.parentElement) hint.parentElement.insertBefore(btn, hint);
     });
   };
 

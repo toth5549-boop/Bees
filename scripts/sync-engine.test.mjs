@@ -169,3 +169,21 @@ test("a photo with bytes is uploaded and a cloud photo is downloaded", () => {
   assert.equal(sync.photoNeedsDownload({ cloud: true, mediaId: "media_1" }), true);
   assert.equal(sync.photoNeedsDownload({ cloud: true, mediaId: "media_1", dataUrl: "data:image/webp;base64,aaa" }), false);
 });
+
+test("a deleted expense, inspection, or photo does not come back", () => {
+  const phoneA = {
+    hives: [{ id: "h1", inspections: [{ id: "i1", notes: "باقي" }], photos: [] }],
+    expenses: [{ id: "e1", amount: 10 }],
+    settings: { deletedRecords: ["expenses:e2", "inspection:h1:i2", "photo:h1:p1"] },
+  };
+  const phoneB = {
+    hives: [{ id: "h1", inspections: [{ id: "i1" }, { id: "i2", notes: "رجع" }], photos: [{ id: "p1" }] }],
+    expenses: [{ id: "e1", amount: 10 }, { id: "e2", amount: 5 }],
+  };
+  const merged = sync.mergeApiary(phoneA, phoneB, { "id:e2": 50, "id:i2": 50, "id:p1": 50 });
+  assert.deepEqual(merged.expenses.map((item) => item.id), ["e1"]);
+  const hive = merged.hives.find((item) => item.id === "h1");
+  assert.deepEqual(hive.inspections.map((item) => item.id), ["i1"]);
+  assert.equal(hive.photos.length, 0);
+  assert.equal(merged.expenses[0].amount, 10);
+});

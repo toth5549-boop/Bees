@@ -1,6 +1,6 @@
 import { createHash, createHmac } from "node:crypto";
 import { createServerFn } from "@tanstack/react-start";
-import { checkToken, cleanToken } from "./murabbi-guard";
+import { murabbiSession } from "@/lib/murabbi-guard";
 
 type CloudOp = {
   action: "pull" | "push" | "putMedia" | "getMedia";
@@ -8,7 +8,7 @@ type CloudOp = {
   times?: Record<string, number>;
   id?: string;
   dataUrl?: string;
-  token?: string;
+  error?: string;
 };
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
@@ -20,6 +20,7 @@ type CloudResult = {
   times?: Record<string, number>;
   dataUrl?: string;
   error?: string;
+  serverNow?: number;
 };
 
 function asState(value: Record<string, unknown> | undefined): { [key: string]: JsonValue } | undefined {
@@ -135,6 +136,7 @@ function mergeList(left: unknown, right: unknown, times: Record<string, number>)
     const prev = map.get(key);
     if (!prev || when >= (score.get(key) || 0)) {
       const next = { ...(prev || {}), ...row };
+      if ((prev && prev.deletedAt) || row.deletedAt) next.deletedAt = (prev && prev.deletedAt) || row.deletedAt;
       if (prev && (prev.role || row.role || prev.loginName || row.loginName || prev.access || row.access)) {
         const mergedUser = mergeUserRecords(prev, row);
         Object.assign(next, mergedUser);
@@ -145,11 +147,69 @@ function mergeList(left: unknown, right: unknown, times: Record<string, number>)
       map.set(key, next);
       score.set(key, Math.max(when, score.get(key) || 0));
     } else if (prev) {
+      if (row.deletedAt) prev.deletedAt = row.deletedAt;
       if (Array.isArray(prev.inspections) || Array.isArray(row.inspections)) prev.inspections = mergeList(prev.inspections, row.inspections, times);
       if (Array.isArray(prev.photos) || Array.isArray(row.photos)) prev.photos = mergeList(prev.photos, row.photos, times);
     }
   });
   return [...map.values()];
+}
+
+function unionIds(left: unknown, right: unknown): string[] {
+  return Array.from(new Set([...(Array.isArray(left) ? left : []), ...(Array.isArray(right) ? right : [])].map(String).filter(Boolean)));
+}
+
+function tombKey(list: string, id: unknown, parentId?: unknown): string {
+  const own = String(id || "");
+  if (!own) return "";
+  return parentId ? `${list}:${String(parentId)}:${own}` : `${list}:${own}`;
+}
+
+function harvestDeleted(state: Record<string, unknown>, tomb: string[]) {
+  const add = (key: string) => {
+    if (key && !tomb.includes(key)) tomb.push(key);
+  };
+  LISTS.forEach((name) => {
+    const rows = Array.isArray(state[name]) ? (state[name] as Record<string, unknown>[]) : [];
+    rows.forEach((item) => {
+      if (item && item.deletedAt) add(tombKey(name, item.id));
+    });
+  });
+  const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
+  hives.forEach((hive) => {
+    if (!hive) return;
+    ([["inspections", "inspection"], ["photos", "photo"], ["transfers", "transfer"]] as const).forEach(([bucket, list]) => {
+      const rows = Array.isArray(hive[bucket]) ? (hive[bucket] as Record<string, unknown>[]) : [];
+      rows.forEach((item) => {
+        if (item && item.deletedAt) add(tombKey(list, item.id, hive.id));
+      });
+    });
+  });
+}
+
+function applyTombstones(state: Record<string, unknown>, tomb: string[], deletedHiveIds: string[]) {
+  const gone = new Set(tomb);
+  const hivesGone = new Set(deletedHiveIds);
+  LISTS.forEach((name) => {
+    if (!Array.isArray(state[name])) return;
+    state[name] = (state[name] as Record<string, unknown>[]).filter((item) => {
+      if (!item || item.deletedAt) return false;
+      if (name === "hives" && hivesGone.has(String(item.id || ""))) return false;
+      const key = tombKey(name, item.id);
+      return !key || !gone.has(key);
+    });
+  });
+  const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
+  hives.forEach((hive) => {
+    ([["inspections", "inspection"], ["photos", "photo"], ["transfers", "transfer"]] as const).forEach(([bucket, list]) => {
+      if (!Array.isArray(hive[bucket])) return;
+      hive[bucket] = (hive[bucket] as Record<string, unknown>[]).filter((item) => {
+        if (!item || item.deletedAt) return false;
+        const key = tombKey(list, item.id, hive.id);
+        return !key || !gone.has(key);
+      });
+    });
+  });
 }
 
 export function mergeApiary(local: Record<string, unknown>, remote: Record<string, unknown>, times: Record<string, number>) {
@@ -159,8 +219,10 @@ export function mergeApiary(local: Record<string, unknown>, remote: Record<strin
   });
   const localSettings = (local.settings && typeof local.settings === "object" ? local.settings : {}) as Record<string, unknown>;
   const remoteSettings = (remote.settings && typeof remote.settings === "object" ? remote.settings : {}) as Record<string, unknown>;
-  const deletedUserIds = Array.from(new Set([...(Array.isArray(remoteSettings.deletedUserIds) ? remoteSettings.deletedUserIds : []), ...(Array.isArray(localSettings.deletedUserIds) ? localSettings.deletedUserIds : [])].map(String)));
-  const deletedHiveIds = Array.from(new Set([...(Array.isArray(remoteSettings.deletedHiveIds) ? remoteSettings.deletedHiveIds : []), ...(Array.isArray(localSettings.deletedHiveIds) ? localSettings.deletedHiveIds : [])].map(String)));
+  const deletedUserIds = unionIds(remoteSettings.deletedUserIds, localSettings.deletedUserIds);
+  const deletedHiveIds = unionIds(remoteSettings.deletedHiveIds, localSettings.deletedHiveIds);
+  const deletedRecords = unionIds(remoteSettings.deletedRecords, localSettings.deletedRecords);
+  harvestDeleted(out, deletedRecords);
   out.settings = {
     ...remoteSettings,
     ...localSettings,
@@ -168,11 +230,9 @@ export function mergeApiary(local: Record<string, unknown>, remote: Record<strin
     purgedDemoV1: localSettings.purgedDemoV1 === true || remoteSettings.purgedDemoV1 === true,
     deletedUserIds,
     deletedHiveIds,
+    deletedRecords,
   };
-  if (deletedHiveIds.length) {
-    const gone = new Set(deletedHiveIds);
-    out.hives = (Array.isArray(out.hives) ? out.hives : []).filter((hive) => hive && typeof hive === "object" && !gone.has(String((hive as { id?: string }).id || "")));
-  }
+  applyTombstones(out, deletedRecords, deletedHiveIds);
   out.users = stabilizeUsers(out.users, out.settings as Record<string, unknown>);
   return out;
 }
@@ -185,7 +245,12 @@ function hmac(key: Buffer | string, value: string) {
   return createHmac("sha256", key).update(value).digest();
 }
 
-async function r2(method: "GET" | "PUT", key: string, body?: string): Promise<{ status: number; text: string }> {
+const MEDIA_LIMIT = 12_000_000;
+
+type R2Reply = { status: number; text: string; etag: string };
+type R2Match = { ifMatch?: string; ifNoneMatch?: string };
+
+async function r2(method: "GET" | "PUT", key: string, body?: string, match?: R2Match): Promise<R2Reply> {
   const access = env("R2_ACCESS_KEY_ID");
   const secret = env("R2_SECRET_ACCESS_KEY");
   const bucket = env("R2_BUCKET_NAME");
@@ -196,38 +261,71 @@ async function r2(method: "GET" | "PUT", key: string, body?: string): Promise<{ 
   const payload = body || "";
   const payloadHash = sha256(payload);
   const canonicalUri = "/" + [bucket, ...key.split("/")].map((part) => encodeURIComponent(part)).join("/");
-  const canonicalHeaders = `host:${host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${amzdate}\n`;
-  const signedHeaders = "host;x-amz-content-sha256;x-amz-date";
+  const signed: Record<string, string> = {
+    host,
+    "x-amz-content-sha256": payloadHash,
+    "x-amz-date": amzdate,
+  };
+  if (match?.ifMatch) signed["if-match"] = match.ifMatch.trim();
+  if (match?.ifNoneMatch) signed["if-none-match"] = match.ifNoneMatch.trim();
+  const names = Object.keys(signed).sort();
+  const canonicalHeaders = names.map((name) => `${name}:${signed[name]}\n`).join("");
+  const signedHeaders = names.join(";");
   const canonicalRequest = [method, canonicalUri, "", canonicalHeaders, signedHeaders, payloadHash].join("\n");
   const scope = `${datestamp}/auto/s3/aws4_request`;
   const stringToSign = ["AWS4-HMAC-SHA256", amzdate, scope, sha256(canonicalRequest)].join("\n");
   const signing = hmac(hmac(hmac(hmac("AWS4" + secret, datestamp), "auto"), "s3"), "aws4_request");
   const signature = createHmac("sha256", signing).update(stringToSign).digest("hex");
+  const headers: Record<string, string> = {
+    authorization: `AWS4-HMAC-SHA256 Credential=${access}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
+    "x-amz-date": amzdate,
+    "x-amz-content-sha256": payloadHash,
+    "content-type": "application/json",
+  };
+  if (match?.ifMatch) headers["if-match"] = match.ifMatch.trim();
+  if (match?.ifNoneMatch) headers["if-none-match"] = match.ifNoneMatch.trim();
   const response = await fetch(endpoint + canonicalUri, {
     method,
-    headers: {
-      authorization: `AWS4-HMAC-SHA256 Credential=${access}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
-      "x-amz-date": amzdate,
-      "x-amz-content-sha256": payloadHash,
-      "content-type": "application/json",
-    },
+    headers,
     body: method === "PUT" ? payload : undefined,
   });
-  return { status: response.status, text: await response.text() };
+  return { status: response.status, text: await response.text(), etag: response.headers.get("etag") || "" };
 }
 
-async function readCloud(): Promise<{ state: Record<string, unknown>; times: Record<string, number> }> {
+async function readCloud(): Promise<{ state: Record<string, unknown>; times: Record<string, number>; etag: string }> {
   const result = await r2("GET", "sync/apiary.json");
-  if (result.status === 404) return { state: {}, times: {} };
+  if (result.status === 404) return { state: {}, times: {}, etag: "" };
   if (result.status >= 300) throw new Error("r2_" + result.status);
   const parsed = JSON.parse(result.text || "{}") as { state?: Record<string, unknown>; times?: Record<string, number> };
-  return { state: parsed.state || {}, times: parsed.times || {} };
+  return { state: parsed.state || {}, times: parsed.times || {}, etag: result.etag };
 }
 
-async function writeCloud(state: Record<string, unknown>, times: Record<string, number>) {
-  const body = JSON.stringify({ state, times, savedAt: new Date().toISOString() });
-  const result = await r2("PUT", "sync/apiary.json", body);
-  if (result.status >= 300) throw new Error("r2_" + result.status);
+function withServerClock(remoteTimes: Record<string, number>, clientTimes: Record<string, number>, serverNow: number): Record<string, number> {
+  const out: Record<string, number> = { ...remoteTimes };
+  Object.entries(clientTimes).forEach(([key, raw]) => {
+    if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) return;
+    const remoteAt = remoteTimes[key] || 0;
+    const clamped = Math.min(raw, serverNow);
+    if (clamped >= remoteAt) out[key] = serverNow;
+  });
+  return out;
+}
+
+async function pushMerged(op: CloudOp, serverNow: number): Promise<CloudResult> {
+  let current = await readCloud();
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const times = withServerClock(current.times, op.times || {}, serverNow);
+    const merged = mergeApiary(op.state || {}, current.state, times);
+    const body = JSON.stringify({ state: merged, times, savedAt: new Date(serverNow).toISOString() });
+    const wrote = await r2("PUT", "sync/apiary.json", body, current.etag ? { ifMatch: current.etag } : { ifNoneMatch: "*" });
+    if (wrote.status === 412 || wrote.status === 409) {
+      current = await readCloud();
+      continue;
+    }
+    if (wrote.status >= 300) throw new Error("r2_" + wrote.status);
+    return { ok: true, configured: true, state: asState(merged), times, serverNow };
+  }
+  return { ok: false, configured: true, error: "conflict", serverNow };
 }
 
 function mediaId(value: string | undefined): string {
@@ -244,52 +342,55 @@ function asOp(input: unknown): CloudOp {
     });
   }
   const action = raw.action === "push" || raw.action === "putMedia" || raw.action === "getMedia" ? raw.action : "pull";
-  const dataUrl = typeof raw.dataUrl === "string" && (raw.dataUrl.startsWith("data:image/") || raw.dataUrl.startsWith("data:audio/")) ? raw.dataUrl.slice(0, 12_000_000) : "";
+  let dataUrl = "";
+  let error = "";
+  if (typeof raw.dataUrl === "string" && raw.dataUrl) {
+    const allowed = raw.dataUrl.startsWith("data:image/") || raw.dataUrl.startsWith("data:audio/");
+    if (!allowed) error = "bad_media";
+    else if (raw.dataUrl.length > MEDIA_LIMIT) error = "media_too_large";
+    else dataUrl = raw.dataUrl;
+  }
   return {
     action,
     state: raw.state && typeof raw.state === "object" ? (raw.state as Record<string, unknown>) : undefined,
     times,
     id: mediaId(typeof raw.id === "string" ? raw.id : ""),
     dataUrl,
-    token: cleanToken(raw.token),
+    error,
   };
 }
 
 async function run(op: CloudOp): Promise<CloudResult> {
-  const gate = checkToken(op.token);
-  if (gate !== "ok") return { ok: false, configured: configured(), error: gate };
-  if (!configured()) return { ok: false, configured: false, error: "missing_r2" };
+  const serverNow = Date.now();
+  if (op.error) return { ok: false, configured: configured(), error: op.error, serverNow };
+  if (!configured()) return { ok: false, configured: false, error: "missing_r2", serverNow };
   try {
     if (op.action === "putMedia") {
-      if (!op.id || !op.dataUrl) return { ok: false, configured: true, error: "bad_media" };
+      if (!op.id || !op.dataUrl) return { ok: false, configured: true, error: "bad_media", serverNow };
       const saved = await r2("PUT", "media/" + op.id, op.dataUrl);
-      if (saved.status >= 300) return { ok: false, configured: true, error: "r2_" + saved.status };
-      return { ok: true, configured: true };
+      if (saved.status >= 300) return { ok: false, configured: true, error: "r2_" + saved.status, serverNow };
+      return { ok: true, configured: true, serverNow };
     }
     if (op.action === "getMedia") {
-      if (!op.id) return { ok: false, configured: true, error: "bad_media" };
+      if (!op.id) return { ok: false, configured: true, error: "bad_media", serverNow };
       const loaded = await r2("GET", "media/" + op.id);
-      if (loaded.status === 404) return { ok: false, configured: true, error: "missing" };
-      if (loaded.status >= 300 || !(loaded.text.startsWith("data:image/") || loaded.text.startsWith("data:audio/"))) return { ok: false, configured: true, error: "r2_" + loaded.status };
-      return { ok: true, configured: true, dataUrl: loaded.text };
+      if (loaded.status === 404) return { ok: false, configured: true, error: "missing", serverNow };
+      if (loaded.status >= 300 || !(loaded.text.startsWith("data:image/") || loaded.text.startsWith("data:audio/"))) return { ok: false, configured: true, error: "r2_" + loaded.status, serverNow };
+      return { ok: true, configured: true, dataUrl: loaded.text, serverNow };
     }
     const current = await readCloud();
-    if (op.action === "pull" || !op.state) return { ok: true, configured: true, state: asState(current.state), times: current.times };
-    const times = { ...current.times, ...op.times };
-    const merged = mergeApiary(op.state, current.state, times);
-    await writeCloud(merged, times);
-    const again = await readCloud();
-    if (JSON.stringify(again.state) !== JSON.stringify(merged)) {
-      const second = mergeApiary(merged, again.state, { ...again.times, ...times });
-      await writeCloud(second, { ...again.times, ...times });
-      return { ok: true, configured: true, state: asState(second), times: { ...again.times, ...times } };
-    }
-    return { ok: true, configured: true, state: asState(merged), times };
+    if (op.action === "pull" || !op.state) return { ok: true, configured: true, state: asState(current.state), times: current.times, serverNow };
+    return pushMerged(op, serverNow);
   } catch (error) {
-    return { ok: false, configured: true, error: error instanceof Error ? error.message.slice(0, 80) : "cloud_failed" };
+    console.error("[murabbi-cloud]", error);
+    return { ok: false, configured: true, error: error instanceof Error ? error.message.slice(0, 80) : "cloud_failed", serverNow };
   }
 }
 
 export const murabbiCloud = createServerFn({ method: "POST" })
+  .middleware([murabbiSession])
   .validator((input: unknown) => asOp(input))
-  .handler(async ({ data }): Promise<CloudResult> => run(data));
+  .handler(async ({ data, context }): Promise<CloudResult> => {
+    if (!context.userId) return { ok: false, configured: true, error: "unauthorized" };
+    return run(data);
+  });

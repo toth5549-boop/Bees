@@ -38,8 +38,7 @@
     if (!value || typeof value !== "object") return value;
     const copy = {};
     Object.keys(value).forEach((key) => {
-    if (key === "dataUrl" || key === "recordedAudioUrl") return;
-    if (key === "audioDataUrl" && value.audioCloud) return;
+    if (key === "dataUrl" || key === "recordedAudioUrl" || key === "audioDataUrl") return;
       copy[key] = stripMedia(value[key]);
     });
     return copy;
@@ -461,6 +460,7 @@
       const prev = map.get(key);
       if (!prev || when >= (score.get(key) || 0)) {
         const next = Object.assign({}, prev || {}, item);
+        if ((prev && prev.deletedAt) || item.deletedAt) next.deletedAt = (prev && prev.deletedAt) || item.deletedAt;
         if (prev && item && (prev.access || item.access || prev.accessUpdatedAt || item.accessUpdatedAt)) {
           const prevAt = Date.parse(prev.accessUpdatedAt || "") || 0;
           const itemAt = Date.parse(item.accessUpdatedAt || "") || 0;
@@ -474,11 +474,70 @@
         map.set(key, next);
         score.set(key, Math.max(when, score.get(key) || 0));
       } else if (prev) {
+        if (item.deletedAt) prev.deletedAt = item.deletedAt;
         if (Array.isArray(prev.inspections) || Array.isArray(item.inspections)) prev.inspections = mergeList(prev.inspections, item.inspections, times);
         if (Array.isArray(prev.photos) || Array.isArray(item.photos)) prev.photos = mergeList(prev.photos, item.photos, times);
       }
     });
     return Array.from(map.values());
+  }
+
+  function unionStrings(left, right) {
+    return []
+      .concat(Array.isArray(left) ? left : [])
+      .concat(Array.isArray(right) ? right : [])
+      .map(String)
+      .filter((id, index, list) => id && list.indexOf(id) === index);
+  }
+
+  function tombKey(list, id, parentId) {
+    const own = String(id || "");
+    if (!own) return "";
+    return parentId ? list + ":" + parentId + ":" + own : list + ":" + own;
+  }
+
+  function rememberTomb(tomb, key) {
+    if (key && tomb.indexOf(key) < 0) tomb.push(key);
+  }
+
+  function harvestDeleted(state, tomb) {
+    LISTS.forEach((name) => {
+      (state[name] || []).forEach((item) => {
+        if (item && item.deletedAt) rememberTomb(tomb, tombKey(name, item.id));
+      });
+    });
+    (state.hives || []).forEach((hive) => {
+      if (!hive) return;
+      [["inspections", "inspection"], ["photos", "photo"], ["transfers", "transfer"]].forEach((pair) => {
+        (hive[pair[0]] || []).forEach((item) => {
+          if (item && item.deletedAt) rememberTomb(tomb, tombKey(pair[1], item.id, hive.id));
+        });
+      });
+    });
+  }
+
+  function applyTombstones(state, tomb, deletedHiveIds) {
+    const gone = new Set(tomb);
+    const hivesGone = new Set(deletedHiveIds || []);
+    LISTS.forEach((name) => {
+      if (!Array.isArray(state[name])) return;
+      state[name] = state[name].filter((item) => {
+        if (!item || item.deletedAt) return false;
+        if (name === "hives" && hivesGone.has(String(item.id || ""))) return false;
+        const key = tombKey(name, item.id);
+        return !key || !gone.has(key);
+      });
+    });
+    (state.hives || []).forEach((hive) => {
+      [["inspections", "inspection"], ["photos", "photo"], ["transfers", "transfer"]].forEach((pair) => {
+        if (!Array.isArray(hive[pair[0]])) return;
+        hive[pair[0]] = hive[pair[0]].filter((item) => {
+          if (!item || item.deletedAt) return false;
+          const key = tombKey(pair[1], item.id, hive.id);
+          return !key || !gone.has(key);
+        });
+      });
+    });
   }
 
   function mergeApiary(local, remote, times) {
@@ -488,26 +547,18 @@
     });
     const localSettings = local && local.settings || {};
     const remoteSettings = remote && remote.settings || {};
-    const deletedUserIds = []
-      .concat(Array.isArray(remoteSettings.deletedUserIds) ? remoteSettings.deletedUserIds : [])
-      .concat(Array.isArray(localSettings.deletedUserIds) ? localSettings.deletedUserIds : [])
-      .map(String)
-      .filter((id, index, list) => id && list.indexOf(id) === index);
-    const deletedHiveIds = []
-      .concat(Array.isArray(remoteSettings.deletedHiveIds) ? remoteSettings.deletedHiveIds : [])
-      .concat(Array.isArray(localSettings.deletedHiveIds) ? localSettings.deletedHiveIds : [])
-      .map(String)
-      .filter((id, index, list) => id && list.indexOf(id) === index);
+    const deletedUserIds = unionStrings(remoteSettings.deletedUserIds, localSettings.deletedUserIds);
+    const deletedHiveIds = unionStrings(remoteSettings.deletedHiveIds, localSettings.deletedHiveIds);
+    const deletedRecords = unionStrings(remoteSettings.deletedRecords, localSettings.deletedRecords);
+    harvestDeleted(out, deletedRecords);
     out.settings = Object.assign({}, remoteSettings, localSettings, {
       deviceId: localSettings.deviceId || remoteSettings.deviceId || "",
       purgedDemoV1: localSettings.purgedDemoV1 === true || remoteSettings.purgedDemoV1 === true,
       deletedUserIds: deletedUserIds,
       deletedHiveIds: deletedHiveIds,
+      deletedRecords: deletedRecords,
     });
-    if (deletedHiveIds.length) {
-      const gone = new Set(deletedHiveIds);
-      out.hives = (out.hives || []).filter((hive) => hive && !gone.has(String(hive.id)));
-    }
+    applyTombstones(out, deletedRecords, deletedHiveIds);
     stabilizeUsers(out);
     return out;
   }
@@ -575,9 +626,16 @@
     return stripMedia(state || {});
   }
 
+  function syncNow() {
+    const server = root.__murabbiServerNow || 0;
+    const local = Date.now();
+    if (server && local + 1500 < server) return server + 1;
+    return local;
+  }
+
   function touchChanged(ops) {
     const times = readTimes();
-    const now = Date.now();
+    const now = syncNow();
     ops.forEach((op) => {
       times[recordKey(op.payload, 0)] = now;
     });
@@ -633,6 +691,8 @@
       if (!other || !Array.isArray(other.photos)) return;
       const previous = new Map((hive.photos || []).map((photo) => [photo.id, photo.dataUrl || ""]));
       hive.photos = mergeList(hive.photos, other.photos, {});
+      const gone = new Set(((local.settings || {}).deletedRecords) || []);
+      hive.photos = (hive.photos || []).filter((photo) => photo && !photo.deletedAt && !(photo.id && gone.has("photo:" + hive.id + ":" + photo.id)));
       (hive.photos || []).forEach((photo) => {
         if (!photo.dataUrl && previous.get(photo.id)) photo.dataUrl = previous.get(photo.id);
       });
@@ -645,6 +705,7 @@
     photoQuietAt = Date.now();
     try {
       const pulled = await root.murabbiCloud({ action: "pull" });
+      if (pulled && typeof pulled.serverNow === "number") root.__murabbiServerNow = Math.max(root.__murabbiServerNow || 0, pulled.serverNow);
       if (pulled && pulled.ok && pulled.state) mergePhotosOnly(root.APP.state, pulled.state);
       await syncPhotos();
     } catch (error) {
@@ -697,6 +758,7 @@
     let changed = false;
     try {
       const pulled = await root.murabbiCloud({ action: "pull" });
+      if (pulled && typeof pulled.serverNow === "number") root.__murabbiServerNow = Math.max(root.__murabbiServerNow || 0, pulled.serverNow);
       if (!pulled || pulled.configured === false) {
         setBadge(false, "السحابة غير مهيأة");
         return;
@@ -727,6 +789,7 @@
           root.APP._pushedRev = root.APP._localRev;
           const finalTimes = Object.assign({}, times, pushed.times || {});
           writeTimes(finalTimes);
+          if (pushed && typeof pushed.serverNow === "number") root.__murabbiServerNow = Math.max(root.__murabbiServerNow || 0, pushed.serverNow);
           const finalState = mergeApiary(root.APP.state, pushed.state, finalTimes);
           if (canonical(stripState(finalState)) !== canonical(stripState(root.APP.state))) {
             root.APP.state = finalState;
@@ -749,6 +812,7 @@
         root.APP._cloudWrite = false;
       }
       cloudBusy = false;
+      if (root.APP) hydrateAudio(root.APP).catch(() => noteLag("audio-local"));
     }
     if (changed && root.APP && typeof root.APP.refreshSmartNotices === "function") {
       try { root.APP.refreshSmartNotices(); } catch (error) { noteLag("notices"); }
@@ -803,90 +867,149 @@
   }
 
   let photoSyncing = false;
+  let audioSyncing = false;
+
+  function audioClips(app) {
+    const clips = [];
+    ((app && app.state && app.state.hives) || []).forEach((hive) => (hive.inspections || []).forEach((item) => clips.push(item)));
+    ((app && app.state && app.state.messages) || []).forEach((item) => clips.push(item));
+    return clips;
+  }
+
+  async function runPool(items, worker) {
+    const queue = items.slice();
+    const size = Math.min(3, queue.length);
+    const runners = [];
+    for (let n = 0; n < size; n += 1) {
+      runners.push((async () => {
+        while (queue.length) {
+          const item = queue.shift();
+          try {
+            await worker(item);
+          } catch (error) {
+            noteLag("media");
+          }
+        }
+      })());
+    }
+    if (runners.length) await Promise.all(runners);
+  }
 
   async function syncPhotos() {
     const app = root.APP;
     if (!app || !app.state || !root.murabbiCloud || photoSyncing) return { up: 0, down: 0 };
     photoSyncing = true;
     try {
-    const photos = [];
-    (app.state.hives || []).forEach((hive) => (hive.photos || []).forEach((photo) => photos.push(photo)));
-    let changed = false;
-    let up = 0;
-    let down = 0;
-    for (let i = 0; i < photos.length; i += 1) {
-      const photo = photos[i];
-      if (photo.dataUrl && !photo.mediaId) {
-        photo.mediaId = "media_" + (photo.id || ("ph" + i));
-        changed = true;
-      }
-      if (!photo.dataUrl && photo.mediaId) photo.dataUrl = await mediaRead(photo.mediaId);
-      if (photoNeedsUpload(photo)) {
-        const put = await root.murabbiCloud({ action: "putMedia", id: photo.mediaId, dataUrl: photo.dataUrl });
-        if (put && put.ok) {
-          photo.cloud = true;
+      const photos = [];
+      (app.state.hives || []).forEach((hive) => (hive.photos || []).forEach((photo) => photos.push(photo)));
+      let changed = false;
+      let up = 0;
+      let down = 0;
+      await runPool(photos, async (photo) => {
+        const index = photos.indexOf(photo);
+        if (photo.dataUrl && !photo.mediaId) {
+          photo.mediaId = "media_" + (photo.id || ("ph" + index));
           changed = true;
-          up += 1;
         }
-      } else if (photoNeedsDownload(photo)) {
-        const id = photo.mediaId || photo.id;
-        const got = await root.murabbiCloud({ action: "getMedia", id });
-        if (got && got.ok && got.dataUrl) {
-          photo.dataUrl = got.dataUrl;
-          if (!photo.mediaId) photo.mediaId = id;
-          await mediaWrite(photo.mediaId, got.dataUrl);
-          down += 1;
-          changed = true;
-          if (typeof app.paintPhoto === "function") app.paintPhoto(photo.id);
+        if (!photo.dataUrl && photo.mediaId) {
+          const local = await mediaRead(photo.mediaId);
+          if (local) photo.dataUrl = local;
         }
+        if (photoNeedsUpload(photo)) {
+          const put = await root.murabbiCloud({ action: "putMedia", id: photo.mediaId, dataUrl: photo.dataUrl });
+          if (put && put.ok) {
+            photo.cloud = true;
+            changed = true;
+            up += 1;
+          }
+        } else if (photoNeedsDownload(photo)) {
+          const id = photo.mediaId || photo.id;
+          const got = await root.murabbiCloud({ action: "getMedia", id });
+          if (got && got.ok && got.dataUrl) {
+            photo.dataUrl = got.dataUrl;
+            if (!photo.mediaId) photo.mediaId = id;
+            await mediaWrite(photo.mediaId, got.dataUrl);
+            down += 1;
+            changed = true;
+            if (typeof app.paintPhoto === "function") app.paintPhoto(photo.id);
+          }
+        }
+      });
+      if (changed) {
+        try { app.saveState(); } catch (error) { noteLag("photo-save"); }
       }
-    }
-    if (changed) {
-      try { app.saveState(); } catch (error) { noteLag("photo-save"); }
-    }
-    if (down && typeof app.refreshHivePhotoGrid === "function") app.refreshHivePhotoGrid();
-    else if (typeof app.paintPendingPhotos === "function") app.paintPendingPhotos();
-    return { up, down };
+      if (down && typeof app.refreshHivePhotoGrid === "function") app.refreshHivePhotoGrid();
+      else if (typeof app.paintPendingPhotos === "function") app.paintPendingPhotos();
+      return { up, down };
     } finally {
       photoSyncing = false;
     }
   }
 
-  async function syncAudio() {
-    const app = root.APP;
-    if (!app || !app.state || !root.murabbiCloud) return { up: 0, down: 0 };
-    const clips = [];
-    (app.state.hives || []).forEach((hive) => (hive.inspections || []).forEach((item) => clips.push(item)));
-    (app.state.messages || []).forEach((item) => clips.push(item));
+  async function hydrateAudio(app) {
+    if (!app || !app.state) return false;
     let changed = false;
-    let up = 0;
-    let down = 0;
+    const clips = audioClips(app);
     for (let i = 0; i < clips.length; i += 1) {
       const clip = clips[i];
-      if (clip.audioDataUrl && !clip.audioId) {
-        clip.audioId = "aud_" + (clip.id || ("c" + i));
+      if (clip.audioDataUrl || !clip.audioId) continue;
+      const data = await mediaRead(clip.audioId);
+      if (data) {
+        clip.audioDataUrl = data;
         changed = true;
       }
-      if (clip.audioDataUrl && !clip.audioCloud && clip.audioId) {
-        const put = await root.murabbiCloud({ action: "putMedia", id: clip.audioId, dataUrl: clip.audioDataUrl });
-        if (put && put.ok) {
-          clip.audioCloud = true;
+    }
+    return changed;
+  }
+
+  async function syncAudio() {
+    const app = root.APP;
+    if (!app || !app.state || !root.murabbiCloud || audioSyncing) return { up: 0, down: 0 };
+    audioSyncing = true;
+    try {
+      const clips = audioClips(app);
+      let changed = false;
+      let up = 0;
+      let down = 0;
+      await runPool(clips, async (clip) => {
+        const index = clips.indexOf(clip);
+        if (clip.audioDataUrl && !clip.audioId) {
+          clip.audioId = "aud_" + (clip.id || ("c" + index));
           changed = true;
-          up += 1;
         }
-      } else if (clip.audioCloud && !clip.audioDataUrl && clip.audioId) {
-        const got = await root.murabbiCloud({ action: "getMedia", id: clip.audioId });
-        if (got && got.ok && got.dataUrl) {
-          clip.audioDataUrl = got.dataUrl;
-          changed = true;
-          down += 1;
+        if (clip.audioDataUrl && clip.audioId) {
+          await mediaWrite(clip.audioId, clip.audioDataUrl);
+        } else if (!clip.audioDataUrl && clip.audioId) {
+          const local = await mediaRead(clip.audioId);
+          if (local) {
+            clip.audioDataUrl = local;
+            changed = true;
+          }
         }
+        if (clip.audioDataUrl && !clip.audioCloud && clip.audioId) {
+          const put = await root.murabbiCloud({ action: "putMedia", id: clip.audioId, dataUrl: clip.audioDataUrl });
+          if (put && put.ok) {
+            clip.audioCloud = true;
+            changed = true;
+            up += 1;
+          }
+        } else if (clip.audioCloud && !clip.audioDataUrl && clip.audioId) {
+          const got = await root.murabbiCloud({ action: "getMedia", id: clip.audioId });
+          if (got && got.ok && got.dataUrl) {
+            clip.audioDataUrl = got.dataUrl;
+            await mediaWrite(clip.audioId, got.dataUrl);
+            changed = true;
+            down += 1;
+          }
+        }
+      });
+      if (changed) {
+        try { app.saveState(); } catch (error) { noteLag("audio-save"); }
       }
+      return { up, down };
+    } finally {
+      audioSyncing = false;
     }
-    if (changed) {
-      try { app.saveState(); } catch (error) { noteLag("audio-save"); }
-    }
-    return { up, down };
   }
 
   function scheduleCloud() {
@@ -910,18 +1033,99 @@
   }
   root.MurabbiSync = Object.assign(api, { journal, recoverMirror, noteLag, storageMode, pushPending, mergeApiary, photoNeedsUpload, photoNeedsDownload, lag, heads, stabilizeUsers });
 
+  function idSet(list) {
+    const set = new Set();
+    (list || []).forEach((item) => {
+      if (item && item.id) set.add(String(item.id));
+    });
+    return set;
+  }
+
+  function snapshotIds(state) {
+    const map = {};
+    LISTS.forEach((name) => {
+      map[name] = idSet(state && state[name]);
+    });
+    const nested = {};
+    const hives = new Set();
+    ((state && state.hives) || []).forEach((hive) => {
+      if (!hive || !hive.id) return;
+      const id = String(hive.id);
+      hives.add(id);
+      nested[id] = {
+        inspection: idSet(hive.inspections),
+        photo: idSet(hive.photos),
+        transfer: idSet(hive.transfers),
+      };
+    });
+    return { map: map, nested: nested, hives: hives };
+  }
+
+  function diffTombstones(app, prev) {
+    if (!prev || !app || !app.state) return;
+    const now = snapshotIds(app.state);
+    const settings = app.state.settings || (app.state.settings = {});
+    const tomb = Array.isArray(settings.deletedRecords) ? settings.deletedRecords.slice() : [];
+    let added = false;
+    const add = (key) => {
+      if (!key || tomb.indexOf(key) >= 0) return;
+      tomb.push(key);
+      added = true;
+    };
+    LISTS.forEach((name) => {
+      const before = prev.map[name] || new Set();
+      const after = now.map[name] || new Set();
+      before.forEach((id) => {
+        if (!after.has(id)) add(name + ":" + id);
+      });
+    });
+    prev.hives.forEach((hiveId) => {
+      if (!now.hives.has(hiveId)) add("hives:" + hiveId);
+      const oldNested = prev.nested[hiveId] || {};
+      const neu = now.nested[hiveId] || {};
+      ["inspection", "photo", "transfer"].forEach((bucket) => {
+        const was = oldNested[bucket] || new Set();
+        const still = neu[bucket] || new Set();
+        was.forEach((id) => {
+          if (!still.has(id)) add(bucket + ":" + hiveId + ":" + id);
+        });
+      });
+    });
+    if (added) settings.deletedRecords = tomb;
+  }
+
+  function parkAudio(app) {
+    const kept = [];
+    audioClips(app).forEach((clip, index) => {
+      if (!clip || !clip.audioDataUrl) return;
+      if (!clip.audioId) clip.audioId = "aud_" + (clip.id || ("c" + index));
+      mediaWrite(clip.audioId, clip.audioDataUrl);
+      kept.push([clip, clip.audioDataUrl]);
+      clip.audioDataUrl = "";
+    });
+    return kept;
+  }
+
   function install() {
     const app = root.APP;
     if (!app || typeof app.saveState !== "function" || app.__murabbiSyncInstalled) return;
     app.__murabbiSyncInstalled = true;
     const previousSave = app.saveState;
     app.saveState = function () {
+      if (!this._cloudWrite && this._idSnap) diffTombstones(this, this._idSnap);
+      const parked = parkAudio(this);
       const result = previousSave.apply(this, arguments);
-      if (result !== false && this.state && !this._cloudWrite) {
-        this._listsSorted = false;
-        this._localRev = (this._localRev || 0) + 1;
-        const snapshot = this.state;
-        Promise.resolve().then(() => journal(snapshot)).catch(() => noteLag("journal"));
+      parked.forEach((pair) => {
+        pair[0].audioDataUrl = pair[1];
+      });
+      if (result !== false && this.state) {
+        this._idSnap = snapshotIds(this.state);
+        if (!this._cloudWrite) {
+          this._listsSorted = false;
+          this._localRev = (this._localRev || 0) + 1;
+          const snapshot = this.state;
+          Promise.resolve().then(() => journal(snapshot)).catch(() => noteLag("journal"));
+        }
       }
       return result;
     };
@@ -943,12 +1147,15 @@
         return previousRender.apply(this, arguments);
       };
     }
+    if (app.state && !app._idSnap) app._idSnap = snapshotIds(app.state);
     const previousInit = app.init;
     if (typeof previousInit === "function") {
       app.init = function () {
         const result = previousInit.apply(this, arguments);
         if (this._localRev == null) this._localRev = 1;
         if (this._pushedRev == null) this._pushedRev = 0;
+        this._idSnap = snapshotIds(this.state || {});
+        hydrateAudio(this).catch(() => noteLag("audio-local"));
         Promise.resolve().then(() => recoverMirror()).then(() => scheduleCloud()).catch(() => noteLag("recover"));
         if (root.setInterval) root.setInterval(() => scheduleCloud(), 25000);
         if (root.addEventListener) root.addEventListener("online", () => scheduleCloud());
