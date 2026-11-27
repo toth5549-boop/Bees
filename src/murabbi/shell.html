@@ -11,11 +11,11 @@
       <img src="/icon-192.png" alt="" width="36" height="36" class="w-9 h-9 rounded-full object-contain shrink-0" />
       <div class="min-w-0">
         <div class="flex items-center gap-1.5 flex-wrap">
-          <h1 id="headerTitle" class="font-extrabold text-sm sm:text-base tracking-tight truncate">منحل شوكة النماص</h1>
-          <span id="buildStamp" class="shrink-0 text-[10px] font-black px-1.5 py-0.5 rounded-md bg-amber-300 text-emerald-950">٤٢</span>
+          <h1 id="headerTitle" class="font-extrabold text-sm sm:text-base tracking-tight truncate">المربي الذكي</h1>
+          <span id="buildStamp" class="shrink-0 text-[10px] font-black px-1.5 py-0.5 rounded-md bg-amber-300 text-emerald-950">٤٤</span>
           <span id="dirtyBadgeIndicator" class="hidden text-[9px] font-extrabold px-1.5 py-0.5 rounded-md bg-rose-500 text-white animate-pulse">تعديل غير محفوظ</span>
         </div>
-        <p id="headerSubtitle" class="text-[10px] sm:text-[11px] text-emerald-200 truncate">المُربّي الذكي</p>
+        <p id="headerSubtitle" class="text-[10px] sm:text-[11px] text-emerald-200 truncate">منحل شوكة النماص</p>
       </div>
     </div>
 
@@ -86,6 +86,14 @@
 
   <!-- نافذة السؤال الثلاثي عند محاولة الخروج من شاشة بها بيانات غير محفوظة -->
   <div id="unsavedGuardModal" class="hidden fixed inset-0 z-[9999] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"></div>
+  <div id="exitAppModal" class="hidden fixed inset-0 z-[10000] bg-black/70 flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-sm w-full p-5 text-right space-y-3 shadow-2xl">
+      <h3 class="font-black text-lg text-slate-900">الصفحة الرئيسية</h3>
+      <p class="text-sm text-slate-600">هل تريد الخروج وإغلاق التطبيق، أم البقاء في المربي الذكي؟</p>
+      <button type="button" onclick="APP.exitMurabbiApp()" class="w-full py-3 rounded-xl bg-rose-700 text-white font-extrabold">الخروج وإغلاق التطبيق</button>
+      <button type="button" onclick="APP.stayInApp()" class="w-full py-3 rounded-xl bg-emerald-800 text-white font-extrabold">البقاء</button>
+    </div>
+  </div>
 
   <!-- شريط الإشعارات الميدانية السريعة (Toast) -->
   <div id="toastBanner" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-[10000] bg-slate-900 text-white px-4 py-2.5 rounded-2xl shadow-xl text-xs font-bold border border-amber-400/70 text-center max-w-[92vw]"></div>

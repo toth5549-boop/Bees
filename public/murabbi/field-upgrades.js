@@ -1592,9 +1592,15 @@
   };
 
   APP.openTaskHivePhoto = function (taskId, hiveId) {
+    this.openTaskInspection(taskId, hiveId);
+  };
+
+  APP.openTaskInspection = function (taskId, hiveId) {
     const hive = (this.state.hives || []).find((item) => item.id === hiveId);
-    this.toast(hive ? "صوّر الخلية " + hive.code + " من شاشته" : "افتح الخلية للتصوير");
-    this.pushView({ name: "hive_detail", hiveId: hiveId });
+    if (!hive) return;
+    this._taskFocus = { taskId, hiveId };
+    try { sessionStorage.removeItem("murabbi_left_inspection"); } catch (error) {}
+    this.pushView({ name: "inspection_form", hiveId: hiveId, taskId: taskId });
   };
 
   APP.renderTasksTab = function () {
@@ -1631,7 +1637,7 @@
             ? '<div class="text-left shrink-0"><div class="text-[11px] font-extrabold text-emerald-800">نُفذت</div><div class="text-[10px] text-emerald-700">' + whyText + '</div><button type="button" onclick="APP.undoTaskHive(\'' + task.id + "','" + hiveId + '\')" class="text-[10px] font-bold text-slate-500">تراجع</button></div>'
             : proof.blocked
               ? '<div class="text-left shrink-0"><div class="text-[11px] font-extrabold text-slate-700">تعذر</div><div class="text-[10px] text-slate-500">' + esc(proof.blocked) + '</div><button type="button" onclick="APP.clearHiveBlock(\'' + task.id + "','" + hiveId + '\')" class="text-[10px] font-bold text-emerald-800">إعادة فتح</button></div>'
-              : '<div class="flex flex-wrap gap-1 shrink-0 justify-end"><button type="button" onclick="APP.markHiveWorkStarted(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-sky-50 text-sky-900 text-[11px] font-extrabold">بدأ</button>' + (wantsPhoto ? '<button type="button" onclick="APP.openTaskHivePhoto(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-sky-700 text-white text-[11px] font-extrabold">تصوير</button>' : '<button type="button" onclick="APP.attachTaskPhoto(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-white border text-[11px] font-extrabold">صورة</button>') + '<button type="button" onclick="APP.markTaskPlace(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-white border text-[11px] font-extrabold">موقع</button><button type="button" onclick="APP.blockHiveTask(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-slate-100 text-[11px] font-extrabold">تعذر</button><button type="button" onclick="APP.markTaskHiveExecuted(\'' + task.id + "','" + hiveId + '\')" class="px-3 py-2 rounded-xl bg-emerald-700 text-white text-[11px] font-extrabold">نفذت</button></div>') +
+              : '<div class="flex flex-wrap gap-1 shrink-0 justify-end"><button type="button" onclick="APP.openTaskInspection(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-emerald-800 text-white text-[11px] font-extrabold">' + (wantsPhoto ? "تصوير وفحص" : "فحص") + '</button><button type="button" onclick="APP.markHiveWorkStarted(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-sky-50 text-sky-900 text-[11px] font-extrabold">بدأ</button><button type="button" onclick="APP.markTaskPlace(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-white border text-[11px] font-extrabold">موقع</button><button type="button" onclick="APP.blockHiveTask(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-slate-100 text-[11px] font-extrabold">تعذر</button><button type="button" onclick="APP.markTaskHiveExecuted(\'' + task.id + "','" + hiveId + '\')" class="px-3 py-2 rounded-xl bg-emerald-700 text-white text-[11px] font-extrabold">نفذت</button></div>') +
           "</div>"
         );
       }).join("");
@@ -1662,7 +1668,7 @@
       '<div class="space-y-3 animate-fade-in">' +
       '<div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm space-y-2">' +
       '<div class="flex items-center justify-between gap-2"><div><h2 class="font-extrabold text-base text-slate-900">المهام</h2>' +
-      '<p class="text-[11px] text-slate-500">تُنجز كل خلية بالفحص أو التصوير أو الدعم، أو بزر تم التنفيذ.</p></div>' +
+      '<p class="app-hint text-[11px] text-slate-500">تُنجز كل خلية بالفحص أو التصوير أو الدعم، أو بزر تم التنفيذ.</p></div>' +
       '<button onclick="APP.openCreateTaskModal()" class="px-3.5 py-2 rounded-xl bg-emerald-700 text-white text-xs font-extrabold shrink-0">+ مهمة</button></div>' +
       '<div class="text-[11px] font-bold text-slate-500">مهام جاهزة</div><div class="flex gap-1.5 overflow-x-auto">' + chips + "</div></div>" +
       (cards || '<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">لا توجد مهام في نطاقك.</div>') +

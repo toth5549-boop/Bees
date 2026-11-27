@@ -914,17 +914,26 @@
       const picker = '<label class="block text-[11px] font-bold text-slate-500 mb-1 col-span-full">نوع الصورة قبل الالتقاط</label><select id="hivePhotoKind" class="w-full border rounded-xl p-2 text-xs font-bold mb-2 col-span-full"><option value="general">صورة عامة</option><option value="entrance">مدخل الخلية</option><option value="frames">البراويز</option><option value="queen">الملكة</option><option value="health">ملاحظة صحية</option></select>';
       const marker = '<label class="py-3 px-3 rounded-xl bg-sky-50';
       const withPicker = html.indexOf(marker) >= 0 ? html.replace(marker, picker + marker) : html;
-      const move = '<button type="button" onclick="APP.moveHivePlace(\'' + hiveId + '\')" class="w-full py-2 rounded-xl border border-slate-300 text-[11px] font-extrabold">نقل الموقع دون تغيير رمز الخلية</button>';
-      const care = this.canAction("hive_inspect") ? '<button type="button" onclick="APP.pushView({name:\'care_form\',hiveId:\'' + hiveId + '\'})" class="w-full py-2 rounded-xl bg-emerald-50 text-emerald-900 text-[11px] font-extrabold">تغذية أو علاج لهذه الخلية</button>' : "";
       const hive = (this.state.hives || []).find((item) => item.id === hiveId);
+      const showCare = !this.state.settings || this.state.settings.showHiveCare !== false;
+      const showMove = !this.state.settings || this.state.settings.showHiveMove !== false;
+      const move = showMove ? '<button type="button" onclick="APP.moveHivePlace(\'' + hiveId + '\')" class="w-full py-2 rounded-xl border border-slate-300 text-[11px] font-extrabold">نقل الموقع دون تغيير رمز الخلية</button>' : "";
+      const care = showCare && this.canAction("hive_inspect") ? '<button type="button" onclick="APP.pushView({name:\'care_form\',hiveId:\'' + hiveId + '\'})" class="w-full py-2 rounded-xl bg-emerald-50 text-emerald-900 text-[11px] font-extrabold">تغذية أو علاج لهذه الخلية</button>' : "";
+      const tools = this.isAdmin()
+        ? '<div class="grid grid-cols-2 gap-1"><button type="button" onclick="APP.toggleHiveTool(\'care\')" class="py-2 rounded-xl border text-[10px] font-extrabold ' + (showCare ? "bg-emerald-50" : "bg-slate-100 text-slate-500") + '">تغذية أو علاج: ' + (showCare ? "ظاهرة" : "مخفية") + '</button><button type="button" onclick="APP.toggleHiveTool(\'move\')" class="py-2 rounded-xl border text-[10px] font-extrabold ' + (showMove ? "bg-emerald-50" : "bg-slate-100 text-slate-500") + '">نقل الموقع: ' + (showMove ? "ظاهر" : "مخفي") + "</button></div>"
+        : "";
+      const wipe = this.isAdmin() ? '<button type="button" onclick="APP.deleteHiveForever(\'' + hiveId + '\')" class="w-full py-2 rounded-xl bg-rose-700 text-white text-[11px] font-extrabold">حذف الخلية نهائياً مع كل صورها</button>' : "";
       const openTasks = (this.state.tasks || []).filter((task) => !task.cancelledAt && (task.hiveIds || []).includes(hiveId) && !(task.completedHiveIds || []).includes(hiveId)).length;
       const lastCare = (this.state.careLogs || []).find((item) => item.hiveId === hiveId);
+      const identity = this.isAdmin() && hive
+        ? '<div class="bg-slate-900 text-white rounded-2xl p-2 text-[11px]">الرمز الظاهر <b>' + esc(hive.code) + "</b> • المعرف الداخلي <b>" + esc(hive.id) + "</b></div>"
+        : "";
       const summary = hive
-        ? '<div class="bg-slate-50 border rounded-2xl p-2 text-[11px] space-y-1"><div>الرمز الظاهر <b>' + esc(hive.code) + "</b> • المعرف الداخلي <b>" + esc(hive.id) + "</b></div><div>مهام مفتوحة: " + openTasks + (lastCare ? " • آخر رعاية " + esc(lastCare.date) + " " + esc(lastCare.product || "") : "") + "</div>" + (hive.lastVarroaDate && hive.lastVarroaDate !== "-" ? "<div>آخر فاروا " + esc(hive.lastVarroaDate) + "</div>" : "<div>لا تاريخ فاروا مسجل</div>") + "</div>"
+        ? '<div class="bg-slate-50 border rounded-2xl p-2 text-[11px] space-y-1"><div>مهام مفتوحة: ' + openTasks + (lastCare ? " • آخر رعاية " + esc(lastCare.date) + " " + esc(lastCare.product || "") : "") + "</div>" + (hive.lastVarroaDate && hive.lastVarroaDate !== "-" ? "<div>آخر فاروا " + esc(hive.lastVarroaDate) + "</div>" : "<div>لا تاريخ فاروا مسجل</div>") + "</div>"
         : "";
       const tips = (this.state.aiSuggestions || []).filter((item) => item.hiveId === hiveId && item.status === "review").slice(0, 1);
       const tip = tips.length ? '<div class="bg-purple-50 border border-purple-200 rounded-2xl p-2 text-[11px]"><b>اقتراح للمراجعة</b><p>' + esc(tips[0].text).slice(0, 280) + '</p><button type="button" onclick="APP.dismissAiSuggestion(\'' + tips[0].id + '\')" class="text-[10px] font-extrabold text-purple-900">حفظته كمراجعة ولا يغيّر الخلية</button></div>' : "";
-      return summary + tip + care + move + withPicker;
+      return identity + summary + tip + tools + care + move + wipe + withPicker;
     };
   }
 
@@ -1472,7 +1481,9 @@
     });
     const count = document.getElementById("hivePhotoCount");
     if (count) count.textContent = "🖼️ عارض الصور الزمني WebP (" + (hive.photos || []).length + ")";
-    grid.innerHTML = photos.map((photo) => (
+    const shown = (this.hivePhotoExpanded === hive.id ? photos : photos.slice(0, 2));
+    grid.className = "grid gap-2 " + (this.hivePhotoExpanded === hive.id ? "grid-cols-3" : "grid-cols-2");
+    grid.innerHTML = shown.map((photo) => (
       '<div onclick="APP.openInspectionPhoto(\'' + hive.id + "','" + photo.id + '\')" class="relative rounded-xl overflow-hidden border border-slate-200 aspect-square bg-slate-100 cursor-pointer">' +
       '<img data-photo="' + photo.id + '" src="' + (photo.dataUrl || "") + '" alt="" class="w-full h-full object-cover" />' +
       (photo.dataUrl ? "" : '<span data-photo-wait="' + photo.id + '" class="absolute inset-0 flex items-center justify-center text-[10px] text-slate-500 px-1 text-center">تصل الصورة</span>') +
@@ -1913,6 +1924,10 @@
     return pinHash("pw:" + password);
   }
 
+  APP.hashLoginPassword = function (password) {
+    return passHash(password);
+  };
+
   const LOGIN_DEFAULTS = [
     ["u_admin", "admin", "1234"],
     ["u_w1", "ibrahim", "1234"],
@@ -1972,8 +1987,79 @@
     const cover = document.createElement("div");
     cover.id = "loginGate";
     cover.className = "fixed inset-0 z-[10001] bg-emerald-950 text-white flex items-center justify-center p-6";
-    cover.innerHTML = '<style>#loginUser::placeholder,#loginPass::placeholder{color:#bbf7d0}</style><form onsubmit="APP.submitLogin(); return false" class="w-full max-w-xs space-y-3 text-center"><h2 class="font-black text-xl">المُربّي الذكي</h2><p class="text-xs" style="color:#d1fae5">ادخل باسم المستخدم وكلمة المرور. التجريبي: admin / 1234</p><input id="loginUser" autocomplete="username" placeholder="اسم المستخدم" style="width:100%;border-radius:12px;padding:12px;text-align:center;font-weight:800;background:#065f46;color:#f0fdf4;caret-color:#f0fdf4;border:1px solid #6ee7b7" /><input id="loginPass" type="password" autocomplete="current-password" placeholder="كلمة المرور" style="width:100%;border-radius:12px;padding:12px;text-align:center;font-weight:800;background:#065f46;color:#f0fdf4;caret-color:#f0fdf4;border:1px solid #6ee7b7" /><button class="w-full py-3 rounded-xl bg-amber-400 text-emerald-950 font-extrabold">دخول</button></form>';
+    cover.innerHTML = '<style>#loginUser::placeholder,#loginPass::placeholder{color:#bbf7d0}</style><form onsubmit="APP.submitLogin(); return false" class="w-full max-w-xs space-y-3 text-center"><img src="/icon-192.png" alt="" width="88" height="88" style="width:88px;height:88px;margin:0 auto;border-radius:24px;background:#fff;object-fit:contain" /><h2 class="font-black text-xl">المربي الذكي</h2><p class="text-xs" style="color:#d1fae5">ادخل باسم المستخدم وكلمة المرور</p><input id="loginUser" autocomplete="username" placeholder="اسم المستخدم" style="width:100%;border-radius:12px;padding:12px;text-align:center;font-weight:800;background:#065f46;color:#f0fdf4;caret-color:#f0fdf4;border:1px solid #6ee7b7" /><input id="loginPass" type="password" autocomplete="current-password" placeholder="كلمة المرور" style="width:100%;border-radius:12px;padding:12px;text-align:center;font-weight:800;background:#065f46;color:#f0fdf4;caret-color:#f0fdf4;border:1px solid #6ee7b7" /><button class="w-full py-3 rounded-xl bg-amber-400 text-emerald-950 font-extrabold">دخول</button></form>';
     document.body.appendChild(cover);
+  };
+
+  APP.toggleHiveTool = function (which) {
+    if (!this.isAdmin()) return;
+    this.state.settings = this.state.settings || {};
+    const key = which === "move" ? "showHiveMove" : "showHiveCare";
+    this.state.settings[key] = this.state.settings[key] === false;
+    this.saveState();
+    this.render();
+  };
+
+  APP.deleteHiveForever = function (hiveId) {
+    if (!this.isAdmin()) return;
+    const hive = (this.state.hives || []).find((item) => item.id === hiveId);
+    if (!hive) return;
+    if (!window.confirm("حذف الخلية " + hive.code + " نهائياً مع كل صورها وفحوصاتها؟ لا يرجع هذا الحذف.")) return;
+    const typed = window.prompt("اكتب رمز الخلية للتأكيد", "");
+    if (String(typed || "").trim() !== String(hive.code || "").trim()) {
+      this.toast("أُلغي الحذف");
+      return;
+    }
+    const backup = JSON.parse(JSON.stringify(hive));
+    const taskSnap = JSON.parse(JSON.stringify(this.state.tasks || []));
+    const listSnap = {
+      careLogs: this.state.careLogs,
+      notices: this.state.notices,
+      relocationEvents: this.state.relocationEvents,
+    };
+    const viewSnap = (this.viewStack || []).slice();
+    const mediaIds = [];
+    (hive.photos || []).forEach((photo) => {
+      if (photo && photo.mediaId) mediaIds.push(photo.mediaId);
+      if (photo && photo.id) mediaIds.push(photo.id);
+    });
+    this.state.settings = this.state.settings || {};
+    const tomb = Array.isArray(this.state.settings.deletedHiveIds) ? this.state.settings.deletedHiveIds.slice() : [];
+    if (!tomb.includes(hiveId)) tomb.push(hiveId);
+    this.state.settings.deletedHiveIds = tomb;
+    this.state.hives = (this.state.hives || []).filter((item) => item.id !== hiveId);
+    (this.state.tasks || []).forEach((task) => {
+      ["hiveIds", "completedHiveIds"].forEach((key) => {
+        if (Array.isArray(task[key])) task[key] = task[key].filter((id) => id !== hiveId);
+      });
+      if (task.hiveDoneMeta) delete task.hiveDoneMeta[hiveId];
+      if (task.hiveProof) delete task.hiveProof[hiveId];
+    });
+    ["careLogs", "notices", "relocationEvents"].forEach((key) => {
+      if (Array.isArray(this.state[key])) this.state[key] = this.state[key].filter((item) => !item || item.hiveId !== hiveId);
+    });
+    this.viewStack = (this.viewStack || []).filter((view) => view.hiveId !== hiveId);
+    if (!this.saveState()) {
+      this.state.hives.push(backup);
+      this.state.tasks = taskSnap;
+      this.state.careLogs = listSnap.careLogs;
+      this.state.notices = listSnap.notices;
+      this.state.relocationEvents = listSnap.relocationEvents;
+      this.viewStack = viewSnap;
+      this.state.settings.deletedHiveIds = tomb.filter((id) => id !== hiveId);
+      this.toast("تعذر الحذف لأن التخزين ممتلئ");
+      this.render();
+      return;
+    }
+    openMediaDb().then((db) => {
+      const tx = db.transaction("photos", "readwrite");
+      const store = tx.objectStore("photos");
+      mediaIds.forEach((id) => { try { store.delete(id); } catch (error) {} });
+    }).catch(() => {});
+    this._userNav = true;
+    this.renderHeader();
+    this.render();
+    this.toast("حُذفت الخلية " + backup.code + " مع صورها");
   };
 
   APP.setUserCredentials = function (id) {
@@ -2120,6 +2206,10 @@
       if (window.APP) {
         const top = (APP.viewStack || []).slice(-1)[0];
         if (top && top.name === "inspection_form" && typeof APP.clearInspectionDraft === "function") APP.clearInspectionDraft(top.hiveId);
+        try {
+          sessionStorage.setItem("murabbi_left_inspection", "1");
+          sessionStorage.removeItem("murabbi_live_inspection");
+        } catch (error) {}
         APP._pendingInspectionPhotos = [];
       }
       return discardLeave();
@@ -2144,16 +2234,6 @@
     this.ensureLogins();
     this.showLoginGate();
     if (sessionStorage.getItem("murabbi_session")) this.showDeviceLock();
-    const storedInspection = readSessionDraft();
-    if (storedInspection && storedInspection.hiveId && (this.state.hives || []).some((hive) => hive.id === storedInspection.hiveId)) {
-      this._inspectionSnap = storedInspection;
-      this._pendingInspectionPhotos = storedInspection.photos || [];
-      this.viewStack = this.viewStack || [];
-      if (!this.viewStack.some((view) => view.name === "inspection_form" && view.hiveId === storedInspection.hiveId)) {
-        this.viewStack.push({ name: "inspection_form", hiveId: storedInspection.hiveId });
-      }
-      this.render();
-    }
     setTimeout(() => {
       if (typeof this.hydratePhotos === "function") this.hydratePhotos();
     }, 2500);

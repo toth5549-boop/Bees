@@ -246,26 +246,30 @@
     );
   }
 
+  function workerAllows(action) {
+    if (typeof APP.isAdmin === "function" && APP.isAdmin()) return true;
+    if (typeof APP.canAction !== "function") return true;
+    return APP.canAction(action);
+  }
+
   function kindPanel(hive, inspect) {
     const state = hive.kindState || {};
-    const bits = ['<div data-kind-panel="1" class="rounded-2xl border border-amber-200 bg-amber-50 p-3 space-y-1"><div class="text-xs font-extrabold text-amber-950">' + esc(KIND_LABELS[kindKey(hive)] || "") + "</div>"];
-    if (kindKey(hive) === "modern") {
-      if (inspect.supers) bits.push(numField("insSupers", "عدد العاسلات", hive.supers || 0));
-      if (inspect.pattern) bits.push(select("insPattern", "انتظام الحضنة", [["even", "منتظمة"], ["spotty", "متقطعة"], ["drone", "ذكرية"]], ""));
-      if (inspect.feed) bits.push(select("insFeed", "التغذية", [["none", "لا توجد"], ["sugar", "محلول سكري"], ["protein", "تغذية بروتين"]], ""));
-    } else {
-      if (inspect.strength) bits.push(select("insStrength", "قوة الطائفة", [["weak", "ضعيفة"], ["medium", "متوسطة"], ["strong", "قوية"], ["swarm", "في طور الطرد"]], ""));
-      if (inspect.brood) bits.push(select("insBroodLevel", "الحضنة", [["none", "لا حضنة"], ["low", "قليلة"], ["mid", "متوسطة"], ["high", "وفيرة"]], ""));
-      if (inspect.honey) bits.push(select("insHoneyStore", "مخزون العسل", [["empty", "فارغ"], ["quarter", "ربع"], ["half", "نصف"], ["full", "ممتلئ"]], ""));
-      if (inspect.entrance) bits.push(select("insEntrance", "فتحة المدخل", [["tight", "ضيقة"], ["normal", "طبيعية"], ["wide", "واسعة"]], ""));
-      if (inspect.length) bits.push(numField("insLogLength", "طول الجذع بالتقريب (سم)", ""));
-      if (inspect.cover) bits.push(select("insCover", "غطاء الجذع", [["sound", "سليم"], ["cracked", "متشقق"], ["open", "مفتوح"]], ""));
-      if (inspect.discs) bits.push(numField("insDiscCount", "عدد أقراص الشمراني", ""));
-      if (inspect.box) bits.push(select("insBoxSize", "حجم صندوق المحايل", [["small", "صغير"], ["medium", "وسط"], ["large", "كبير"]], ""));
-      if (inspect.mouth) bits.push(select("insMouth", "النحل على فوهة الجيزاني", [["low", "قليل"], ["mid", "متوسط"], ["high", "كثيف"]], ""));
+    const bits = [];
+    const traditional = kindKey(hive) !== "modern";
+    if (!traditional) {
+      if (inspect.supers && workerAllows("inspect_precise")) bits.push(numField("insSupers", "عدد العاسلات", hive.supers || 0));
+      if (inspect.pattern && workerAllows("inspect_brood")) bits.push(select("insPattern", "انتظام الحضنة", [["even", "منتظمة"], ["spotty", "متقطعة"], ["drone", "ذكرية"]], ""));
+      if (inspect.feed && workerAllows("inspect_notes")) bits.push(select("insFeed", "التغذية", [["none", "لا توجد"], ["sugar", "محلول سكري"], ["protein", "تغذية بروتين"]], ""));
+    } else if (workerAllows("hive_inspect")) {
+      if (inspect.entrance && workerAllows("inspect_notes")) bits.push(select("insEntrance", "فتحة المدخل", [["tight", "ضيقة"], ["normal", "طبيعية"], ["wide", "واسعة"]], ""));
+      if (inspect.length && workerAllows("inspect_notes")) bits.push(numField("insLogLength", "طول الجذع بالتقريب (سم)", ""));
+      if (inspect.cover && workerAllows("inspect_notes")) bits.push(select("insCover", "غطاء الجذع", [["sound", "سليم"], ["cracked", "متشقق"], ["open", "مفتوح"]], ""));
+      if (inspect.discs && workerAllows("inspect_precise")) bits.push(numField("insDiscCount", "عدد أقراص الشمراني", ""));
+      if (inspect.box && workerAllows("inspect_notes")) bits.push(select("insBoxSize", "حجم صندوق المحايل", [["small", "صغير"], ["medium", "وسط"], ["large", "كبير"]], ""));
+      if (inspect.mouth && workerAllows("inspect_bees")) bits.push(select("insMouth", "النحل على فوهة الجيزاني", [["low", "قليل"], ["mid", "متوسط"], ["high", "كثيف"]], ""));
     }
-    bits.push("</div><!--/kind-panel-->");
-    return bits.join("");
+    if (!bits.length) return "";
+    return '<div data-kind-panel="1" class="rounded-2xl border border-amber-200 bg-amber-50 p-3 space-y-1"><div class="text-xs font-extrabold text-amber-950">' + esc(KIND_LABELS[kindKey(hive)] || "") + "</div>" + bits.join("") + "</div><!--/kind-panel-->";
   }
 
   function hiddenFrames() {
@@ -363,7 +367,14 @@
     if (!hive) return;
     this.ensureKindProfiles();
     const key = kindKey(hive);
-    const ops = this.state.settings.kindOps[key].ops;
+    const ops = (this.state.settings.kindOps[key].ops || []).filter((op) => {
+      const action = { brood: "xfer_brood", honey: "xfer_honey", bees: "xfer_bees", pollen: "xfer_honey", comb: "xfer_comb", disc: "xfer_comb" }[op.id] || "hive_boost";
+      return workerAllows(action);
+    });
+    if (!ops.length) {
+      this.toast("خيارات النقل غير ظاهرة لهذا الحساب");
+      return;
+    }
     const same = this.state.hives.filter((item) => item.id !== hive.id && kindKey(item) === key);
     const others = same.length ? same : this.state.hives.filter((item) => item.id !== hive.id);
     const modal = document.getElementById("modalContainer");
@@ -373,7 +384,7 @@
       '<div data-guard-form="true" class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-3 animate-fade-in max-h-[90vh] overflow-y-auto">' +
       '<div class="flex items-center justify-between"><h3 class="font-extrabold text-base text-amber-950">دعم وسحب — ' + esc(KIND_LABELS[key]) + " " + esc(hive.code) +
       '</h3><button type="button" onclick="APP.closeModal()" class="w-8 h-8 rounded-full bg-slate-100 font-bold">✕</button></div>' +
-      '<p class="text-[11px] text-slate-500">' + (key === "modern" ? "النقل بالبراويز بين الخلايا الحديثة فقط." : "نظام البلدي لا يستخدم براويز الخلايا الحديثة. النقل حسب نوع الصندوق.") + "</p>" +
+      '<p class="app-hint text-[11px] text-slate-500">' + (key === "modern" ? "النقل بالبراويز بين الخلايا الحديثة فقط." : "نظام البلدي لا يستخدم براويز الخلايا الحديثة. النقل حسب نوع الصندوق.") + "</p>" +
       '<label class="font-bold text-xs text-slate-700">العملية</label>' +
       '<select id="bwOp" class="w-full border rounded-xl p-2.5 text-xs font-bold">' +
       ops.map((op) => '<option value="' + esc(op.id) + '">' + esc(op.label) + " (" + esc(op.unit) + ") — الرصيد " + stockValue(hive, op.stock) + "</option>").join("") +

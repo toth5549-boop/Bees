@@ -246,6 +246,21 @@
   APP.applyChrome = function () {
     const settings = this.state?.settings || {};
     document.documentElement.dataset.murabbiTheme = settings.theme || "field";
+    document.documentElement.classList.toggle("hide-hints", settings.hidePageHints === true);
+    if (!document.getElementById("hintStyle")) {
+      const style = document.createElement("style");
+      style.id = "hintStyle";
+      style.textContent = ".hide-hints .app-hint{display:none!important}";
+      document.head.appendChild(style);
+    }
+    if (!document.documentElement.dataset.hintWatch && document.getElementById("appMain")) {
+      document.documentElement.dataset.hintWatch = "1";
+      const run = () => {
+        if (typeof this.tagPageHints === "function") this.tagPageHints();
+      };
+      new MutationObserver(run).observe(document.getElementById("appMain"), { childList: true, subtree: true });
+      setTimeout(run, 0);
+    }
     const scale = settings.fontScale === "large" ? "18px" : settings.fontScale === "xlarge" ? "20px" : "";
     document.documentElement.style.fontSize = scale;
     this.syncLangSwitcher();
@@ -392,7 +407,7 @@
       `<div class="flex items-center gap-2 bg-white rounded-2xl border border-slate-200 p-3 shadow-sm">` +
       `<button type="button" onclick="APP.closeSettingsPage()" class="px-3 py-2 rounded-xl bg-emerald-800 text-white text-xs font-extrabold shrink-0">→ ${esc(APP.t("set_back"))}</button>` +
       `<div class="min-w-0"><h2 class="font-black text-base text-slate-900 truncate">${esc(title)}</h2>` +
-      `<p class="text-[11px] text-slate-500">${esc(hint || "")}</p></div></div>`
+      `<p class="app-hint text-[11px] text-slate-500">${esc(hint || "")}</p></div></div>`
     );
   }
 
@@ -401,7 +416,7 @@
       `<button type="button" onclick="APP.openSettingsPage('${id}')" class="w-full text-right bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm flex items-center gap-3">` +
       `<span class="w-11 h-11 rounded-xl bg-emerald-50 flex items-center justify-center text-xl shrink-0">${icon}</span>` +
       `<span class="min-w-0 flex-1"><span class="block font-extrabold text-sm text-slate-900">${esc(title)}</span>` +
-      `<span class="block text-[11px] text-slate-500">${esc(desc)}</span></span>` +
+      `<span class="app-hint block text-[11px] text-slate-500">${esc(desc)}</span></span>` +
       `<span class="text-slate-300 text-lg">‹</span></button>`
     );
   }
@@ -442,7 +457,7 @@
       tile("roadmap", "✅", "خارطة التطوير", "ما اكتمل من المرجع وما لم يبدأ"),
       tile("install", "📲", app.t("set_install"), "تثبيت على أندرويد أو استخدام الكمبيوتر"),
     ].filter(Boolean);
-    return `<div class="space-y-2.5 animate-fade-in"><div class="px-1"><h2 class="font-black text-lg text-slate-900">${esc(app.t("nav_settings"))}</h2><p class="text-[11px] text-slate-500">كل قسم في صفحة. زر الرجوع يعيدك إلى هذه القائمة ثم يخرج من الإعدادات.</p></div>${tiles.join("")}${logoutTile()}</div>`;
+    return `<div class="space-y-2.5 animate-fade-in"><div class="px-1"><h2 class="font-black text-lg text-slate-900">${esc(app.t("nav_settings"))}</h2><p class="app-hint text-[11px] text-slate-500">كل قسم في صفحة. زر الرجوع يعيدك إلى هذه القائمة ثم يخرج من الإعدادات.</p></div>${tiles.join("")}${logoutTile()}</div>`;
   }
 
   function renderAppearance(app) {
@@ -457,12 +472,20 @@
       .filter((lang) => app.isAdmin() || lang.enabledForWorkers !== false)
       .map((lang) => `<button type="button" onclick="APP.setLang('${lang.code}')" class="py-2.5 rounded-xl border text-xs font-extrabold ${app.state.lang === lang.code ? "bg-amber-400 border-amber-500 text-emerald-950" : "bg-white border-slate-200"}">${esc(lang.name)}</button>`)
       .join("");
+    const clock = settings.inspectionClock === "auto" ? "auto" : "manual";
+    const hints = settings.hidePageHints === true;
     return (
       `<div class="space-y-3 animate-fade-in">${pageHead(app.t("set_appearance"), "يُحفظ المظهر على هذا الجهاز")}` +
-      `<div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2"><h3 class="font-extrabold text-sm">اللغة</h3><p class="text-[11px] text-slate-500">تتغير الكلمات فقط. ترتيب الصفحات يبقى كما في العربية من اليمين.</p><div class="grid grid-cols-3 gap-2">${langs}</div></div>` +
+      `<div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2"><h3 class="font-extrabold text-sm">اللغة</h3><p class="app-hint text-[11px] text-slate-500">تتغير الكلمات فقط. ترتيب الصفحات يبقى كما في العربية من اليمين.</p><div class="grid grid-cols-3 gap-2">${langs}</div></div>` +
       `<div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2"><h3 class="font-extrabold text-sm">الألوان</h3><div class="grid grid-cols-3 gap-2">${themeBtn("field", "نهاري")}${themeBtn("honey", "عسلي")}${themeBtn("night", "ليلي")}</div></div>` +
       `<div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2"><h3 class="font-extrabold text-sm">حجم الخط</h3><div class="grid grid-cols-3 gap-2">${fontBtn("normal", "عادي")}${fontBtn("large", "كبير")}${fontBtn("xlarge", "أكبر")}</div></div>` +
-      `<div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2"><h3 class="font-extrabold text-sm">الخلايا في الصف</h3><p class="text-[11px] text-slate-500">عند أربع خلايا يظهر حرف المالك ورقم التسلسل فقط حتى يسهل الاختيار.</p><div class="grid grid-cols-3 gap-2">${colBtn(2)}${colBtn(3)}${colBtn(4)}</div></div></div>`
+      `<div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2"><h3 class="font-extrabold text-sm">الخلايا في الصف</h3><p class="app-hint text-[11px] text-slate-500">عند أربع خلايا يظهر حرف المالك فوق رقم الخلية.</p><div class="grid grid-cols-3 gap-2">${colBtn(2)}${colBtn(3)}${colBtn(4)}</div></div>` +
+      (app.isAdmin()
+        ? `<div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2"><h3 class="font-extrabold text-sm">وقت الفحص</h3><p class="app-hint text-[11px] text-slate-500">إما يعدّل العامل التاريخ، أو يُفرض وقت الجهاز. المدير يبقى قادراً على تعديل الفحص السابق.</p><div class="grid grid-cols-2 gap-2">` +
+          `<button type="button" onclick="APP.setInspectionClock('manual')" class="py-3 rounded-xl border text-xs font-extrabold ${clock === "manual" ? "bg-emerald-800 text-white" : "bg-white"}">العامل يعدّل التاريخ</button>` +
+          `<button type="button" onclick="APP.setInspectionClock('auto')" class="py-3 rounded-xl border text-xs font-extrabold ${clock === "auto" ? "bg-emerald-800 text-white" : "bg-white"}">وقت فعلي إجباري</button></div></div>`
+        : "") +
+      `<button type="button" onclick="APP.setHideHints(${hints ? "false" : "true"})" class="w-full py-3 rounded-xl border text-xs font-extrabold ${hints ? "bg-slate-800 text-white" : "bg-white"}">${hints ? "الشروحات مخفية — إظهارها" : "إخفاء الشروحات في الصفحات"}</button></div>`
     );
   }
 
@@ -478,6 +501,36 @@
     this.saveState();
     this.applyChrome();
     this.render();
+  };
+
+  APP.setInspectionClock = function (mode) {
+    if (!this.isAdmin()) return;
+    this.state.settings.inspectionClock = mode === "auto" ? "auto" : "manual";
+    this.saveState();
+    this.render();
+    this.toast(mode === "auto" ? "وقت الفحص إجباري بساعة الجهاز للعامل" : "يمكن للعامل تعديل تاريخ الفحص ووقته");
+  };
+
+  APP.setHideHints = function (hide) {
+    const off = hide === true || hide === "true";
+    this.state.settings.hidePageHints = off;
+    this.saveState();
+    this.applyChrome();
+    this.render();
+  };
+
+  APP.tagPageHints = function (root) {
+    const scope = root && root.querySelectorAll ? root : document.getElementById("appMain");
+    if (!scope) return;
+    const hintRe = /أعلى المربع|أول خطوة|الاختيارات فارغة|يظهر آخر فحص|ما لا تختاره|يمكن الحفظ|التقييم السريع|كل قسم في صفحة|زر الرجوع يعيدك|تتغير الكلمات فقط|عند أربع خلايا|تُنجز كل خلية|تتحول شارة|لا تُسحب المفاتيح|كل نوع يحتفظ|نظام البلدي|اختر الخلايا|اختر كل خلايا|نوع الصندوق مستقل|الجني المتبقي|بانتظار الإرسال|العلامة تعني|يُحفظ النص|اضغط أي كلمة|الأساسية: العربية|قفل البيانات|أضف اللغة|المصروفات والتقارير|يُحفظ المظهر|شاشة محمية|ملصقات دائرية|تحديث فوري للخليتين|نقل خلايا لموقع|تسجيل صوتي وتكليف|صور هذا الفحص|يمكن إرفاق أكثر|الصورة تُحفظ|الوقت الفعلي|تاريخ الفحص السابق|منفصل عن توزيع|ما اكتمل من المرجع|الثيم، اللغة|اسم الدخول والرقم|إما يعدّل العامل|المدير يبقى/;
+    scope.querySelectorAll("p, span, div").forEach((node) => {
+      if (!node.classList || node.classList.contains("app-hint")) return;
+      if (node.children && node.children.length) return;
+      const text = (node.textContent || "").replace(/\s+/g, " ").trim();
+      if (text.length < 16 || text.length > 320) return;
+      if (!hintRe.test(text)) return;
+      node.classList.add("app-hint");
+    });
   };
 
   function renderUsers(app, accountOnly) {
@@ -515,8 +568,13 @@
             );
           })
           .join("");
+    const admin = app.state.users.find((user) => user.role === "admin");
+    const adminBox = admin
+      ? `<div class="bg-white rounded-2xl border border-slate-200 p-3 space-y-2"><h3 class="font-extrabold text-sm">حساب المدير</h3><p class="app-hint text-[11px] text-slate-500">غيّر الاسم الظاهر واسم الدخول. اترك كلمة المرور فارغة إذا لم ترد تغييرها.</p><input id="adminDisplayName" value="${esc(admin.name || "")}" class="w-full border rounded-xl p-2.5 text-sm font-bold" placeholder="اسم المدير" /><input id="adminLoginName" value="${esc(admin.loginName || "")}" class="w-full border rounded-xl p-2.5 text-sm font-bold" dir="ltr" placeholder="اسم الدخول" /><input id="adminNewPass" type="password" class="w-full border rounded-xl p-2.5 text-sm font-bold" dir="ltr" placeholder="كلمة مرور جديدة اختيارية" autocomplete="new-password" /><button type="button" onclick="APP.saveAdminIdentity()" class="w-full py-2.5 rounded-xl bg-emerald-800 text-white text-xs font-extrabold">حفظ اسم المدير وبيانات الدخول</button></div>`
+      : "";
     return (
       `<div class="space-y-3 animate-fade-in">${pageHead(accountOnly ? "الحساب" : app.t("set_users"), "التبديل لا يحذف البيانات")}` +
+      adminBox +
       `<div class="grid grid-cols-1 gap-2">${cards}</div>` +
       (accountOnly ? "" : `<button type="button" onclick="APP.openCreateUser()" class="w-full py-3 rounded-2xl bg-emerald-800 text-white text-sm font-extrabold">إضافة مستخدم</button>`) +
       `<button type="button" onclick="APP.setUserCredentials('${app.state.currentUserId}')" class="w-full py-2.5 rounded-xl bg-slate-900 text-white text-xs font-extrabold">اسم الدخول وكلمة المرور للحساب الحالي</button>` +
@@ -527,6 +585,40 @@
       `</div>`
     );
   }
+
+  APP.saveAdminIdentity = function () {
+    if (!this.isAdmin()) return;
+    const admin = (this.state.users || []).find((user) => user.role === "admin");
+    if (!admin) return;
+    const name = (document.getElementById("adminDisplayName")?.value || "").trim();
+    const loginName = (document.getElementById("adminLoginName")?.value || "").trim();
+    const password = document.getElementById("adminNewPass")?.value || "";
+    if (!name || !loginName) {
+      this.toast("اكتب الاسم واسم الدخول");
+      return;
+    }
+    const taken = (this.state.users || []).some((user) => user.id !== admin.id && String(user.loginName || "").toLowerCase() === loginName.toLowerCase());
+    if (taken) {
+      this.toast("اسم الدخول مستخدم");
+      return;
+    }
+    if (password && password.length < 4) {
+      this.toast("كلمة المرور 4 أحرف على الأقل، أو اتركها فارغة");
+      return;
+    }
+    if (password && typeof this.hashLoginPassword !== "function") {
+      this.toast("تعذر حفظ كلمة المرور الآن");
+      return;
+    }
+    admin.name = name;
+    admin.loginName = loginName;
+    admin.updatedAt = new Date().toISOString();
+    if (password) admin.passwordHash = this.hashLoginPassword(password);
+    this.saveState();
+    this.renderHeader();
+    this.render();
+    this.toast(password ? "حُفظ الاسم واسم الدخول وكلمة المرور" : "حُفظ الاسم واسم الدخول");
+  };
 
   APP.renameUser = function (id) {
     if (!this.isAdmin()) return;
@@ -1167,11 +1259,13 @@
 
   const originalBack = APP.handleHardwareBack;
   APP.handleHardwareBack = function () {
+    if ((this.viewStack || []).length) return originalBack.call(this);
     if (this.activeTab === "settings" && this.settingsStack && this.settingsStack.length) {
       this.settingsStack.pop();
       this._userNav = true;
       this.renderHeader();
       this.render();
+      window.scrollTo(0, 0);
       return;
     }
     return originalBack.call(this);

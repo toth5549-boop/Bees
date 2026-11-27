@@ -493,11 +493,21 @@
       .concat(Array.isArray(localSettings.deletedUserIds) ? localSettings.deletedUserIds : [])
       .map(String)
       .filter((id, index, list) => id && list.indexOf(id) === index);
+    const deletedHiveIds = []
+      .concat(Array.isArray(remoteSettings.deletedHiveIds) ? remoteSettings.deletedHiveIds : [])
+      .concat(Array.isArray(localSettings.deletedHiveIds) ? localSettings.deletedHiveIds : [])
+      .map(String)
+      .filter((id, index, list) => id && list.indexOf(id) === index);
     out.settings = Object.assign({}, remoteSettings, localSettings, {
       deviceId: localSettings.deviceId || remoteSettings.deviceId || "",
       purgedDemoV1: localSettings.purgedDemoV1 === true || remoteSettings.purgedDemoV1 === true,
       deletedUserIds: deletedUserIds,
+      deletedHiveIds: deletedHiveIds,
     });
+    if (deletedHiveIds.length) {
+      const gone = new Set(deletedHiveIds);
+      out.hives = (out.hives || []).filter((hive) => hive && !gone.has(String(hive.id)));
+    }
     stabilizeUsers(out);
     return out;
   }

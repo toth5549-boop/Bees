@@ -831,6 +831,15 @@
     return "لم تُفحص";
   };
 
+  APP.hiveTrendArrow = function (hive) {
+    const list = ((hive && hive.inspections) || []).slice().sort((a, b) => ((b.date || "") + " " + (b.time || "") + " " + (b.id || "")).localeCompare((a.date || "") + " " + (a.time || "") + " " + (a.id || "")));
+    if (list.length < 2) return "";
+    const word = trendWord(list[0], list[1]);
+    if (word === "تطور") return '<span title="أفضل من السابق" style="color:#047857;background:#fff;border-radius:999px;padding:0 4px;font-weight:900;font-size:13px;line-height:1.1">↑</span>';
+    if (word === "تضعف") return '<span title="أقل من السابق" style="color:#b91c1c;background:#fff;border-radius:999px;padding:0 4px;font-weight:900;font-size:13px;line-height:1.1">↓</span>';
+    return "";
+  };
+
   APP.openInspectionEditor = function (hiveId, insId) {
     this._editInspection = { hiveId, id: insId };
     this.pushView({ name: "inspection_form", hiveId, inspectionId: insId });
@@ -876,9 +885,19 @@
     return '<label class="min-h-[8.5rem] rounded-2xl text-center cursor-pointer text-white flex flex-col items-center justify-center gap-1 px-2 py-4" style="background:' + color + '">' + camera + '<div class="text-xl font-black leading-none">' + label + '</div><div class="text-sm font-extrabold">اضغط للتصوير</div><input type="file" accept="image/*" capture="environment" multiple data-side="' + side + '" class="hidden" onchange="APP.handleHivePhotoWebpLocalSave(event, \'' + hiveId + "')\" /></label>";
   }
 
+  APP.toggleHiveWebp = function (hiveId) {
+    const hive = (this.state.hives || []).find((item) => item.id === hiveId);
+    if (!hive) return;
+    hive.webpCapture = hive.webpCapture === false;
+    this.saveState();
+    this.render();
+    this.toast(hive.webpCapture === false ? "أُوقف التقاط ورفع صورة WebP لهذه الخلية" : "فُعّل التقاط ورفع صورة WebP");
+  };
+
   function photoLead(hive, record) {
-    if (!hive) return "";
-    const hint = '<p id="inspectionPhotoHint" class="text-[11px] font-bold text-sky-900">أول خطوة هي تصوير الجوال نفسه. الصورة تُحفظ فوراً على الجهاز ولا تُحذف إذا تأخر اعتماد الفحص.</p><div id="pendingPhotoStrip" class="flex gap-1 overflow-x-auto"></div>';
+    if (!hive || hive.webpCapture === false) return "";
+    if (!lineAllowed("inspect_photo", "hive_inspect")) return photoTiles(hive, record);
+    const hint = '<p class="app-hint text-[11px] font-bold text-sky-900">أول خطوة هي تصوير الجوال نفسه. الصورة تُحفظ فوراً على الجهاز ولا تُحذف إذا تأخر اعتماد الفحص.</p><div id="pendingPhotoStrip" class="flex gap-1 overflow-x-auto"></div>';
     const tiles = photoTiles(hive, record);
     if (hive.hiveCategory === "traditional") {
       return '<div class="rounded-2xl border border-amber-300 bg-amber-50 p-3 space-y-2"><div class="text-sm font-black text-amber-950">تصوير الخلية البلدية</div>' + hint +
@@ -898,13 +917,17 @@
     const hive = this.state.hives.find((item) => item.id === hiveId);
     const record = edit && hive ? (hive.inspections || []).find((item) => item.id === edit.id) : null;
     if (record && record.audioDataUrl) this.recordedAudioUrl = record.audioDataUrl;
+    const clockAuto = !!(this.state.settings && this.state.settings.inspectionClock === "auto" && !(this.isAdmin && this.isAdmin()));
+    const clockLocked = clockAuto;
     const date = record?.date || today();
+    const dateValue = clockLocked && !record ? today() : date;
+    const timeValue = clockLocked && !record ? new Date().toTimeString().slice(0, 5) : (record?.time || new Date().toTimeString().slice(0, 5));
     const block =
       '<input id="insEditId" type="hidden" value="' + esc(record?.id || "") + '" />' +
-      '<label class="block text-[11px] font-bold text-slate-600">' + (record ? "تاريخ الفحص السابق يبقى كما هو" : "تاريخ الفحص ووقته") + "</label>" +
+      '<label class="block text-[11px] font-bold text-slate-600">' + (record ? "تاريخ الفحص السابق يبقى كما هو" : clockLocked ? "الوقت الفعلي يُسجَّل تلقائياً ولا يُعدَّل" : "تاريخ الفحص ووقته") + "</label>" +
       '<div class="grid grid-cols-2 gap-2 mb-2">' +
-      '<input id="insDate" type="date" value="' + esc(date) + '" class="w-full border rounded-xl p-2 text-xs font-bold" />' +
-      '<input id="insTime" type="time" value="' + esc(record?.time || new Date().toTimeString().slice(0, 5)) + '" class="w-full border rounded-xl p-2 text-xs font-bold" />' +
+      '<input id="insDate" type="date" value="' + esc(dateValue) + '"' + (clockLocked ? ' readonly tabindex="-1" onfocus="this.blur()"' : "") + ' class="w-full border rounded-xl p-2 text-xs font-bold' + (clockLocked ? " bg-slate-100" : "") + '" />' +
+      '<input id="insTime" type="time" value="' + esc(timeValue) + '"' + (clockLocked ? ' readonly tabindex="-1" onfocus="this.blur()"' : "") + ' class="w-full border rounded-xl p-2 text-xs font-bold' + (clockLocked ? " bg-slate-100" : "") + '" />' +
       "</div>";
     const last = hive && (hive.inspections || [])[0];
     const prefill = !record && this.state.settings && this.state.settings.prefillLastInspection && last;
@@ -932,21 +955,25 @@
     };
     const withFrames = !!(hive && hive.hiveCategory === "modern");
     const frameBox = (id, key) => (withFrames ? { id, value: shownFrame(key), unit: "برواز" } : null);
+    const kindName = hive && hive.hiveCategory === "traditional" ? (["logs", "shamrani", "muhayli", "jizani"].includes(hive.traditionalSubtype) ? hive.traditionalSubtype : "logs") : "modern";
+    const kindInspect = ((((this.state.settings || {}).kindOps || {})[kindName] || {}).inspect) || {};
+    const kindOn = (key) => kindName === "modern" ? true : kindInspect[key] !== false;
     const top =
+      '<div data-visual-inspect="1" class="space-y-2">' +
       '<div class="flex gap-2">' +
       (lineAllowed("inspect_fill", "hive_inspect") ? '<button type="button" id="fillToggle" data-fill="' + (filled ? "active" : "empty") + '" onclick="APP.toggleHiveFill()" class="flex-1 py-4 rounded-2xl text-white font-black" style="background:' + (filled ? "#047857" : "#ea580c") + '">' + (filled ? "مليانة" : "فارغة") + "</button>" : '<input type="hidden" id="fillToggle" data-fill="' + (filled ? "active" : "empty") + '" />') +
       (lineAllowed("inspect_precise", "hive_inspect") ? '<button type="button" id="preciseToggle" data-on="' + (preciseOn ? "1" : "0") + '" onclick="APP.togglePreciseInspect()" class="px-3 rounded-2xl bg-slate-900 text-white text-xs font-extrabold">تقييم دقيق</button>' : "") +
       "</div>" +
       treatmentBanner(hive || {}) +
       '<input type="hidden" id="insStatus" value="' + (filled ? "active" : "empty") + '" />' +
-      '<p class="text-[11px] text-slate-500">' + (prefill ? "يظهر آخر فحص. غيّر ما تغيّر فقط. الضغط على البطاقة نفسها يزيل الاختيار." : "الاختيارات فارغة. ما لا تختاره لا يُحسب مفحوصاً. يمكن الحفظ بصورة أو ملاحظة فقط.") + "</p>" +
-      (withFrames ? '<p class="text-[11px] font-bold text-emerald-800">التقييم السريع بالبطاقة، والرقم بجانبها عدد البراويز. مثال: متوسط 5 يعني خمسة براويز.</p>' : "") +
-      (lineAllowed("inspect_strength", "hive_inspect") ? '<p class="text-[11px] font-extrabold text-slate-500">قوة الطائفة</p>' + visualRow("visStrength", pick("strength"), [
+      '<p class="app-hint text-[11px] text-slate-500">' + (prefill ? "يظهر آخر فحص. غيّر ما تغيّر فقط. الضغط على البطاقة نفسها يزيل الاختيار." : "الاختيارات فارغة. ما لا تختاره لا يُحسب مفحوصاً. يمكن الحفظ بصورة أو ملاحظة فقط.") + "</p>" +
+      (withFrames ? '<p class="app-hint text-[11px] font-bold text-emerald-800">التقييم السريع بالبطاقة، والرقم بجانبها عدد البراويز. مثال: متوسط 5 يعني خمسة براويز.</p>' : "") +
+      (lineAllowed("inspect_strength", "hive_inspect") && kindOn("strength") ? '<p class="text-[11px] font-extrabold text-slate-500">قوة الطائفة</p>' + visualRow("visStrength", pick("strength"), [
         { value: "strong", title: "قوية", mark: "●", bg: "#047857" },
         { value: "mid", title: "متوسطة", mark: "▲", bg: "#d4a017" },
         { value: "weak", title: "ضعيفة", mark: "■", bg: "#b91c1c" },
       ], 3, frameBox("visStrengthCount", "strength")) : "") +
-      (lineAllowed("inspect_brood", "hive_inspect") ? '<p class="text-[11px] font-extrabold text-slate-500">الحضنة</p>' + visualRow("visBrood", pick("brood"), [
+      (lineAllowed("inspect_brood", "hive_inspect") && kindOn("brood") ? '<p class="text-[11px] font-extrabold text-slate-500">الحضنة</p>' + visualRow("visBrood", pick("brood"), [
         { value: "great", title: "ممتازة", mark: "●", bg: "#047857" },
         { value: "mid", title: "وسط", mark: "▲", bg: "#d4a017" },
         { value: "weak", title: "ضعيفة", mark: "◆", bg: "#b91c1c" },
@@ -958,7 +985,7 @@
         { value: "low", title: "قليلة", mark: "◦", bg: "#ea580c" },
         { value: "none", title: "لا نحل", mark: "○", bg: "#b91c1c" },
       ], 4, frameBox("visBeesCount", "bees")) : "") +
-      (lineAllowed("inspect_honey", "hive_inspect") ? '<p class="text-[11px] font-extrabold text-slate-500">العسل</p>' + visualRow("visHoney", pick("honey"), [
+      (lineAllowed("inspect_honey", "hive_inspect") && kindOn("honey") ? '<p class="text-[11px] font-extrabold text-slate-500">العسل</p>' + visualRow("visHoney", pick("honey"), [
         { value: "high", title: "كثير", mark: "●", bg: "#047857" },
         { value: "mid", title: "متوسط", mark: "▲", bg: "#d4a017" },
         { value: "low", title: "قليل", mark: "◆", bg: "#ea580c" },
@@ -968,7 +995,8 @@
         { value: "high", title: "جيد", mark: "●", bg: "#047857" },
         { value: "mid", title: "قليل", mark: "▲", bg: "#d4a017" },
         { value: "none", title: "لا يوجد", mark: "○", bg: "#b91c1c" },
-      ], 3, frameBox("visPollenCount", "pollen")) : "");
+      ], 3, frameBox("visPollenCount", "pollen")) : "") +
+      "</div>";
     next = next.replace('<div id="preciseFrameBox"', top + '<div id="preciseFrameBox"');
     const lead = editBanner(record) + block + photoLead(hive, record);
     if (!next.replace(/(<button type="button" onclick="APP\.triggerBack\(\)"[\s\S]*?<\/button>\s*<\/div>)/, "$1" + lead).includes("insEditId") && next.indexOf("insEditId") < 0) {
@@ -981,16 +1009,30 @@
       next = next.replace("💾 حفظ الفحص واعتماد الإشارة الضوئية والمهام", "💾 حفظ التعديل مع بقاء تاريخ الفحص");
     }
     next = next.replace(/<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-2"><div class="text-xs font-extrabold text-amber-950">صور الخلية البلدية[\s\S]*?<\/label><\/div><\/div>/, "");
-    next = next.replace(/<!--perm:inspect_photo-->[\s\S]*?<!--\/perm:inspect_photo-->/, "");
-    next = next.replace(/<div class="grid grid-cols-2 gap-3">[\s\S]*?<!--\/perm:inspect_queen-->\s*<\/div>/, "");
-    next = next.replace(/<div data-kind-panel="1"[\s\S]*?<!--\/kind-panel-->/, "");
-    if (next.indexOf("visStrength") < 0) {
+    if ((hive && hive.webpCapture === false) || !lineAllowed("inspect_photo", "hive_inspect")) {
+      next = next.replace(/<!--perm:inspect_photo-->[\s\S]*?<!--\/perm:inspect_photo-->/g, "");
+    }
+    if (!lineAllowed("inspect_varroa", "hive_inspect")) {
+      next = next.replace(/<!--perm:inspect_varroa-->[\s\S]*?<!--\/perm:inspect_varroa-->/g, "");
+    }
+    if (!lineAllowed("inspect_queen", "hive_inspect")) {
+      next = next.replace(/<!--perm:inspect_queen-->[\s\S]*?<!--\/perm:inspect_queen-->/g, "");
+    }
+    if (!lineAllowed("inspect_notes", "hive_inspect")) {
+      next = next.replace(/<!--perm:inspect_notes-->[\s\S]*?<!--\/perm:inspect_notes-->/g, "");
+    }
+    if (!lineAllowed("inspect_voice", "hive_inspect")) {
+      next = next.replace(/<!--perm:inspect_voice-->[\s\S]*?<!--\/perm:inspect_voice-->/g, "");
+    }
+    if (!lineAllowed("inspect_ai", "hive_inspect")) {
+      next = next.replace(/<!--perm:inspect_ai-->[\s\S]*?<!--\/perm:inspect_ai-->/g, "");
+    }
+    if (next.indexOf("data-visual-inspect") < 0) {
       next = next.replace(
         '<button type="button" onclick="APP.saveInspectionForm',
         top + '<button type="button" onclick="APP.saveInspectionForm',
       );
     }
-    next = next.replace(/<!--perm:inspect_varroa-->[\s\S]*?<!--\/perm:inspect_varroa-->/, "");
     if (record) {
       setTimeout(function () {
         const set = (id, value) => {
@@ -1256,10 +1298,20 @@
     const created = (hive.inspections || [])[0];
     if (created) created.visual = visual;
     const old = editId ? (hive.inspections || []).find((item) => item.id === editId) : null;
-    if (created && chosen) created.date = chosen;
-    else if (created && old) created.date = old.date;
-    if (created && clock) created.time = clock;
-    else if (created && old && old.time) created.time = old.time;
+    if (created && this.state.settings && this.state.settings.inspectionClock === "auto" && !(this.isAdmin && this.isAdmin())) {
+      if (!editId) {
+        created.date = today();
+        created.time = new Date().toTimeString().slice(0, 5);
+      } else if (old) {
+        created.date = old.date;
+        created.time = old.time || created.time;
+      }
+    } else {
+      if (created && chosen) created.date = chosen;
+      else if (created && old) created.date = old.date;
+      if (created && clock) created.time = clock;
+      else if (created && old && old.time) created.time = old.time;
+    }
     if (editId && created && created.id !== editId) {
       if (old && old !== created) {
         created.createdById = old.createdById;
@@ -1387,15 +1439,23 @@
         lineAllowed("xfer_brood", "hive_boost") ? { value: "brood", title: "حضنة", mark: "●", bg: "#047857" } : null,
         lineAllowed("xfer_honey", "hive_boost") ? { value: "honey", title: "عسل", mark: "▲", bg: "#d4a017" } : null,
         lineAllowed("xfer_bees", "hive_boost") ? { value: "bees", title: "نحل", mark: "◆", bg: "#0369a1" } : null,
+        lineAllowed("xfer_comb", "hive_boost") ? { value: "comb", title: "قرص", mark: "▣", bg: "#7c2d12" } : null,
       ].filter(Boolean);
-      if (!dirs.length || !frames.length) {
+      const opSelect = modal.querySelector("#bwOp");
+      if (opSelect) {
+        const allow = { brood: "xfer_brood", honey: "xfer_honey", bees: "xfer_bees", pollen: "xfer_honey", comb: "xfer_comb", disc: "xfer_comb" };
+        Array.from(opSelect.options).forEach((opt) => {
+          if (!lineAllowed(allow[opt.value] || "hive_boost", "hive_boost")) opt.remove();
+        });
+      }
+      if (!dirs.length || (!frames.length && !(opSelect && opSelect.options.length))) {
         this.toast("خيارات النقل غير ظاهرة لهذا الحساب");
         this.forceCloseModal();
         return;
       }
       modal.innerHTML = modal.innerHTML
         .replace(/<select id="bwDirection"[\s\S]*?<\/select>/, visualChoices("bwDirection", dirs[0].value, dirs))
-        .replace(/<select id="bwFrameType"[\s\S]*?<\/select>/, visualChoices("bwFrameType", frames[0].value, frames, frames.length))
+        .replace(/<select id="bwFrameType"[\s\S]*?<\/select>/, frames.length ? visualChoices("bwFrameType", frames[0].value, frames, frames.length) : "$&")
         .replace(/<select id="bwOtherHive"[\s\S]*?<\/select>/, hiveTiles("bwOtherHive", "", "", hiveId));
     };
   }

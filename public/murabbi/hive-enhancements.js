@@ -161,7 +161,7 @@
       "📸 إرفاق صورة برواز (WebP):</span>",
       "📸 إرفاق صورة برواز (WebP):</span>" + hint,
     );
-    if (!hive || hive.hiveCategory !== "traditional") {
+    if (!hive || hive.hiveCategory !== "traditional" || hive.webpCapture === false || (typeof APP.canAction === "function" && !APP.canAction("inspect_photo"))) {
       return html
         .replace("التقاط / اختيار صورة", "كاميرا الجوال")
         .replace(

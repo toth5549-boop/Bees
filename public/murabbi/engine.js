@@ -120,6 +120,7 @@
       pushHistoryState(routeTag) {
         try {
           window.history.pushState({ appRoute: routeTag, ts: Date.now() }, '', `#${routeTag}`);
+          window.__murabbiHist = (window.__murabbiHist || 0) + 1;
         } catch (e) {}
       }
     };
@@ -141,10 +142,20 @@
         const hash = window.location.hash && window.location.hash.length > 1 ? window.location.hash : '#' + tab;
         window.history.replaceState({ appRoute: tab }, '', hash);
         window.history.pushState({ appRoute: 'guard' }, '', hash);
+        window.__murabbiHist = 1;
       } catch (e) {}
     });
 
     window.addEventListener('popstate', () => {
+      if (window.__murabbiLeave) return;
+      const exitModal = document.getElementById('exitAppModal');
+      if (exitModal && !exitModal.classList.contains('hidden')) {
+        exitModal.classList.add('hidden');
+        try {
+          window.history.pushState({ appRoute: 'guard' }, '', window.location.hash || '#app');
+        } catch (e) {}
+        return;
+      }
       // إعادة تثبيت الحاجز فوراً لمنع خروج الجوال من تطبيق الـ PWA
       try {
         window.history.pushState({ appRoute: 'guard' }, '', window.location.hash || '#app');
@@ -186,8 +197,8 @@
     const I18N = {
       ar: {
         dir: 'rtl',
-        appTitle: 'منحل شوكة النماص',
-        appSub: 'المُربّي الذكي • النظام الميداني المتكامل',
+        appTitle: 'المربي الذكي',
+        appSub: 'منحل شوكة النماص',
         nav_home: 'الرئيسية',
         nav_hives: 'الخلايا',
         nav_tasks: 'المهام',
@@ -215,8 +226,8 @@
       },
       en: {
         dir: 'ltr',
-        appTitle: 'Shawkah Al-Namas Apiary',
-        appSub: 'Smart Beekeeper • Field Operations PWA',
+        appTitle: 'Smart Beekeeper',
+        appSub: 'Shawkah Al-Namas Apiary',
         nav_home: 'Home',
         nav_hives: 'Hives',
         nav_tasks: 'Tasks',
@@ -709,18 +720,40 @@
         const tab = tabs.includes(hash) ? hash : (tabs.includes(saved.tab) ? saved.tab : 'home');
         this.activeTab = tab;
         if (saved.tab === tab) {
-          if (Array.isArray(saved.viewStack)) this.viewStack = saved.viewStack.filter(item => item && item.name);
+          if (Array.isArray(saved.viewStack)) {
+            this.viewStack = saved.viewStack.filter((item) => item && item.name && item.name !== "inspection_form");
+          }
           if (Array.isArray(saved.settingsStack)) this.settingsStack = saved.settingsStack.filter(item => typeof item === 'string');
           if (saved.reportsSubTab) this.reportsSubTab = saved.reportsSubTab;
           if (saved.opsTab) this.opsTab = saved.opsTab;
+        }
+        let live = null;
+        try { live = JSON.parse(sessionStorage.getItem("murabbi_live_inspection") || "null"); } catch (e) {}
+        const leftInspection = sessionStorage.getItem("murabbi_left_inspection") === "1";
+        if (!leftInspection && live && live.name === "inspection_form" && live.hiveId) {
+          this.viewStack = this.viewStack || [];
+          this.viewStack.push(live);
         }
       },
 
       rememberRoute() {
         try {
+          const stack = (this.viewStack || []).filter((item) => item && item.name && item.name !== "inspection_form");
+          const top = (this.viewStack || [])[(this.viewStack || []).length - 1];
+          if (top && top.name === "inspection_form" && top.hiveId) {
+            sessionStorage.setItem("murabbi_live_inspection", JSON.stringify({
+              name: "inspection_form",
+              hiveId: top.hiveId,
+              inspectionId: top.inspectionId || "",
+              taskId: top.taskId || ""
+            }));
+            sessionStorage.removeItem("murabbi_left_inspection");
+          } else {
+            sessionStorage.removeItem("murabbi_live_inspection");
+          }
           sessionStorage.setItem('murabbi_route', JSON.stringify({
             tab: this.activeTab,
-            viewStack: this.viewStack || [],
+            viewStack: stack,
             settingsStack: this.settingsStack || [],
             reportsSubTab: this.reportsSubTab || '',
             opsTab: this.opsTab || ''
@@ -871,7 +904,7 @@
       strengthBand(light) {
         const code = light && light.code;
         if (code === "strong") return { bg: "bg-emerald-600", text: "text-white", word: "قوية" };
-        if (code === "medium") return { bg: "bg-amber-400", text: "text-amber-950", word: "متوسطة" };
+        if (code === "medium") return { bg: "bg-yellow-400", text: "text-yellow-950", word: "متوسطة" };
         if (code === "weak") return { bg: "bg-rose-600", text: "text-white", word: "ضعيفة" };
         if (code === "empty") return { bg: "bg-slate-400", text: "text-white", word: "فارغة" };
         return { bg: "bg-slate-300", text: "text-slate-900", word: "لم تُفحص" };
@@ -933,6 +966,13 @@
         const modalOpen = modal && !modal.classList.contains('hidden');
         if (!live && !modalOpen && NAV_GUARD.isDirty) NAV_GUARD.clear();
         NAV_GUARD.requestLeave(() => {
+          if ((this.viewStack || []).some((view) => view && view.name === "inspection_form")) {
+            try {
+              sessionStorage.setItem("murabbi_left_inspection", "1");
+              sessionStorage.removeItem("murabbi_live_inspection");
+            } catch (e) {}
+            if (typeof this.clearInspectionDraft === "function") this.clearInspectionDraft();
+          }
           this.viewStack = [];
           this.activeTab = tab;
           if (tab === 'reports' && !this.isAdmin() && this.reportsSubTab === 'ai_studio') {
@@ -949,6 +989,9 @@
 
       pushView(viewObj) {
         NAV_GUARD.requestLeave(() => {
+          if (viewObj && viewObj.name === "inspection_form") {
+            try { sessionStorage.removeItem("murabbi_left_inspection"); } catch (e) {}
+          }
           viewObj.cameFromScroll = window.scrollY || document.documentElement.scrollTop || 0;
           this.viewStack.push(viewObj);
           NAV_GUARD.pushHistoryState(viewObj.name);
@@ -974,6 +1017,13 @@
         const leaving = this.viewStack[this.viewStack.length - 1];
         if (!leaving) return null;
         this.viewStack.pop();
+        if (leaving.name === "inspection_form") {
+          try {
+            sessionStorage.setItem("murabbi_left_inspection", "1");
+            sessionStorage.removeItem("murabbi_live_inspection");
+          } catch (e) {}
+          if (typeof this.clearInspectionDraft === "function") this.clearInspectionDraft(leaving.hiveId);
+        }
         this._returnScroll = typeof leaving.cameFromScroll === 'number' ? leaving.cameFromScroll : null;
         this._returnHive = leaving.hiveId || '';
         return leaving;
@@ -1008,14 +1058,43 @@
           this.restorePlace();
           return;
         }
+        if (this.activeTab === 'settings' && (this.settingsStack || []).length) {
+          this.settingsStack.pop();
+          this._userNav = true;
+          this.renderHeader();
+          this.render();
+          window.scrollTo(0, 0);
+          return;
+        }
         if (this.activeTab !== 'home') {
           this.activeTab = 'home';
+          this.settingsStack = [];
           this._userNav = true;
           this.updateNavStyles();
           this.renderHeader();
           this.render();
           window.scrollTo(0, 0);
+          return;
         }
+        const exitModal = document.getElementById('exitAppModal');
+        if (exitModal) exitModal.classList.remove('hidden');
+      },
+
+      stayInApp() {
+        document.getElementById('exitAppModal')?.classList.add('hidden');
+      },
+
+      exitMurabbiApp() {
+        document.getElementById('exitAppModal')?.classList.add('hidden');
+        const nav = window.navigator;
+        if (nav && nav.app && typeof nav.app.exitApp === 'function') {
+          nav.app.exitApp();
+          return;
+        }
+        window.__murabbiLeave = true;
+        try { window.close(); } catch (e) {}
+        const steps = (window.__murabbiHist || 1) + 1;
+        setTimeout(() => { try { history.go(-steps); } catch (e) {} }, 40);
       },
 
       updateNavStyles() {
@@ -1141,7 +1220,7 @@
                 <span class="w-11 h-11 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center text-2xl shrink-0">📷</span>
                 <div class="min-w-0">
                   <div class="font-extrabold text-xs sm:text-sm text-slate-800 truncate">${this.t('qa_ocr')}</div>
-                  <div class="text-[10px] text-slate-500 truncate">ملصقات دائرية مثل 423</div>
+                  <div class="text-[10px] text-slate-500 truncate app-hint">ملصقات دائرية مثل 423</div>
                 </div>
               </button>
 
@@ -1149,7 +1228,7 @@
                 <span class="w-11 h-11 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center text-2xl shrink-0">🔄</span>
                 <div class="min-w-0">
                   <div class="font-extrabold text-xs sm:text-sm text-slate-800 truncate">${this.t('qa_boost')}</div>
-                  <div class="text-[10px] text-slate-500 truncate">تحديث فوري للخليتين</div>
+                  <div class="text-[10px] text-slate-500 truncate app-hint">تحديث فوري للخليتين</div>
                 </div>
               </button>
 
@@ -1157,7 +1236,7 @@
                 <span class="w-11 h-11 rounded-xl bg-teal-100 text-teal-800 flex items-center justify-center text-2xl shrink-0">🚚</span>
                 <div class="min-w-0">
                   <div class="font-extrabold text-xs sm:text-sm text-slate-800 truncate">ترحيل منحل / موقع جديد</div>
-                  <div class="text-[10px] text-slate-500 truncate">نقل خلايا لموقع أو دفاية</div>
+                  <div class="text-[10px] text-slate-500 truncate app-hint">نقل خلايا لموقع أو دفاية</div>
                 </div>
               </button>
 
@@ -1165,7 +1244,7 @@
                 <span class="w-11 h-11 rounded-xl bg-sky-100 text-sky-800 flex items-center justify-center text-2xl shrink-0">💬</span>
                 <div class="min-w-0">
                   <div class="font-extrabold text-xs sm:text-sm text-slate-800 truncate">${this.t('qa_voice')}</div>
-                  <div class="text-[10px] text-slate-500 truncate">تسجيل صوتي وتكليف</div>
+                  <div class="text-[10px] text-slate-500 truncate app-hint">تسجيل صوتي وتكليف</div>
                 </div>
               </button>
 
@@ -1361,7 +1440,7 @@
               </div>
             </div>
             <!--/view:hives_tools-->
-            <p class="text-[10px] font-bold text-slate-500 px-1">أعلى المربع لون القوة: أخضر قوية، أصفر متوسطة، أحمر ضعيفة. أسفل المربع تاريخ الفحص: أخضر اليوم، أزرق أسبوع، أصفر 14 يوماً، برتقالي 3 أسابيع، أحمر بعدها.</p>
+            <p class="app-hint text-[10px] font-bold text-slate-500 px-1">أعلى المربع لون القوة: أخضر قوية، أصفر متوسطة، أحمر ضعيفة. أسفل المربع تاريخ الفحص: أخضر اليوم، أزرق أسبوع، أصفر 14 يوماً، برتقالي 3 أسابيع، أحمر بعدها.</p>
             ${filtered.length === 0 ? `
               <div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
                 لا توجد خلايا مطابقة لخيارات البحث أو الفلترة الحالية.
@@ -1381,12 +1460,13 @@
                   const showBoost = this.canAction("hive_boost") && (!this.canSee || this.canSee("view_hives_boost"));
                   const named = this.hiveStrengthWord ? this.hiveStrengthWord(h) : "";
                   const strengthWord = named && named !== "لم تُفحص" && !String(named).endsWith("%") ? named : band.word;
-                  const head = `<div class="${band.bg} ${band.text} flex items-center justify-between gap-1 px-1.5 py-1.5"><span class="min-w-0 truncate font-black leading-none tabular-nums ${String(serial).length > 4 ? 'text-[13px]' : 'text-base'}">${letter}-${serial}</span>${showStrength ? `<span class="shrink-0 font-black text-[11px] leading-none">${strengthWord}</span>` : ""}</div>`;
+                  const trend = this.hiveTrendArrow ? this.hiveTrendArrow(h) : "";
+                  const head = `<div class="${band.bg} ${band.text} flex items-center justify-between gap-1 px-1.5 py-1.5"><span class="min-w-0 truncate font-black leading-none tabular-nums ${String(serial).length > 4 ? 'text-[13px]' : 'text-base'}">${letter}-${serial}</span>${showStrength ? `<span class="shrink-0 font-black text-[11px] leading-none">${strengthWord}${trend}</span>` : trend}</div>`;
                   if (this.hivesGridCols === 4) {
                     return `
-                      <div onclick="APP.pushView({ name: 'hive_detail', hiveId: '${h.id}' })" data-hive-anchor="${h.id}" class="rounded-2xl border-2 ${tl.cardBorder} shadow-sm cursor-pointer min-w-0 overflow-hidden min-h-[92px] flex flex-col">
-                        ${head}
-                        <div class="${age.bg} flex-1"></div>
+                      <div onclick="APP.pushView({ name: 'hive_detail', hiveId: '${h.id}' })" data-hive-anchor="${h.id}" class="rounded-2xl border-2 ${tl.cardBorder} shadow-sm cursor-pointer min-w-0 overflow-hidden min-h-[84px] flex flex-col">
+                        <div class="${band.bg} ${band.text} text-center font-black text-lg leading-none py-2">${letter}</div>
+                        <div class="${age.bg} text-slate-950 text-center font-black text-base leading-none py-2 flex-1 flex items-center justify-center gap-1">${serial}${trend}</div>
                       </div>
                     `;
                   }
@@ -1458,7 +1538,7 @@
                         return `
                           <button onclick="APP.pushView({ name: 'hive_detail', hiveId: '${h.id}' })"
                             class="px-2.5 py-1.5 rounded-lg ${age.bg} border-2 ${tl.cardBorder} text-xs font-extrabold text-slate-800">
-                            ${tl.dot} ${h.code} <span class="text-[10px] text-emerald-700">(${h.status==='active'?(this.hiveStrengthWord ? this.hiveStrengthWord(h) : (this.hasHiveScore(h)?h.score+'%':'لم تُفحص')):tl.label})</span>
+                            ${tl.dot} ${h.code} ${this.hiveTrendArrow ? this.hiveTrendArrow(h) : ""} <span class="text-[10px] text-emerald-700">(${h.status==='active'?(this.hiveStrengthWord ? this.hiveStrengthWord(h) : (this.hasHiveScore(h)?h.score+'%':'لم تُفحص')):tl.label})</span>
                           </button>
                         `;
                       }).join('')}
@@ -1495,7 +1575,7 @@
                   ${this.canAction('hive_classify') ? `<button onclick="APP.openHiveClassificationModal('${h.id}')" class="mt-1 px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[10px] font-bold">تعديل نوع الصندوق/البراويز</button>` : ''}
                 </div>
                 <span class="px-3 py-1.5 rounded-xl border ${tl.badgeCls} font-black text-xs shrink-0">
-                  ${(!this.canSee || this.canSee('view_detail_strength') || (this.canAction && this.canAction('inspect_strength'))) ? (this.hiveStrengthWord ? this.hiveStrengthWord(h) : tl.label) : ''} ${h.status==='active' && !(h.evaluation && h.evaluation.strength) && !(((h.inspections || [])[0] || {}).visual || {}).strength && this.hasHiveScore(h) ? '(' + h.score + '%)' : ''}
+                  ${(!this.canSee || this.canSee('view_detail_strength') || (this.canAction && this.canAction('inspect_strength'))) ? (this.hiveStrengthWord ? this.hiveStrengthWord(h) : tl.label) : ''} ${this.hiveTrendArrow ? this.hiveTrendArrow(h) : ''} ${h.status==='active' && !(h.evaluation && h.evaluation.strength) && !(((h.inspections || [])[0] || {}).visual || {}).strength && this.hasHiveScore(h) ? '(' + h.score + '%)' : ''}
                 </span>
               </div>
 
@@ -1532,12 +1612,13 @@
                   <span>🔄</span><span>${this.t('boost_withdraw')}</span>
                 </button>` : ''}
 
-                ${this.canAction('inspect_photo') ? `
+                ${this.canAction('inspect_photo') && h.webpCapture !== false ? `
                 <label class="py-3 px-3 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-950 border border-sky-200 font-extrabold text-xs text-center cursor-pointer flex items-center justify-center gap-1.5">
                   <span>📸</span><span>${this.t('capture_webp')}</span>
                   <input type="file" accept="image/*" capture="environment" class="hidden" onchange="APP.handleHivePhotoWebpLocalSave(event, '${h.id}')" />
                 </label>` : ''}
               </div>
+              <button type="button" onclick="APP.toggleHiveWebp('${h.id}')" class="w-full py-2 rounded-xl border text-[11px] font-extrabold ${h.webpCapture === false ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-emerald-50 border-emerald-200 text-emerald-900'}">التقاط / رفع صورة WebP: ${h.webpCapture === false ? 'متوقف' : 'مفعّل'}</button>
 
               ${this.canAction('report_ai') ? `
                 <button onclick="APP.aiSelectedHiveId='${h.id}'; APP.aiSelectedPhotoIds=[]; APP.reportsSubTab='ai_studio'; APP.switchTab('reports')"
@@ -1557,16 +1638,23 @@
                 </div>
               </div>
               ${(h.photos||[]).length === 0 ? '<p class="text-xs text-slate-400">لا توجد صور ملتقطة لهذه الخلية بعد.</p>' : `
-                <div id="hivePhotoGrid" class="grid grid-cols-3 gap-2">
-                  ${(h.photos||[]).filter((p) => { const f = this.photoSideFilter || "all"; if (f === "all") return true; if (f === "frame") return p.side === "frame" || (!p.side && p.kind !== "entrance"); return p.side === f; }).map((p) => `
+                <div id="hivePhotoGrid" class="grid ${this.hivePhotoExpanded === h.id ? "grid-cols-3" : "grid-cols-2"} gap-2">
+                  ${(() => {
+                    const shots = (h.photos||[]).filter((p) => { const f = this.photoSideFilter || "all"; if (f === "all") return true; if (f === "frame") return p.side === "frame" || (!p.side && p.kind !== "entrance"); return p.side === f; });
+                    this._hivePhotoVisible = shots.length;
+                    const open = this.hivePhotoExpanded === h.id;
+                    const shown = open ? shots : shots.slice(0, 2);
+                    return shown.map((p) => `
                     <div onclick="APP.openInspectionPhoto('${h.id}', '${p.id}')" class="relative rounded-xl overflow-hidden border border-slate-200 aspect-square bg-slate-100 cursor-pointer hover:ring-2 hover:ring-emerald-500">
                       <img data-photo="${p.id}" src="${p.dataUrl || ""}" alt="صورة الخلية ${h.code}" class="w-full h-full object-cover" />
                       ${p.dataUrl ? "" : '<span data-photo-wait="' + p.id + '" class="absolute inset-0 flex items-center justify-center text-[10px] text-slate-500 px-1 text-center">تصل الصورة</span>'}
                       <span class="absolute top-1 left-1 bg-emerald-900/80 text-white text-[8px] px-1 rounded">${p.side === "front" ? "أمام" : p.side === "back" ? "خلف" : p.side === "hive" ? "الخلية" : p.kind === "entrance" ? "مدخل" : "براويز"}</span>
                       <span class="absolute bottom-1 right-1 bg-black/75 text-white text-[9px] px-1.5 py-0.5 rounded">${p.date}${p.time ? " " + p.time : ""}</span>
                     </div>
-                  `).join('')}
+                  `).join('');
+                  })()}
                 </div>
+                ${(this._hivePhotoVisible || 0) > 2 ? `<button type="button" onclick="APP.hivePhotoExpanded = APP.hivePhotoExpanded === '${h.id}' ? '' : '${h.id}'; APP.render()" class="w-full py-2 rounded-xl border text-[11px] font-extrabold">${this.hivePhotoExpanded === h.id ? "إخفاء باقي الصور" : "عرض جميع الصور (" + this._hivePhotoVisible + ")"}</button>` : ""}
               `}
             </div>
             <!--/view:detail_photos-->
@@ -1618,7 +1706,7 @@
           <div data-guard-form="true" data-live-inspection="${h.id}" class="bg-white rounded-2xl border-2 border-emerald-200 p-4 shadow-sm space-y-4 animate-fade-in">
             <div class="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
-                <span class="text-[11px] font-extrabold text-emerald-700">🛡️ شاشة محمية ضد الخروج غير المقصود (NAV_GUARD V4)</span>
+                <span class="app-hint text-[11px] font-extrabold text-emerald-700">🛡️ شاشة محمية ضد الخروج غير المقصود (NAV_GUARD V4)</span>
                 <h2 class="text-xl font-black text-slate-900">تسجيل فحص الخلية ${h.code}</h2>
               </div>
               <button type="button" onclick="APP.triggerBack()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">
@@ -1805,7 +1893,7 @@
 
         this.recordedAudioUrl = '';
         // تحديث حالة الخلية في المهام تلقائياً إلى ✅ تم الإنجاز
-        this.markHiveCompletedInTasks(h.id);
+        this.markHiveCompletedInTasks(h.id, "inspection");
         if (!this.saveState()) {
           Object.assign(h, previousHive);
           previousTaskProgress.forEach(({ task, hadCompletedHiveIds, completedHiveIds }) => {
@@ -1901,7 +1989,7 @@
             <div class="flex items-center justify-between bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm">
               <div>
                 <h2 class="font-extrabold text-base text-slate-900">📅 المهام والتكليفات متعددة الخلايا</h2>
-                <p class="text-[11px] text-slate-500">تتحول شارة الخلية تلقائياً إلى (✅ تم الإنجاز) فور فحصها أو تصويرها أو دعمها</p>
+                <p class="app-hint text-[11px] text-slate-500">تتحول شارة الخلية تلقائياً إلى (✅ تم الإنجاز) فور فحصها أو تصويرها أو دعمها</p>
               </div>
               <!--view:tasks_create-->
               <button onclick="APP.openCreateTaskModal()" class="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold shadow-sm shrink-0">
@@ -4424,7 +4512,7 @@
           return;
         }
         window.__murabbiDidBoot = true;
-        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=v42').catch(() => {});
+        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=v44').catch(() => {});
         APP.init();
         window.dispatchEvent(new Event('murabbi:app-ready'));
       } catch (err) {

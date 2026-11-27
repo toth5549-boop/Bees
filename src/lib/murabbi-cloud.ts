@@ -9,14 +9,20 @@ type CloudOp = {
   dataUrl?: string;
 };
 
+type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+
 type CloudResult = {
   ok: boolean;
   configured: boolean;
-  state?: Record<string, unknown>;
+  state?: { [key: string]: JsonValue };
   times?: Record<string, number>;
   dataUrl?: string;
   error?: string;
 };
+
+function asState(value: Record<string, unknown> | undefined): { [key: string]: JsonValue } | undefined {
+  return value as { [key: string]: JsonValue } | undefined;
+}
 
 const LISTS = [
   "hives",
@@ -152,13 +158,19 @@ export function mergeApiary(local: Record<string, unknown>, remote: Record<strin
   const localSettings = (local.settings && typeof local.settings === "object" ? local.settings : {}) as Record<string, unknown>;
   const remoteSettings = (remote.settings && typeof remote.settings === "object" ? remote.settings : {}) as Record<string, unknown>;
   const deletedUserIds = Array.from(new Set([...(Array.isArray(remoteSettings.deletedUserIds) ? remoteSettings.deletedUserIds : []), ...(Array.isArray(localSettings.deletedUserIds) ? localSettings.deletedUserIds : [])].map(String)));
+  const deletedHiveIds = Array.from(new Set([...(Array.isArray(remoteSettings.deletedHiveIds) ? remoteSettings.deletedHiveIds : []), ...(Array.isArray(localSettings.deletedHiveIds) ? localSettings.deletedHiveIds : [])].map(String)));
   out.settings = {
     ...remoteSettings,
     ...localSettings,
     deviceId: localSettings.deviceId || remoteSettings.deviceId || "",
     purgedDemoV1: localSettings.purgedDemoV1 === true || remoteSettings.purgedDemoV1 === true,
     deletedUserIds,
+    deletedHiveIds,
   };
+  if (deletedHiveIds.length) {
+    const gone = new Set(deletedHiveIds);
+    out.hives = (Array.isArray(out.hives) ? out.hives : []).filter((hive) => hive && typeof hive === "object" && !gone.has(String((hive as { id?: string }).id || "")));
+  }
   out.users = stabilizeUsers(out.users, out.settings as Record<string, unknown>);
   return out;
 }
@@ -257,7 +269,7 @@ async function run(op: CloudOp): Promise<CloudResult> {
       return { ok: true, configured: true, dataUrl: loaded.text };
     }
     const current = await readCloud();
-    if (op.action === "pull" || !op.state) return { ok: true, configured: true, state: current.state, times: current.times };
+    if (op.action === "pull" || !op.state) return { ok: true, configured: true, state: asState(current.state), times: current.times };
     const times = { ...current.times, ...op.times };
     const merged = mergeApiary(op.state, current.state, times);
     await writeCloud(merged, times);
@@ -265,9 +277,9 @@ async function run(op: CloudOp): Promise<CloudResult> {
     if (JSON.stringify(again.state) !== JSON.stringify(merged)) {
       const second = mergeApiary(merged, again.state, { ...again.times, ...times });
       await writeCloud(second, { ...again.times, ...times });
-      return { ok: true, configured: true, state: second, times: { ...again.times, ...times } };
+      return { ok: true, configured: true, state: asState(second), times: { ...again.times, ...times } };
     }
-    return { ok: true, configured: true, state: merged, times };
+    return { ok: true, configured: true, state: asState(merged), times };
   } catch (error) {
     return { ok: false, configured: true, error: error instanceof Error ? error.message.slice(0, 80) : "cloud_failed" };
   }

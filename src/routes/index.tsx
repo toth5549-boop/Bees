@@ -19,7 +19,7 @@ import { murabbiAiComplete } from "@/lib/murabbi-ai";
 import { murabbiCloud } from "@/lib/murabbi-cloud";
 import { murabbiLookupLanguage } from "@/lib/language-lookup";
 
-const FIELD_BUILD = "v42";
+const FIELD_BUILD = "v44";
 const SOURCES = [
   engineSource,
   domainSource,
@@ -62,6 +62,7 @@ function Home() {
     win.murabbiLookupLanguage = (payload) => murabbiLookupLanguage({ data: payload as never });
     if (win.__murabbiScriptsReady) {
       win.bootMurabbi?.();
+      document.getElementById("murabbiSplash")?.remove();
       return;
     }
     try {
@@ -73,9 +74,16 @@ function Home() {
       const main = document.getElementById("appMain");
       if (main && !win.__murabbiScriptsReady) main.textContent = "تعذر تشغيل سجل المنحل داخل هذه الصفحة.";
     }
+    document.getElementById("murabbiSplash")?.remove();
   }, []);
 
   return (
-    <div id="murabbi-host" ref={hostRef} data-field-build={FIELD_BUILD} className="min-h-screen" />
+    <>
+      <div id="murabbiSplash" className="fixed inset-0 z-[80] flex flex-col items-center justify-center gap-4 bg-emerald-950 text-white">
+        <img src="/icon-192.png" alt="" width={112} height={112} className="h-28 w-28 rounded-3xl bg-white object-contain shadow-lg" />
+        <h1 className="text-2xl font-black tracking-tight">المربي الذكي</h1>
+      </div>
+      <div id="murabbi-host" ref={hostRef} data-field-build={FIELD_BUILD} className="min-h-screen" />
+    </>
   );
 }
