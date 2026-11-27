@@ -63,6 +63,8 @@
         ["inspect_honey", "صف العسل"],
         ["inspect_pollen", "حبوب اللقاح"],
         ["inspect_precise", "التقييم الدقيق"],
+        ["inspect_clock", "اختيار تاريخ ووقت الفحص"],
+        ["hive_photo_before", "نوع الصورة وأزرار التصوير قبل الفحص"],
       ],
     },
     {
@@ -161,8 +163,9 @@
     "msg_send", "msg_assignment", "msg_voice",
     "inspect_queen", "inspect_varroa", "inspect_voice", "inspect_photo", "inspect_notes",
     "inspect_strength", "inspect_brood", "inspect_bees", "inspect_honey", "inspect_pollen", "inspect_fill",
+    "inspect_clock", "hive_photo_before",
   ];
-  const INSPECT_ACTIONS = ["hive_open", "hive_inspect", "inspect_notes", "inspect_photo", "inspect_queen", "inspect_strength", "inspect_fill", "inspect_brood", "inspect_bees", "inspect_honey", "inspect_pollen"];
+  const INSPECT_ACTIONS = ["hive_open", "hive_inspect", "inspect_notes", "inspect_photo", "inspect_queen", "inspect_strength", "inspect_fill", "inspect_brood", "inspect_bees", "inspect_honey", "inspect_pollen", "inspect_clock", "hive_photo_before"];
 
   const EXTRA = {
     set_appearance: ["المظهر", "Appearance", "ገጽታ"],
@@ -320,7 +323,7 @@
           : preset === "inspect"
             ? { pages: ["home", "hives"], actions: INSPECT_ACTIONS }
             : preset === "simple"
-              ? { pages: ["home", "hives", "tasks"], actions: ["hive_open", "hive_inspect", "inspect_photo", "inspect_notes", "inspect_fill", "inspect_strength", "inspect_brood", "inspect_bees", "inspect_honey", "inspect_pollen", "task_complete"] }
+              ? { pages: ["home", "hives", "tasks"], actions: ["hive_open", "hive_inspect", "inspect_photo", "inspect_notes", "inspect_fill", "inspect_strength", "inspect_brood", "inspect_bees", "inspect_honey", "inspect_pollen", "hive_photo_before", "task_complete"] }
               : { pages: FIELD_PAGES, actions: FIELD_ACTIONS };
     this._accessDraft = this._accessDraft || {};
     this._accessDraft[workerId] = blankAccess(flags);
@@ -387,6 +390,12 @@
       coreInspect.forEach((key) => {
         if (!Object.prototype.hasOwnProperty.call(stored.actions, key)) stored.actions[key] = inspectOn;
       });
+      if (!Object.prototype.hasOwnProperty.call(stored.actions, "inspect_clock")) {
+        stored.actions.inspect_clock = !(((app.state || {}).settings || {}).inspectionClock === "auto");
+      }
+      if (!Object.prototype.hasOwnProperty.call(stored.actions, "hive_photo_before")) {
+        stored.actions.hive_photo_before = stored.actions.inspect_photo !== false;
+      }
     }
     const aliases = { view_hives_strength: ["view_hive_strength", "view_strength", "show_hive_strength"] };
     VIEW_KEYS.forEach((key) => {
@@ -488,7 +497,7 @@
       `<div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2"><h3 class="font-extrabold text-sm">حجم الخط</h3><div class="grid grid-cols-3 gap-2">${fontBtn("normal", "عادي")}${fontBtn("large", "كبير")}${fontBtn("xlarge", "أكبر")}</div></div>` +
       `<div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2"><h3 class="font-extrabold text-sm">الخلايا في الصف</h3><p class="app-hint text-[11px] text-slate-500">عند أربع خلايا يظهر حرف المالك فوق رقم الخلية.</p><div class="grid grid-cols-3 gap-2">${colBtn(2)}${colBtn(3)}${colBtn(4)}</div></div>` +
       (app.isAdmin()
-        ? `<div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2"><h3 class="font-extrabold text-sm">وقت الفحص</h3><p class="app-hint text-[11px] text-slate-500">إما يعدّل العامل التاريخ، أو يُفرض وقت الجهاز. المدير يبقى قادراً على تعديل الفحص السابق.</p><div class="grid grid-cols-2 gap-2">` +
+        ? `<div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2"><h3 class="font-extrabold text-sm">وقت الفحص</h3><p class="app-hint text-[11px] text-slate-500">هذا الوضع العام. من صلاحيات العمل يمكن السماح لعامل بعينه باختيار التاريخ والوقت، وإلا يُسجَّل الوقت تلقائياً.</p><div class="grid grid-cols-2 gap-2">` +
           `<button type="button" onclick="APP.setInspectionClock('manual')" class="py-3 rounded-xl border text-xs font-extrabold ${clock === "manual" ? "bg-emerald-800 text-white" : "bg-white"}">العامل يعدّل التاريخ</button>` +
           `<button type="button" onclick="APP.setInspectionClock('auto')" class="py-3 rounded-xl border text-xs font-extrabold ${clock === "auto" ? "bg-emerald-800 text-white" : "bg-white"}">وقت فعلي إجباري</button></div></div>`
         : "") +
@@ -829,7 +838,7 @@
         `<div class="flex gap-1"><button type="button" onclick="APP.toggleAccessGroup('${selected.id}','${group.id}',true)" class="px-2 py-1 rounded-lg bg-emerald-50 text-[10px] font-bold">تحديد الكل</button>` +
         `<button type="button" onclick="APP.toggleAccessGroup('${selected.id}','${group.id}',false)" class="px-2 py-1 rounded-lg bg-slate-100 text-[10px] font-bold">إلغاء</button></div></div>` +
         `<div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">${rows}</div>` +
-        (group.id === "inspect" ? `<p class="text-[11px] text-slate-500">بطاقات الفحص السهلة تتبع هذه العلامات: مليانة أو فارغة، القوة، الحضنة، النحل، العسل، واللقاح. أزل العلامة فيختفي الصف. حقول الخلايا البلدية تبقى حسب نوعها.</p>` : "") +
+        (group.id === "inspect" ? `<p class="text-[11px] text-slate-500">نفس البطاقات تظهر في الحديثة والبلدية. اختيار التاريخ يفتح تعديل الوقت، وإزالته يجعل الوقت تلقائياً. نوع الصورة وأزرار التصوير تُخفى من فتح الخلية إذا أُزيلت علامتها.</p>` : "") +
         `</div>`
       );
     }).join("");

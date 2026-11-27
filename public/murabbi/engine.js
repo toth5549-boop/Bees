@@ -1612,13 +1612,13 @@
                   <span>🔄</span><span>${this.t('boost_withdraw')}</span>
                 </button>` : ''}
 
-                ${this.canAction('inspect_photo') && h.webpCapture !== false ? `
+                ${((this.hivePhotoToolsOn ? this.hivePhotoToolsOn() : this.canAction('inspect_photo')) && h.webpCapture !== false) ? `
                 <label class="py-3 px-3 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-950 border border-sky-200 font-extrabold text-xs text-center cursor-pointer flex items-center justify-center gap-1.5">
                   <span>📸</span><span>${this.t('capture_webp')}</span>
                   <input type="file" accept="image/*" capture="environment" class="hidden" onchange="APP.handleHivePhotoWebpLocalSave(event, '${h.id}')" />
                 </label>` : ''}
               </div>
-              <button type="button" onclick="APP.toggleHiveWebp('${h.id}')" class="w-full py-2 rounded-xl border text-[11px] font-extrabold ${h.webpCapture === false ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-emerald-50 border-emerald-200 text-emerald-900'}">التقاط / رفع صورة WebP: ${h.webpCapture === false ? 'متوقف' : 'مفعّل'}</button>
+              ${(this.hivePhotoToolsOn ? this.hivePhotoToolsOn() : this.isAdmin()) ? `<button type="button" onclick="APP.toggleHiveWebp('${h.id}')" class="w-full py-2 rounded-xl border text-[11px] font-extrabold ${h.webpCapture === false ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-emerald-50 border-emerald-200 text-emerald-900'}">التقاط / رفع صورة WebP: ${h.webpCapture === false ? 'متوقف' : 'مفعّل'}</button>` : ''}
 
               ${this.canAction('report_ai') ? `
                 <button onclick="APP.aiSelectedHiveId='${h.id}'; APP.aiSelectedPhotoIds=[]; APP.reportsSubTab='ai_studio'; APP.switchTab('reports')"
@@ -4509,7 +4509,7 @@
           return;
         }
         window.__murabbiDidBoot = true;
-        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=' + 'v46').catch(() => {});
+        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=' + 'v47').catch(() => {});
         const manifests = document.querySelectorAll('link[rel="manifest"]');
         manifests.forEach((node, index) => {
           if (index === 0) node.setAttribute("href", "/manifest.webmanifest");

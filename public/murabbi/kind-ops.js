@@ -261,12 +261,12 @@
       if (inspect.pattern && workerAllows("inspect_brood")) bits.push(select("insPattern", "انتظام الحضنة", [["even", "منتظمة"], ["spotty", "متقطعة"], ["drone", "ذكرية"]], ""));
       if (inspect.feed && workerAllows("inspect_notes")) bits.push(select("insFeed", "التغذية", [["none", "لا توجد"], ["sugar", "محلول سكري"], ["protein", "تغذية بروتين"]], ""));
     } else if (workerAllows("hive_inspect")) {
-      if (inspect.entrance && workerAllows("inspect_notes")) bits.push(select("insEntrance", "فتحة المدخل", [["tight", "ضيقة"], ["normal", "طبيعية"], ["wide", "واسعة"]], ""));
-      if (inspect.length && workerAllows("inspect_notes")) bits.push(numField("insLogLength", "طول الجذع بالتقريب (سم)", ""));
-      if (inspect.cover && workerAllows("inspect_notes")) bits.push(select("insCover", "غطاء الجذع", [["sound", "سليم"], ["cracked", "متشقق"], ["open", "مفتوح"]], ""));
-      if (inspect.discs && workerAllows("inspect_precise")) bits.push(numField("insDiscCount", "عدد أقراص الشمراني", ""));
-      if (inspect.box && workerAllows("inspect_notes")) bits.push(select("insBoxSize", "حجم صندوق المحايل", [["small", "صغير"], ["medium", "وسط"], ["large", "كبير"]], ""));
-      if (inspect.mouth && workerAllows("inspect_bees")) bits.push(select("insMouth", "النحل على فوهة الجيزاني", [["low", "قليل"], ["mid", "متوسط"], ["high", "كثيف"]], ""));
+      if (inspect.entrance) bits.push(select("insEntrance", "فتحة المدخل", [["tight", "ضيقة"], ["normal", "طبيعية"], ["wide", "واسعة"]], ""));
+      if (inspect.length) bits.push(numField("insLogLength", "طول الجذع بالتقريب (سم)", ""));
+      if (inspect.cover) bits.push(select("insCover", "غطاء الجذع", [["sound", "سليم"], ["cracked", "متشقق"], ["open", "مفتوح"]], ""));
+      if (inspect.discs) bits.push(numField("insDiscCount", "عدد أقراص الشمراني", ""));
+      if (inspect.box) bits.push(select("insBoxSize", "حجم صندوق المحايل", [["small", "صغير"], ["medium", "وسط"], ["large", "كبير"]], ""));
+      if (inspect.mouth) bits.push(select("insMouth", "النحل على فوهة الجيزاني", [["low", "قليل"], ["mid", "متوسط"], ["high", "كثيف"]], ""));
     }
     if (!bits.length) return "";
     return '<div data-kind-panel="1" data-kind-key="' + esc(kindKey(hive)) + '" class="rounded-2xl border border-amber-200 bg-amber-50 p-3 space-y-1"><div class="text-xs font-extrabold text-amber-950">' + esc(KIND_LABELS[kindKey(hive)] || "") + "</div>" + bits.join("") + "</div><!--/kind-panel-->";
@@ -295,13 +295,11 @@
     if (key !== "modern" || inspect.frames === false) {
       const start = html.indexOf(frameAnchor);
       const statusAt = html.indexOf(statusAnchor, start + 1);
-      if (start >= 0 && statusAt > start) html = html.slice(0, start) + hiddenFrames() + panel + html.slice(statusAt);
+      if (start >= 0 && statusAt > start) html = html.slice(0, start) + "<!--visual-inspect-slot-->" + hiddenFrames() + panel + html.slice(statusAt);
     } else {
       const statusAt = html.indexOf(statusAnchor);
       if (statusAt >= 0) html = html.slice(0, statusAt) + panel + html.slice(statusAt);
     }
-    if (inspect.queen === false) html = html.replace(/<!--perm:inspect_queen-->[\s\S]*?<!--\/perm:inspect_queen-->/, "");
-    if (inspect.varroa === false) html = html.replace(/<!--perm:inspect_varroa-->[\s\S]*?<!--\/perm:inspect_varroa-->/, "");
     html = html.replace("تسجيل فحص الخلية " + hive.code, "فحص " + (KIND_LABELS[key] || "") + " • " + hive.code);
     return html;
   };

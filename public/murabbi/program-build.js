@@ -911,7 +911,10 @@
   if (typeof originalHiveCard === "function") {
     APP.renderHiveDetailView = function (hiveId) {
       const html = originalHiveCard.apply(this, arguments);
-      const picker = '<label class="block text-[11px] font-bold text-slate-500 mb-1 col-span-full">نوع الصورة قبل الالتقاط</label><select id="hivePhotoKind" class="w-full border rounded-xl p-2 text-xs font-bold mb-2 col-span-full"><option value="general">صورة عامة</option><option value="entrance">مدخل الخلية</option><option value="frames">البراويز</option><option value="queen">الملكة</option><option value="health">ملاحظة صحية</option></select>';
+      const allowPhotoTools = typeof this.hivePhotoToolsOn === "function" ? this.hivePhotoToolsOn() : true;
+      const picker = allowPhotoTools
+        ? '<label class="block text-[11px] font-bold text-slate-500 mb-1 col-span-full">نوع الصورة قبل الالتقاط</label><select id="hivePhotoKind" class="w-full border rounded-xl p-2 text-xs font-bold mb-2 col-span-full"><option value="general">صورة عامة</option><option value="entrance">مدخل الخلية</option><option value="frames">البراويز</option><option value="queen">الملكة</option><option value="health">ملاحظة صحية</option></select>'
+        : "";
       const marker = '<label class="py-3 px-3 rounded-xl bg-sky-50';
       const withPicker = html.indexOf(marker) >= 0 ? html.replace(marker, picker + marker) : html;
       const hive = (this.state.hives || []).find((item) => item.id === hiveId);
