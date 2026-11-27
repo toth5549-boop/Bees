@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { checkToken, cleanToken } from "./murabbi-guard";
 
 type AiImage = { mime: string; data: string };
 type AiRequest = {
@@ -8,6 +9,7 @@ type AiRequest = {
   model: string;
   prompt: string;
   images: AiImage[];
+  token: string;
 };
 
 type AiResult = {
@@ -29,6 +31,7 @@ function asRequest(input: unknown): AiRequest {
     apiKey: String(raw.apiKey || "").trim().slice(0, 500),
     model: String(raw.model || "").trim().slice(0, 120),
     prompt: String(raw.prompt || "").slice(0, 4000),
+    token: cleanToken(raw.token),
     images: images
       .map((item) => {
         const img = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
@@ -98,6 +101,8 @@ function withinRateLimit(): boolean {
 }
 
 async function complete(req: AiRequest): Promise<AiResult> {
+  const gate = checkToken(req.token);
+  if (gate !== "ok") return { ok: false, error: gate };
   if (!withinRateLimit()) return { ok: false, error: "rate_limit" };
   const builtinKey = process.env.XAI_API_KEY || "";
   const provider = req.provider === "builtin" ? "xai" : req.provider;

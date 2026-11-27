@@ -1,5 +1,6 @@
 import { createHash, createHmac } from "node:crypto";
 import { createServerFn } from "@tanstack/react-start";
+import { checkToken, cleanToken } from "./murabbi-guard";
 
 type CloudOp = {
   action: "pull" | "push" | "putMedia" | "getMedia";
@@ -7,6 +8,7 @@ type CloudOp = {
   times?: Record<string, number>;
   id?: string;
   dataUrl?: string;
+  token?: string;
 };
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
@@ -249,10 +251,13 @@ function asOp(input: unknown): CloudOp {
     times,
     id: mediaId(typeof raw.id === "string" ? raw.id : ""),
     dataUrl,
+    token: cleanToken(raw.token),
   };
 }
 
 async function run(op: CloudOp): Promise<CloudResult> {
+  const gate = checkToken(op.token);
+  if (gate !== "ok") return { ok: false, configured: configured(), error: gate };
   if (!configured()) return { ok: false, configured: false, error: "missing_r2" };
   try {
     if (op.action === "putMedia") {
