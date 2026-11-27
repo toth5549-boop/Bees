@@ -224,7 +224,7 @@
       const waiting = this.taskWaitingLabel ? this.taskWaitingLabel(task) : "";
       return task.dueDate && task.dueDate < today() && waiting !== "اكتملت";
     });
-    const sync = this.state.settings && this.state.settings.supabaseUrl ? "السحابة مربوطة — الرفع يدوي" : "الحفظ محلي على هذا الجهاز";
+    const sync = typeof window !== "undefined" && window.__murabbiCloudOn ? "نفس الخلايا على الجوال والكمبيوتر" : "تتم مزامنة الخلايا بين الأجهزة";
     const boxes = [
       ["الخلايا", hives.length],
       ["قوية", lights.strong || 0],
@@ -2029,6 +2029,13 @@
     const tomb = Array.isArray(this.state.settings.deletedHiveIds) ? this.state.settings.deletedHiveIds.slice() : [];
     if (!tomb.includes(hiveId)) tomb.push(hiveId);
     this.state.settings.deletedHiveIds = tomb;
+    const records = Array.isArray(this.state.settings.deletedRecords) ? this.state.settings.deletedRecords.slice() : [];
+    const remember = (key) => { if (key && records.indexOf(key) < 0) records.push(key); };
+    remember("hives:" + hiveId);
+    (hive.inspections || []).forEach((item) => { if (item && item.id) remember("inspection:" + hiveId + ":" + item.id); });
+    (hive.photos || []).forEach((item) => { if (item && item.id) remember("photo:" + hiveId + ":" + item.id); });
+    (hive.transfers || []).forEach((item) => { if (item && item.id) remember("transfer:" + hiveId + ":" + item.id); });
+    this.state.settings.deletedRecords = records;
     this.state.hives = (this.state.hives || []).filter((item) => item.id !== hiveId);
     (this.state.tasks || []).forEach((task) => {
       ["hiveIds", "completedHiveIds"].forEach((key) => {
@@ -2049,6 +2056,7 @@
       this.state.relocationEvents = listSnap.relocationEvents;
       this.viewStack = viewSnap;
       this.state.settings.deletedHiveIds = tomb.filter((id) => id !== hiveId);
+      this.state.settings.deletedRecords = records.filter((key) => key !== "hives:" + hiveId && key.indexOf(":" + hiveId + ":") < 0);
       this.toast("تعذر الحذف لأن التخزين ممتلئ");
       this.render();
       return;

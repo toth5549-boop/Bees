@@ -170,6 +170,21 @@ test("a photo with bytes is uploaded and a cloud photo is downloaded", () => {
   assert.equal(sync.photoNeedsDownload({ cloud: true, mediaId: "media_1", dataUrl: "data:image/webp;base64,aaa" }), false);
 });
 
+test("a hive deleted on one phone stays deleted on the other", () => {
+  const phone = {
+    hives: [],
+    settings: { deletedHiveIds: ["h9"], deletedRecords: ["hives:h9"] },
+  };
+  const computer = {
+    hives: [{ id: "h9", code: "ب-9" }, { id: "h2", code: "ب-2" }],
+    settings: {},
+  };
+  const merged = sync.mergeApiary(computer, phone, { "id:h9": 999 });
+  assert.deepEqual(merged.hives.map((hive) => hive.id), ["h2"]);
+  assert.equal(merged.settings.deletedHiveIds.includes("h9"), true);
+  assert.equal(merged.settings.deletedRecords.includes("hives:h9"), true);
+});
+
 test("a deleted expense, inspection, or photo does not come back", () => {
   const phoneA = {
     hives: [{ id: "h1", inspections: [{ id: "i1", notes: "باقي" }], photos: [] }],

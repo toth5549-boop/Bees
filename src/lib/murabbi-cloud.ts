@@ -1,5 +1,6 @@
 import { createHash, createHmac } from "node:crypto";
 import { createServerFn } from "@tanstack/react-start";
+import { getSql } from "@/lib/db";
 import { murabbiSession } from "@/lib/murabbi-guard";
 
 type CloudOp = {
@@ -9,6 +10,7 @@ type CloudOp = {
   id?: string;
   dataUrl?: string;
   error?: string;
+  proof?: { login: string; hash: string };
 };
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
@@ -333,6 +335,107 @@ function mediaId(value: string | undefined): string {
   return id.length >= 4 ? id : "";
 }
 
+function proofOf(value: unknown): { login: string; hash: string } | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const row = value as Record<string, unknown>;
+  const login = String(row.login || "").trim().slice(0, 80);
+  const hash = String(row.hash || "").trim().slice(0, 80);
+  if (!login || !/^[0-9a-f]+$/i.test(hash)) return undefined;
+  return { login, hash };
+}
+
+function adminLock(state: Record<string, unknown> | undefined): { login: string; hash: string } | null {
+  const users = state && Array.isArray(state.users) ? (state.users as Record<string, unknown>[]) : [];
+  const admin = users.find((user) => user && user.role === "admin" && user.passwordHash);
+  if (!admin) return null;
+  return { login: String(admin.loginName || "admin").toLowerCase(), hash: String(admin.passwordHash) };
+}
+
+function proofMatches(lock: { login: string; hash: string } | null, proof: { login: string; hash: string } | undefined): boolean {
+  if (!lock || !proof) return false;
+  return proof.login.trim().toLowerCase() === lock.login && proof.hash === lock.hash;
+}
+
+type StoredSnap = { state: Record<string, unknown>; times: Record<string, number>; rev: number };
+
+async function readDb(): Promise<StoredSnap> {
+  const sql = await getSql();
+  const rows = await sql.query<{ body: string; rev: number | string }>("select body, rev from murabbi_apiary where id = $1", ["main"]);
+  const row = rows[0];
+  if (!row) return { state: {}, times: {}, rev: 0 };
+  try {
+    const parsed = JSON.parse(row.body || "{}") as { state?: Record<string, unknown>; times?: Record<string, number> };
+    return { state: parsed.state || {}, times: parsed.times || {}, rev: Number(row.rev) || 0 };
+  } catch {
+    return { state: {}, times: {}, rev: Number(row.rev) || 0 };
+  }
+}
+
+export function apiaryProofAllows(
+  trusted: boolean,
+  current: Record<string, unknown>,
+  proof: { login: string; hash: string } | undefined,
+  incoming?: Record<string, unknown>,
+): boolean {
+  const lock = adminLock(current);
+  if (!lock) return trusted || proofMatches(adminLock(incoming), proof);
+  return trusted || proofMatches(lock, proof);
+}
+
+async function pushDb(op: CloudOp, serverNow: number, trusted: boolean): Promise<CloudResult> {
+  const sql = await getSql();
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const current = await readDb();
+    if (!apiaryProofAllows(trusted, current.state, op.proof, op.state)) {
+      return { ok: false, configured: true, error: "sync_auth", serverNow };
+    }
+    const times = withServerClock(current.times, op.times || {}, serverNow);
+    const merged = mergeApiary(op.state || {}, current.state, times);
+    const body = JSON.stringify({ state: merged, times, savedAt: new Date(serverNow).toISOString() });
+    if (body.length > 8_000_000) return { ok: false, configured: true, error: "state_too_large", serverNow };
+    if (!current.rev) {
+      const inserted = await sql.query<{ rev: number }>(
+        "insert into murabbi_apiary (id, body, rev) values ($1, $2, 1) on conflict (id) do nothing returning rev",
+        ["main", body],
+      );
+      if (inserted.length) return { ok: true, configured: true, state: asState(merged), times, serverNow };
+      continue;
+    }
+    const updated = await sql.query<{ rev: number }>(
+      "update murabbi_apiary set body = $1, rev = rev + 1, updated_at = now() where id = $2 and rev = $3 returning rev",
+      [body, "main", current.rev],
+    );
+    if (updated.length) return { ok: true, configured: true, state: asState(merged), times, serverNow };
+  }
+  return { ok: false, configured: true, error: "conflict", serverNow };
+}
+
+async function pullDb(op: CloudOp, serverNow: number, trusted: boolean): Promise<CloudResult> {
+  const current = await readDb();
+  if (adminLock(current.state) && !apiaryProofAllows(trusted, current.state, op.proof)) {
+    return { ok: false, configured: true, error: "sync_auth", serverNow };
+  }
+  return { ok: true, configured: true, state: asState(current.state), times: current.times, serverNow };
+}
+
+async function putMediaDb(id: string, dataUrl: string, serverNow: number): Promise<CloudResult> {
+  const sql = await getSql();
+  await sql.query(
+    "insert into murabbi_media (id, data, updated_at) values ($1, $2, now()) on conflict (id) do update set data = excluded.data, updated_at = now()",
+    [id, dataUrl],
+  );
+  return { ok: true, configured: true, serverNow };
+}
+
+async function getMediaDb(id: string, serverNow: number): Promise<CloudResult> {
+  const sql = await getSql();
+  const rows = await sql.query<{ data: string }>("select data from murabbi_media where id = $1", [id]);
+  const dataUrl = rows[0] ? rows[0].data : "";
+  if (!dataUrl) return { ok: false, configured: true, error: "missing", serverNow };
+  if (!(dataUrl.startsWith("data:image/") || dataUrl.startsWith("data:audio/"))) return { ok: false, configured: true, error: "bad_media", serverNow };
+  return { ok: true, configured: true, dataUrl, serverNow };
+}
+
 function asOp(input: unknown): CloudOp {
   const raw = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
   const times: Record<string, number> = {};
@@ -357,30 +460,55 @@ function asOp(input: unknown): CloudOp {
     id: mediaId(typeof raw.id === "string" ? raw.id : ""),
     dataUrl,
     error,
+    proof: proofOf(raw.proof),
   };
 }
 
-async function run(op: CloudOp): Promise<CloudResult> {
+async function run(op: CloudOp, trusted: boolean): Promise<CloudResult> {
   const serverNow = Date.now();
-  if (op.error) return { ok: false, configured: configured(), error: op.error, serverNow };
-  if (!configured()) return { ok: false, configured: false, error: "missing_r2", serverNow };
+  if (op.error) return { ok: false, configured: true, error: op.error, serverNow };
   try {
-    if (op.action === "putMedia") {
-      if (!op.id || !op.dataUrl) return { ok: false, configured: true, error: "bad_media", serverNow };
-      const saved = await r2("PUT", "media/" + op.id, op.dataUrl);
-      if (saved.status >= 300) return { ok: false, configured: true, error: "r2_" + saved.status, serverNow };
-      return { ok: true, configured: true, serverNow };
-    }
-    if (op.action === "getMedia") {
+    const useR2 = configured();
+    if (op.action === "putMedia" || op.action === "getMedia") {
+      const snap = useR2 ? await readCloud() : await readDb();
+      if (adminLock(snap.state) && !apiaryProofAllows(trusted, snap.state, op.proof)) {
+        return { ok: false, configured: true, error: "sync_auth", serverNow };
+      }
+      if (op.action === "putMedia") {
+        if (!op.id || !op.dataUrl) return { ok: false, configured: true, error: "bad_media", serverNow };
+        if (useR2) {
+          const saved = await r2("PUT", "media/" + op.id, op.dataUrl);
+          if (saved.status >= 300) return { ok: false, configured: true, error: "r2_" + saved.status, serverNow };
+          return { ok: true, configured: true, serverNow };
+        }
+        return putMediaDb(op.id, op.dataUrl, serverNow);
+      }
       if (!op.id) return { ok: false, configured: true, error: "bad_media", serverNow };
-      const loaded = await r2("GET", "media/" + op.id);
-      if (loaded.status === 404) return { ok: false, configured: true, error: "missing", serverNow };
-      if (loaded.status >= 300 || !(loaded.text.startsWith("data:image/") || loaded.text.startsWith("data:audio/"))) return { ok: false, configured: true, error: "r2_" + loaded.status, serverNow };
-      return { ok: true, configured: true, dataUrl: loaded.text, serverNow };
+      if (useR2) {
+        const loaded = await r2("GET", "media/" + op.id);
+        if (loaded.status === 404) return { ok: false, configured: true, error: "missing", serverNow };
+        if (loaded.status >= 300 || !(loaded.text.startsWith("data:image/") || loaded.text.startsWith("data:audio/"))) {
+          return { ok: false, configured: true, error: "r2_" + loaded.status, serverNow };
+        }
+        return { ok: true, configured: true, dataUrl: loaded.text, serverNow };
+      }
+      return getMediaDb(op.id, serverNow);
     }
-    const current = await readCloud();
-    if (op.action === "pull" || !op.state) return { ok: true, configured: true, state: asState(current.state), times: current.times, serverNow };
-    return pushMerged(op, serverNow);
+    if (useR2) {
+      const current = await readCloud();
+      if (op.action === "pull" || !op.state) {
+        if (adminLock(current.state) && !apiaryProofAllows(trusted, current.state, op.proof)) {
+          return { ok: false, configured: true, error: "sync_auth", serverNow };
+        }
+        return { ok: true, configured: true, state: asState(current.state), times: current.times, serverNow };
+      }
+      if (!apiaryProofAllows(trusted, current.state, op.proof, op.state)) {
+        return { ok: false, configured: true, error: "sync_auth", serverNow };
+      }
+      return pushMerged(op, serverNow);
+    }
+    if (op.action === "pull" || !op.state) return pullDb(op, serverNow, trusted);
+    return pushDb(op, serverNow, trusted);
   } catch (error) {
     console.error("[murabbi-cloud]", error);
     return { ok: false, configured: true, error: error instanceof Error ? error.message.slice(0, 80) : "cloud_failed", serverNow };
@@ -391,6 +519,5 @@ export const murabbiCloud = createServerFn({ method: "POST" })
   .middleware([murabbiSession])
   .validator((input: unknown) => asOp(input))
   .handler(async ({ data, context }): Promise<CloudResult> => {
-    if (!context.userId) return { ok: false, configured: true, error: "unauthorized" };
-    return run(data);
+    return run(data, Boolean(context.userId));
   });

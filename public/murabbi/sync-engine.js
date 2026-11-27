@@ -656,11 +656,48 @@
     return true;
   }
 
+  function syncProof() {
+    const users = (root.APP && root.APP.state && root.APP.state.users) || [];
+    const admin = users.find((user) => user && user.role === "admin" && user.passwordHash);
+    if (!admin) return null;
+    return { login: String(admin.loginName || "admin"), hash: String(admin.passwordHash) };
+  }
+
+  function cloudCall(payload) {
+    const proof = syncProof();
+    return root.murabbiCloud(proof ? Object.assign({}, payload, { proof: proof }) : payload);
+  }
+
+  function offerSyncPassword(force) {
+    if (!force && (root.__murabbiSyncAsked || screenBusy())) return;
+    root.__murabbiSyncAsked = true;
+    const typed = root.prompt ? root.prompt("اكتب كلمة مرور المدير نفسها التي على الجوال. بدونها لا يصل حذف الخلايا إلى هذا الجهاز.") : "";
+    if (!typed || !root.APP || typeof root.APP.hashLoginPassword !== "function") return;
+    const users = (root.APP.state && root.APP.state.users) || [];
+    const admin = users.find((user) => user && user.role === "admin");
+    if (!admin) return;
+    admin.passwordHash = root.APP.hashLoginPassword(typed);
+    if (!admin.loginName) admin.loginName = "admin";
+    root.APP._cloudWrite = true;
+    try { root.APP.saveState(); } catch (error) { noteLag("sync-auth"); }
+    root.APP._cloudWrite = false;
+    scheduleCloud();
+  }
+
   function setBadge(on, text) {
     root.__murabbiCloudOn = on;
     const badge = root.document && root.document.getElementById("syncStatusBadge");
     if (!badge) return;
     badge.textContent = text;
+    badge.dataset.needAuth = text.indexOf("اضغط") === 0 ? "1" : "0";
+    badge.style.cursor = "pointer";
+    if (!badge.dataset.syncBound) {
+      badge.dataset.syncBound = "1";
+      badge.onclick = function () {
+        if (badge.dataset.needAuth === "1") offerSyncPassword(true);
+        else scheduleCloud();
+      };
+    }
     badge.className = "inline-block text-[10px] px-2 py-1 rounded-lg " + (on ? "bg-emerald-500/25 text-emerald-100 border border-emerald-400/50" : "bg-amber-500/30 text-amber-50 border border-amber-200/40");
   }
 
@@ -704,7 +741,7 @@
     if (!root.murabbiCloud || !root.APP || !root.APP.state) return;
     photoQuietAt = Date.now();
     try {
-      const pulled = await root.murabbiCloud({ action: "pull" });
+      const pulled = await cloudCall({ action: "pull" });
       if (pulled && typeof pulled.serverNow === "number") root.__murabbiServerNow = Math.max(root.__murabbiServerNow || 0, pulled.serverNow);
       if (pulled && pulled.ok && pulled.state) mergePhotosOnly(root.APP.state, pulled.state);
       await syncPhotos();
@@ -757,10 +794,15 @@
     root.APP._fromCloud = true;
     let changed = false;
     try {
-      const pulled = await root.murabbiCloud({ action: "pull" });
+      const pulled = await cloudCall({ action: "pull" });
       if (pulled && typeof pulled.serverNow === "number") root.__murabbiServerNow = Math.max(root.__murabbiServerNow || 0, pulled.serverNow);
+      if (pulled && pulled.error === "sync_auth") {
+        setBadge(false, "اضغط للمزامنة");
+        offerSyncPassword(false);
+        return;
+      }
       if (!pulled || pulled.configured === false) {
-        setBadge(false, "السحابة غير مهيأة");
+        setBadge(false, "تعذر ربط الأجهزة");
         return;
       }
       if (!pulled.ok) {
@@ -782,9 +824,9 @@
       }
       const localDirty = root.APP._localRev !== root.APP._pushedRev;
       if (!localDirty) {
-        setBadge(true, "تمت المزامنة");
+        setBadge(true, "نفس المنحل");
       } else {
-        const pushed = await root.murabbiCloud({ action: "push", state: stripState(root.APP.state), times });
+        const pushed = await cloudCall({ action: "push", state: stripState(root.APP.state), times });
         if (pushed && pushed.ok && pushed.state) {
           root.APP._pushedRev = root.APP._localRev;
           const finalTimes = Object.assign({}, times, pushed.times || {});
@@ -801,7 +843,7 @@
             root.APP._cloudWrite = false;
             changed = true;
           }
-          setBadge(true, "تمت المزامنة");
+          setBadge(true, "نفس المنحل");
         } else setBadge(false, "تعذر الرفع");
       }
     } catch (error) {
@@ -916,7 +958,7 @@
           if (local) photo.dataUrl = local;
         }
         if (photoNeedsUpload(photo)) {
-          const put = await root.murabbiCloud({ action: "putMedia", id: photo.mediaId, dataUrl: photo.dataUrl });
+          const put = await cloudCall({ action: "putMedia", id: photo.mediaId, dataUrl: photo.dataUrl });
           if (put && put.ok) {
             photo.cloud = true;
             changed = true;
@@ -924,7 +966,7 @@
           }
         } else if (photoNeedsDownload(photo)) {
           const id = photo.mediaId || photo.id;
-          const got = await root.murabbiCloud({ action: "getMedia", id });
+          const got = await cloudCall({ action: "getMedia", id });
           if (got && got.ok && got.dataUrl) {
             photo.dataUrl = got.dataUrl;
             if (!photo.mediaId) photo.mediaId = id;
@@ -987,14 +1029,14 @@
           }
         }
         if (clip.audioDataUrl && !clip.audioCloud && clip.audioId) {
-          const put = await root.murabbiCloud({ action: "putMedia", id: clip.audioId, dataUrl: clip.audioDataUrl });
+          const put = await cloudCall({ action: "putMedia", id: clip.audioId, dataUrl: clip.audioDataUrl });
           if (put && put.ok) {
             clip.audioCloud = true;
             changed = true;
             up += 1;
           }
         } else if (clip.audioCloud && !clip.audioDataUrl && clip.audioId) {
-          const got = await root.murabbiCloud({ action: "getMedia", id: clip.audioId });
+          const got = await cloudCall({ action: "getMedia", id: clip.audioId });
           if (got && got.ok && got.dataUrl) {
             clip.audioDataUrl = got.dataUrl;
             await mediaWrite(clip.audioId, got.dataUrl);
@@ -1125,6 +1167,7 @@
           this._localRev = (this._localRev || 0) + 1;
           const snapshot = this.state;
           Promise.resolve().then(() => journal(snapshot)).catch(() => noteLag("journal"));
+          scheduleCloud();
         }
       }
       return result;
@@ -1155,10 +1198,28 @@
         if (this._localRev == null) this._localRev = 1;
         if (this._pushedRev == null) this._pushedRev = 0;
         this._idSnap = snapshotIds(this.state || {});
+        try {
+          const sealed = mergeApiary(this.state || {}, { settings: {} }, {});
+          const before = ((this.state && this.state.hives) || []).map((hive) => hive && hive.id).join(",");
+          const after = (sealed.hives || []).map((hive) => hive && hive.id).join(",");
+          if (before !== after) {
+            this.state = sealed;
+            this._cloudWrite = true;
+            try { this.saveState(); } catch (error) { noteLag("seal"); }
+            this._cloudWrite = false;
+            this._idSnap = snapshotIds(this.state || {});
+          }
+        } catch (error) { noteLag("seal"); }
         hydrateAudio(this).catch(() => noteLag("audio-local"));
         Promise.resolve().then(() => recoverMirror()).then(() => scheduleCloud()).catch(() => noteLag("recover"));
         if (root.setInterval) root.setInterval(() => scheduleCloud(), 25000);
         if (root.addEventListener) root.addEventListener("online", () => scheduleCloud());
+        if (root.document && !root.__murabbiVisSync) {
+          root.__murabbiVisSync = true;
+          root.document.addEventListener("visibilitychange", () => {
+            if (root.document.visibilityState === "visible") scheduleCloud();
+          });
+        }
         return result;
       };
     }
