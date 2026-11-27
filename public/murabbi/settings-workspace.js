@@ -320,7 +320,7 @@
           : preset === "inspect"
             ? { pages: ["home", "hives"], actions: INSPECT_ACTIONS }
             : preset === "simple"
-              ? { pages: ["home", "hives", "tasks"], actions: ["hive_open", "hive_inspect", "inspect_photo", "inspect_notes", "task_complete"] }
+              ? { pages: ["home", "hives", "tasks"], actions: ["hive_open", "hive_inspect", "inspect_photo", "inspect_notes", "inspect_fill", "inspect_strength", "inspect_brood", "inspect_bees", "inspect_honey", "inspect_pollen", "task_complete"] }
               : { pages: FIELD_PAGES, actions: FIELD_ACTIONS };
     this._accessDraft = this._accessDraft || {};
     this._accessDraft[workerId] = blankAccess(flags);
@@ -381,6 +381,13 @@
         ? JSON.parse(JSON.stringify(worker.access))
         : blankAccess({ pages: FIELD_PAGES, actions: FIELD_ACTIONS });
     if (!stored.views) stored.views = {};
+    const coreInspect = ["inspect_fill", "inspect_strength", "inspect_brood", "inspect_bees", "inspect_honey", "inspect_pollen", "inspect_precise", "inspect_photo", "inspect_notes"];
+    if (stored.actions) {
+      const inspectOn = stored.actions.hive_inspect !== false;
+      coreInspect.forEach((key) => {
+        if (!Object.prototype.hasOwnProperty.call(stored.actions, key)) stored.actions[key] = inspectOn;
+      });
+    }
     const aliases = { view_hives_strength: ["view_hive_strength", "view_strength", "show_hive_strength"] };
     VIEW_KEYS.forEach((key) => {
       if (Object.prototype.hasOwnProperty.call(stored.views, key)) return;
@@ -821,7 +828,9 @@
         `<div class="bg-white rounded-2xl border border-slate-200 p-3 space-y-2"><div class="flex items-center justify-between gap-2"><h3 class="font-extrabold text-sm">${esc(group.title)}</h3>` +
         `<div class="flex gap-1"><button type="button" onclick="APP.toggleAccessGroup('${selected.id}','${group.id}',true)" class="px-2 py-1 rounded-lg bg-emerald-50 text-[10px] font-bold">تحديد الكل</button>` +
         `<button type="button" onclick="APP.toggleAccessGroup('${selected.id}','${group.id}',false)" class="px-2 py-1 rounded-lg bg-slate-100 text-[10px] font-bold">إلغاء</button></div></div>` +
-        `<div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">${rows}</div></div>`
+        `<div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">${rows}</div>` +
+        (group.id === "inspect" ? `<p class="text-[11px] text-slate-500">بطاقات الفحص السهلة تتبع هذه العلامات: مليانة أو فارغة، القوة، الحضنة، النحل، العسل، واللقاح. أزل العلامة فيختفي الصف. حقول الخلايا البلدية تبقى حسب نوعها.</p>` : "") +
+        `</div>`
       );
     }).join("");
     const cameraOn = access.actions.hive_ocr === true;

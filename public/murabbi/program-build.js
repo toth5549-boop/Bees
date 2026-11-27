@@ -710,7 +710,7 @@
       strip.innerHTML = (snap.photos || []).map((item) => {
         const photo = item.photo || item;
         if (!photo || !photo.dataUrl) return "";
-        return '<img src="' + photo.dataUrl + '" alt="" class="w-16 h-16 rounded-lg object-cover border border-white shrink-0" />';
+        return '<button type="button" class="w-16 h-16 shrink-0 rounded-lg overflow-hidden border border-white" onclick="APP.zoomPendingPhoto(\'' + snap.hiveId + '\')"><img src="' + photo.dataUrl + '" alt="" class="w-full h-full object-cover" /></button>';
       }).join("");
     }
   }
@@ -725,7 +725,7 @@
     strip.innerHTML = photos.map((item) => {
       const photo = item.photo || item;
       if (!photo || !photo.dataUrl) return "";
-      return '<img src="' + photo.dataUrl + '" alt="" class="w-16 h-16 rounded-lg object-cover border border-white shrink-0" />';
+      return '<button type="button" class="w-16 h-16 shrink-0 rounded-lg overflow-hidden border border-white" onclick="APP.zoomPendingPhoto(\'' + hiveId + '\')"><img src="' + photo.dataUrl + '" alt="" class="w-full h-full object-cover" /></button>';
     }).join("");
   };
 
@@ -1481,14 +1481,13 @@
     });
     const count = document.getElementById("hivePhotoCount");
     if (count) count.textContent = "🖼️ عارض الصور الزمني WebP (" + (hive.photos || []).length + ")";
-    const shown = (this.hivePhotoExpanded === hive.id ? photos : photos.slice(0, 2));
-    grid.className = "grid gap-2 " + (this.hivePhotoExpanded === hive.id ? "grid-cols-3" : "grid-cols-2");
+    const shown = photos;
+    grid.className = "grid grid-cols-4 gap-1.5";
     grid.innerHTML = shown.map((photo) => (
-      '<div onclick="APP.openInspectionPhoto(\'' + hive.id + "','" + photo.id + '\')" class="relative rounded-xl overflow-hidden border border-slate-200 aspect-square bg-slate-100 cursor-pointer">' +
+      '<button type="button" onclick="APP.openInspectionPhoto(\'' + hive.id + "','" + photo.id + '\')" class="relative rounded-lg overflow-hidden border border-slate-200 aspect-square bg-slate-100">' +
       '<img data-photo="' + photo.id + '" src="' + (photo.dataUrl || "") + '" alt="" class="w-full h-full object-cover" />' +
-      (photo.dataUrl ? "" : '<span data-photo-wait="' + photo.id + '" class="absolute inset-0 flex items-center justify-center text-[10px] text-slate-500 px-1 text-center">تصل الصورة</span>') +
-      '<span class="absolute top-1 left-1 bg-emerald-900/80 text-white text-[8px] px-1 rounded">' + (photo.side === "front" ? "أمام" : photo.side === "back" ? "خلف" : photo.side === "hive" ? "الخلية" : "براويز") + "</span>" +
-      '<span class="absolute bottom-1 right-1 bg-black/75 text-white text-[9px] px-1.5 py-0.5 rounded">' + (photo.date || "") + (photo.time ? " " + photo.time : "") + "</span></div>"
+      (photo.dataUrl ? "" : '<span data-photo-wait="' + photo.id + '" class="absolute inset-0 flex items-center justify-center text-[9px] text-slate-500 px-1 text-center">تصل</span>') +
+      '<span class="absolute bottom-0 inset-x-0 bg-black/70 text-white text-[8px] truncate px-0.5">' + (photo.side === "front" ? "أمام" : photo.side === "back" ? "خلف" : photo.side === "hive" ? "الخلية" : "براويز") + "</span></button>"
     )).join("");
   };
 

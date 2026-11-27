@@ -43,7 +43,7 @@
       })
       .join("");
     if (!tiles) return "";
-    return '<div class="grid grid-cols-3 gap-1.5 pt-1">' + tiles + "</div>";
+    return '<div class="grid grid-cols-4 gap-1 pt-1">' + tiles + "</div>";
   };
 
   function compressImageFile(file) {

@@ -218,6 +218,20 @@
     return '<button type="button" onclick="' + onclick + '" class="w-full text-right bg-white border border-slate-200 rounded-2xl p-3 shadow-sm flex items-center gap-3"><span class="w-1.5 self-stretch rounded-full" style="background:' + (tones[tone] || tones.green) + '"></span><span><span class="block text-sm font-black text-slate-900">' + title + '</span><span class="block text-[11px] text-slate-500">' + note + "</span></span></button>";
   }
 
+  function cardAllowed(key) {
+    if (APP.isAdmin && APP.isAdmin()) return true;
+    const user = APP.getCurrentUser && APP.getCurrentUser();
+    const actions = user && user.access && user.access.actions;
+    if (actions && Object.prototype.hasOwnProperty.call(actions, key)) return actions[key] === true;
+    if (actions && actions.hive_inspect === false) return false;
+    return !APP.canAction || APP.canAction("hive_inspect");
+  }
+
+  function extraAllowed(key) {
+    if (APP.isAdmin && APP.isAdmin()) return true;
+    return !!(APP.canAction && APP.canAction(key));
+  }
+
   function lineAllowed(key, parent) {
     if (APP.isAdmin && APP.isAdmin()) return true;
     const user = APP.getCurrentUser && APP.getCurrentUser();
@@ -877,12 +891,11 @@
       const side = sideLabel(photo.side);
       return '<div class="relative"><button type="button" onclick="APP.openInspectionPhoto(\'' + hive.id + "','" + id + '\')" class="block w-full aspect-square rounded-xl overflow-hidden border border-slate-200 bg-slate-100"><img data-photo="' + id + '" src="' + (photo.dataUrl || "") + '" class="w-full h-full object-cover" alt="" /><span class="absolute bottom-1 right-1 bg-black/70 text-white text-[9px] px-1 rounded">' + side + '</span></button><button type="button" onclick="APP.deleteInspectionPhoto(\'' + hive.id + "','" + id + '\')" class="absolute top-1 left-1 z-10 bg-white/90 text-rose-700 text-[9px] font-extrabold px-1 rounded">حذف</button></div>';
     }).join("");
-    return tiles ? '<div class="grid grid-cols-3 gap-2">' + tiles + "</div>" : "";
+    return tiles ? '<div class="grid grid-cols-4 gap-1.5">' + tiles + "</div><p class=\"app-hint text-[10px] text-slate-500\">اضغط الصورة لتكبيرها.</p>" : "";
   }
 
   function nativeCameraButton(hiveId, side, label, color) {
-    const camera = '<svg viewBox="0 0 24 24" width="52" height="52" aria-hidden="true" fill="none" stroke="white" stroke-width="1.8"><path d="M4 8h3l1.5-2h7L17 8h3a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z"/><circle cx="12" cy="13" r="3.2" fill="white" stroke="none"/></svg>';
-    return '<label class="min-h-[8.5rem] rounded-2xl text-center cursor-pointer text-white flex flex-col items-center justify-center gap-1 px-2 py-4" style="background:' + color + '">' + camera + '<div class="text-xl font-black leading-none">' + label + '</div><div class="text-sm font-extrabold">اضغط للتصوير</div><input type="file" accept="image/*" capture="environment" multiple data-side="' + side + '" class="hidden" onchange="APP.handleHivePhotoWebpLocalSave(event, \'' + hiveId + "')\" /></label>";
+    return '<label class="h-11 rounded-xl text-center cursor-pointer text-white flex items-center justify-center gap-1 px-2" style="background:' + color + '"><span class="text-xs font-black">' + label + '</span><input type="file" accept="image/*" capture="environment" multiple data-side="' + side + '" class="hidden" onchange="APP.handleHivePhotoWebpLocalSave(event, \'' + hiveId + "')\" /></label>";
   }
 
   APP.toggleHiveWebp = function (hiveId) {
@@ -896,8 +909,8 @@
 
   function photoLead(hive, record) {
     if (!hive || hive.webpCapture === false) return "";
-    if (!lineAllowed("inspect_photo", "hive_inspect")) return photoTiles(hive, record);
-    const hint = '<p class="app-hint text-[11px] font-bold text-sky-900">أول خطوة هي تصوير الجوال نفسه. الصورة تُحفظ فوراً على الجهاز ولا تُحذف إذا تأخر اعتماد الفحص.</p><div id="pendingPhotoStrip" class="flex gap-1 overflow-x-auto"></div>';
+    if (!cardAllowed("inspect_photo")) return photoTiles(hive, record);
+    const hint = '<p class="app-hint text-[11px] text-sky-900">صوّر أولاً. الصورة تُحفظ على الجهاز حتى تضغط حفظ الفحص.</p><div id="pendingPhotoStrip" class="flex gap-1 overflow-x-auto"></div>';
     const tiles = photoTiles(hive, record);
     if (hive.hiveCategory === "traditional") {
       return '<div class="rounded-2xl border border-amber-300 bg-amber-50 p-3 space-y-2"><div class="text-sm font-black text-amber-950">تصوير الخلية البلدية</div>' + hint +
@@ -961,37 +974,37 @@
     const top =
       '<div data-visual-inspect="1" class="space-y-2">' +
       '<div class="flex gap-2">' +
-      (lineAllowed("inspect_fill", "hive_inspect") ? '<button type="button" id="fillToggle" data-fill="' + (filled ? "active" : "empty") + '" onclick="APP.toggleHiveFill()" class="flex-1 py-4 rounded-2xl text-white font-black" style="background:' + (filled ? "#047857" : "#ea580c") + '">' + (filled ? "مليانة" : "فارغة") + "</button>" : '<input type="hidden" id="fillToggle" data-fill="' + (filled ? "active" : "empty") + '" />') +
-      (lineAllowed("inspect_precise", "hive_inspect") ? '<button type="button" id="preciseToggle" data-on="' + (preciseOn ? "1" : "0") + '" onclick="APP.togglePreciseInspect()" class="px-3 rounded-2xl bg-slate-900 text-white text-xs font-extrabold">تقييم دقيق</button>' : "") +
+      (cardAllowed("inspect_fill") ? '<button type="button" id="fillToggle" data-fill="' + (filled ? "active" : "empty") + '" onclick="APP.toggleHiveFill()" class="flex-1 py-4 rounded-2xl text-white font-black" style="background:' + (filled ? "#047857" : "#ea580c") + '">' + (filled ? "مليانة" : "فارغة") + "</button>" : '<input type="hidden" id="fillToggle" data-fill="' + (filled ? "active" : "empty") + '" />') +
+      (cardAllowed("inspect_precise") ? '<button type="button" id="preciseToggle" data-on="' + (preciseOn ? "1" : "0") + '" onclick="APP.togglePreciseInspect()" class="px-3 rounded-2xl bg-slate-900 text-white text-xs font-extrabold">تقييم دقيق</button>' : "") +
       "</div>" +
       treatmentBanner(hive || {}) +
       '<input type="hidden" id="insStatus" value="' + (filled ? "active" : "empty") + '" />' +
       '<p class="app-hint text-[11px] text-slate-500">' + (prefill ? "يظهر آخر فحص. غيّر ما تغيّر فقط. الضغط على البطاقة نفسها يزيل الاختيار." : "الاختيارات فارغة. ما لا تختاره لا يُحسب مفحوصاً. يمكن الحفظ بصورة أو ملاحظة فقط.") + "</p>" +
       (withFrames ? '<p class="app-hint text-[11px] font-bold text-emerald-800">التقييم السريع بالبطاقة، والرقم بجانبها عدد البراويز. مثال: متوسط 5 يعني خمسة براويز.</p>' : "") +
-      (lineAllowed("inspect_strength", "hive_inspect") && kindOn("strength") ? '<p class="text-[11px] font-extrabold text-slate-500">قوة الطائفة</p>' + visualRow("visStrength", pick("strength"), [
+      (cardAllowed("inspect_strength") && kindOn("strength") ? '<p class="text-[11px] font-extrabold text-slate-500">قوة الطائفة</p>' + visualRow("visStrength", pick("strength"), [
         { value: "strong", title: "قوية", mark: "●", bg: "#047857" },
         { value: "mid", title: "متوسطة", mark: "▲", bg: "#d4a017" },
         { value: "weak", title: "ضعيفة", mark: "■", bg: "#b91c1c" },
       ], 3, frameBox("visStrengthCount", "strength")) : "") +
-      (lineAllowed("inspect_brood", "hive_inspect") && kindOn("brood") ? '<p class="text-[11px] font-extrabold text-slate-500">الحضنة</p>' + visualRow("visBrood", pick("brood"), [
+      (cardAllowed("inspect_brood") && kindOn("brood") ? '<p class="text-[11px] font-extrabold text-slate-500">الحضنة</p>' + visualRow("visBrood", pick("brood"), [
         { value: "great", title: "ممتازة", mark: "●", bg: "#047857" },
         { value: "mid", title: "وسط", mark: "▲", bg: "#d4a017" },
         { value: "weak", title: "ضعيفة", mark: "◆", bg: "#b91c1c" },
         { value: "none", title: "لا توجد", mark: "○", bg: "#b91c1c" },
       ], 4, frameBox("visBroodCount", "brood")) : "") +
-      (lineAllowed("inspect_bees", "hive_inspect") ? '<p class="text-[11px] font-extrabold text-slate-500">تغطية النحل</p>' + visualRow("visBees", pick("bees"), [
+      (cardAllowed("inspect_bees") ? '<p class="text-[11px] font-extrabold text-slate-500">تغطية النحل</p>' + visualRow("visBees", pick("bees"), [
         { value: "full", title: "كاملة", mark: "●", bg: "#047857" },
         { value: "half", title: "نصف", mark: "◐", bg: "#d4a017" },
         { value: "low", title: "قليلة", mark: "◦", bg: "#ea580c" },
         { value: "none", title: "لا نحل", mark: "○", bg: "#b91c1c" },
       ], 4, frameBox("visBeesCount", "bees")) : "") +
-      (lineAllowed("inspect_honey", "hive_inspect") && kindOn("honey") ? '<p class="text-[11px] font-extrabold text-slate-500">العسل</p>' + visualRow("visHoney", pick("honey"), [
+      (cardAllowed("inspect_honey") && kindOn("honey") ? '<p class="text-[11px] font-extrabold text-slate-500">العسل</p>' + visualRow("visHoney", pick("honey"), [
         { value: "high", title: "كثير", mark: "●", bg: "#047857" },
         { value: "mid", title: "متوسط", mark: "▲", bg: "#d4a017" },
         { value: "low", title: "قليل", mark: "◆", bg: "#ea580c" },
         { value: "none", title: "لا يوجد", mark: "○", bg: "#0369a1" },
       ], 4, frameBox("visHoneyCount", "honey")) : "") +
-      (lineAllowed("inspect_pollen", "hive_inspect") ? '<p class="text-[11px] font-extrabold text-slate-500">حبوب اللقاح</p>' + visualRow("visPollen", pick("pollen"), [
+      (cardAllowed("inspect_pollen") ? '<p class="text-[11px] font-extrabold text-slate-500">حبوب اللقاح</p>' + visualRow("visPollen", pick("pollen"), [
         { value: "high", title: "جيد", mark: "●", bg: "#047857" },
         { value: "mid", title: "قليل", mark: "▲", bg: "#d4a017" },
         { value: "none", title: "لا يوجد", mark: "○", bg: "#b91c1c" },
@@ -1009,23 +1022,45 @@
       next = next.replace("💾 حفظ الفحص واعتماد الإشارة الضوئية والمهام", "💾 حفظ التعديل مع بقاء تاريخ الفحص");
     }
     next = next.replace(/<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-2"><div class="text-xs font-extrabold text-amber-950">صور الخلية البلدية[\s\S]*?<\/label><\/div><\/div>/, "");
-    if ((hive && hive.webpCapture === false) || !lineAllowed("inspect_photo", "hive_inspect")) {
+    if ((hive && hive.webpCapture === false) || !cardAllowed("inspect_photo")) {
       next = next.replace(/<!--perm:inspect_photo-->[\s\S]*?<!--\/perm:inspect_photo-->/g, "");
     }
-    if (!lineAllowed("inspect_varroa", "hive_inspect")) {
+    if (!extraAllowed("inspect_varroa")) {
       next = next.replace(/<!--perm:inspect_varroa-->[\s\S]*?<!--\/perm:inspect_varroa-->/g, "");
     }
-    if (!lineAllowed("inspect_queen", "hive_inspect")) {
+    if (!extraAllowed("inspect_queen")) {
       next = next.replace(/<!--perm:inspect_queen-->[\s\S]*?<!--\/perm:inspect_queen-->/g, "");
     }
-    if (!lineAllowed("inspect_notes", "hive_inspect")) {
+    if (!cardAllowed("inspect_notes")) {
       next = next.replace(/<!--perm:inspect_notes-->[\s\S]*?<!--\/perm:inspect_notes-->/g, "");
     }
-    if (!lineAllowed("inspect_voice", "hive_inspect")) {
+    if (!extraAllowed("inspect_voice")) {
       next = next.replace(/<!--perm:inspect_voice-->[\s\S]*?<!--\/perm:inspect_voice-->/g, "");
     }
-    if (!lineAllowed("inspect_ai", "hive_inspect")) {
+    if (!extraAllowed("inspect_ai")) {
       next = next.replace(/<!--perm:inspect_ai-->[\s\S]*?<!--\/perm:inspect_ai-->/g, "");
+    }
+    next = next.replace(/<span class="app-hint text-\[11px\] font-extrabold text-emerald-700">🛡️[^<]*<\/span>/, "");
+    next = next.replace(/<div class="rounded-xl bg-slate-50 border p-2 text-\[11px\]">تكوين الخلية ثابت:[\s\S]*?<\/div>/, "");
+    if (!preciseOn) next = next.replace('id="preciseFrameBox" class="hidden ', 'id="preciseFrameBox" style="display:none" class="');
+    if (!(hive && hive.hiveCategory === "traditional") && !preciseOn) next = next.replace('data-kind-panel="1"', 'id="kindInspectExtra" style="display:none" data-kind-panel="1"');
+    else next = next.replace('data-kind-panel="1"', 'id="kindInspectExtra" data-kind-panel="1"');
+    if (next.indexOf('id="fillToggle"') >= 0) {
+      next = next.replace(/<label class="block text-xs font-bold text-slate-600 mb-1">حالة الخلية<\/label>\s*<select id="insStatus"[\s\S]*?<\/select>/, "");
+    }
+    if (next.indexOf("pendingPhotoStrip") >= 0) {
+      next = next.replace(/<!--perm:inspect_photo-->[\s\S]*?<!--\/perm:inspect_photo-->/g, "");
+    }
+    const extras = [];
+    ["inspect_queen", "inspect_varroa", "inspect_voice", "inspect_ai"].forEach((key) => {
+      const found = next.match(new RegExp("<!--perm:" + key + "-->[\\s\\S]*?<!--\\/perm:" + key + "-->"));
+      if (!found) return;
+      extras.push(found[0]);
+      next = next.replace(found[0], "");
+    });
+    if (extras.length) {
+      const box = '<details class="rounded-2xl border border-slate-200 bg-slate-50 p-2"><summary class="text-xs font-extrabold text-slate-700">خيارات إضافية: الملكة والعلاج والصوت</summary><div class="pt-2 space-y-2">' + extras.join("") + "</div></details>";
+      next = next.replace('<button type="button" id="inspectionSaveBar"', box + '<button type="button" id="inspectionSaveBar"');
     }
     if (next.indexOf("data-visual-inspect") < 0) {
       next = next.replace(
@@ -1130,10 +1165,14 @@
   APP.togglePreciseInspect = function () {
     const button = document.getElementById("preciseToggle");
     const box = document.getElementById("preciseFrameBox");
+    const extra = document.getElementById("kindInspectExtra");
     if (!button || !box) return;
     const on = button.getAttribute("data-on") !== "1";
     button.setAttribute("data-on", on ? "1" : "0");
+    box.style.display = on ? "" : "none";
     box.classList.toggle("hidden", !on);
+    const traditional = extra && /logs|shamrani|muhayli|jizani/.test(extra.getAttribute("data-kind-key") || "");
+    if (extra && !traditional) extra.style.display = on ? "" : "none";
     button.style.background = on ? "#0369a1" : "";
     button.style.color = on ? "#ffffff" : "";
   };
@@ -1581,6 +1620,18 @@
       return closeModal.apply(this, arguments);
     };
   }
+
+  APP.zoomPendingPhoto = function (hiveId) {
+    const pending = (this._pendingInspectionPhotos || []).filter((item) => item.hiveId === hiveId);
+    const last = pending.length ? (pending[pending.length - 1].photo || pending[pending.length - 1]) : null;
+    if (last && last.id && (this.state.hives || []).some((hive) => (hive.photos || []).some((photo) => photo.id === last.id))) {
+      this.openInspectionPhoto(hiveId, last.id);
+      return;
+    }
+    const hive = (this.state.hives || []).find((item) => item.id === hiveId);
+    const photo = hive && (hive.photos || []).slice().reverse().find((item) => item.dataUrl);
+    if (photo) this.openInspectionPhoto(hiveId, photo.id);
+  };
 
   APP.openInspectionPhoto = function (hiveId, photoId) {
     const hive = this.state.hives.find((item) => item.id === hiveId);

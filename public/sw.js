@@ -1,4 +1,4 @@
-const CACHE_VERSION = "v45";
+const CACHE_VERSION = "v46";
 const CACHE = "murabbi-shell-" + CACHE_VERSION;
 const BUILD = CACHE_VERSION;
 
@@ -19,6 +19,10 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname === "/__grok/manifest.webmanifest" || url.pathname === "/__grok/manifest.json" || url.pathname === "/manifest.webmanifest") {
+    event.respondWith(fetch("/manifest.webmanifest").catch(() => new Response('{"name":"المربي الذكي","short_name":"المربي الذكي","start_url":"/","display":"standalone"}', { headers: { "content-type": "application/manifest+json; charset=utf-8" } })));
+    return;
+  }
   if (url.pathname.startsWith("/_server") || url.pathname.startsWith("/api")) return;
   event.respondWith(
     caches.open(CACHE).then(async (cache) => {

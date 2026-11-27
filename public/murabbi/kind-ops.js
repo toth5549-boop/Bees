@@ -269,7 +269,7 @@
       if (inspect.mouth && workerAllows("inspect_bees")) bits.push(select("insMouth", "النحل على فوهة الجيزاني", [["low", "قليل"], ["mid", "متوسط"], ["high", "كثيف"]], ""));
     }
     if (!bits.length) return "";
-    return '<div data-kind-panel="1" class="rounded-2xl border border-amber-200 bg-amber-50 p-3 space-y-1"><div class="text-xs font-extrabold text-amber-950">' + esc(KIND_LABELS[kindKey(hive)] || "") + "</div>" + bits.join("") + "</div><!--/kind-panel-->";
+    return '<div data-kind-panel="1" data-kind-key="' + esc(kindKey(hive)) + '" class="rounded-2xl border border-amber-200 bg-amber-50 p-3 space-y-1"><div class="text-xs font-extrabold text-amber-950">' + esc(KIND_LABELS[kindKey(hive)] || "") + "</div>" + bits.join("") + "</div><!--/kind-panel-->";
   }
 
   function hiddenFrames() {

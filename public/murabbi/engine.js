@@ -14,7 +14,7 @@
         this.saveCallback = typeof onSaveFn === 'function' ? onSaveFn : null;
         this.updateBadge();
         const bar = document.getElementById('inspectionSaveBar');
-        if (bar) bar.classList.add('hidden');
+        if (bar) bar.classList.remove('hidden');
       },
 
       // تعليم النموذج بأن المستخدم أدخل أو غيّر بيانات فيه
@@ -1638,23 +1638,20 @@
                 </div>
               </div>
               ${(h.photos||[]).length === 0 ? '<p class="text-xs text-slate-400">لا توجد صور ملتقطة لهذه الخلية بعد.</p>' : `
-                <div id="hivePhotoGrid" class="grid ${this.hivePhotoExpanded === h.id ? "grid-cols-3" : "grid-cols-2"} gap-2">
+                <div id="hivePhotoGrid" class="grid grid-cols-4 gap-1.5">
                   ${(() => {
                     const shots = (h.photos||[]).filter((p) => { const f = this.photoSideFilter || "all"; if (f === "all") return true; if (f === "frame") return p.side === "frame" || (!p.side && p.kind !== "entrance"); return p.side === f; });
                     this._hivePhotoVisible = shots.length;
-                    const open = this.hivePhotoExpanded === h.id;
-                    const shown = open ? shots : shots.slice(0, 2);
-                    return shown.map((p) => `
-                    <div onclick="APP.openInspectionPhoto('${h.id}', '${p.id}')" class="relative rounded-xl overflow-hidden border border-slate-200 aspect-square bg-slate-100 cursor-pointer hover:ring-2 hover:ring-emerald-500">
+                    return shots.map((p) => `
+                    <button type="button" onclick="APP.openInspectionPhoto('${h.id}', '${p.id}')" class="relative rounded-lg overflow-hidden border border-slate-200 aspect-square bg-slate-100">
                       <img data-photo="${p.id}" src="${p.dataUrl || ""}" alt="صورة الخلية ${h.code}" class="w-full h-full object-cover" />
                       ${p.dataUrl ? "" : '<span data-photo-wait="' + p.id + '" class="absolute inset-0 flex items-center justify-center text-[10px] text-slate-500 px-1 text-center">تصل الصورة</span>'}
-                      <span class="absolute top-1 left-1 bg-emerald-900/80 text-white text-[8px] px-1 rounded">${p.side === "front" ? "أمام" : p.side === "back" ? "خلف" : p.side === "hive" ? "الخلية" : p.kind === "entrance" ? "مدخل" : "براويز"}</span>
-                      <span class="absolute bottom-1 right-1 bg-black/75 text-white text-[9px] px-1.5 py-0.5 rounded">${p.date}${p.time ? " " + p.time : ""}</span>
-                    </div>
+                      <span class="absolute bottom-0 inset-x-0 bg-black/70 text-white text-[8px] px-0.5 truncate">${p.side === "front" ? "أمام" : p.side === "back" ? "خلف" : p.side === "hive" ? "الخلية" : p.kind === "entrance" ? "مدخل" : "براويز"}</span>
+                    </button>
                   `).join('');
                   })()}
                 </div>
-                ${(this._hivePhotoVisible || 0) > 2 ? `<button type="button" onclick="APP.hivePhotoExpanded = APP.hivePhotoExpanded === '${h.id}' ? '' : '${h.id}'; APP.render()" class="w-full py-2 rounded-xl border text-[11px] font-extrabold">${this.hivePhotoExpanded === h.id ? "إخفاء باقي الصور" : "عرض جميع الصور (" + this._hivePhotoVisible + ")"}</button>` : ""}
+                <p class="app-hint text-[10px] text-slate-500">الصور مصغّرة. اضغط الصورة لتظهر كبيرة.</p>
               `}
             </div>
             <!--/view:detail_photos-->
@@ -1811,8 +1808,8 @@
             <!--/perm:inspect_ai-->
 
             <button type="button" id="inspectionSaveBar" onclick="APP.saveInspectionForm('${h.id}')"
-              class="hidden sticky bottom-2 z-20 w-full py-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-sm shadow-md">
-              💾 حفظ الفحص واعتماد الإشارة الضوئية والمهام
+              class="sticky bottom-2 z-20 w-full py-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-sm shadow-md">
+              💾 حفظ الفحص
             </button>
           </div>
         `;
@@ -4512,7 +4509,14 @@
           return;
         }
         window.__murabbiDidBoot = true;
-        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=' + 'v45').catch(() => {});
+        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=' + 'v46').catch(() => {});
+        const manifests = document.querySelectorAll('link[rel="manifest"]');
+        manifests.forEach((node, index) => {
+          if (index === 0) node.setAttribute("href", "/manifest.webmanifest");
+          else node.parentNode && node.parentNode.removeChild(node);
+        });
+        const appleName = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+        if (appleName) appleName.setAttribute("content", "المربي الذكي");
         APP.init();
         window.dispatchEvent(new Event('murabbi:app-ready'));
       } catch (err) {
