@@ -34,11 +34,15 @@
   }
 
   function stripMedia(value) {
+    if (typeof value === "string") {
+      if (value.indexOf("data:image/") === 0 || value.indexOf("data:audio/") === 0 || value.length > 120000) return "";
+      return value;
+    }
     if (Array.isArray(value)) return value.map(stripMedia);
     if (!value || typeof value !== "object") return value;
     const copy = {};
     Object.keys(value).forEach((key) => {
-    if (key === "dataUrl" || key === "recordedAudioUrl" || key === "audioDataUrl") return;
+      if (key === "dataUrl" || key === "recordedAudioUrl" || key === "audioDataUrl") return;
       copy[key] = stripMedia(value[key]);
     });
     return copy;
@@ -780,6 +784,64 @@
     app._allowCloudPaint = false;
   }
 
+  function hiveCountOf(state) {
+    return state && Array.isArray(state.hives) ? state.hives.length : 0;
+  }
+
+  function sameApiaryLabel(state) {
+    return "نفس المنحل · " + hiveCountOf(state);
+  }
+
+  async function pullFull() {
+    const pulled = await cloudCall({ action: "pull" });
+    if (!pulled || !pulled.ok || !pulled.hivePages) return pulled;
+    let state = pulled.state || {};
+    for (let page = 0; page < pulled.hivePages; page += 1) {
+      const part = await cloudCall({ action: "pull", page: page });
+      if (!part || !part.ok) return part || pulled;
+      state = mergeApiary(state, part.state || {}, pulled.times || {});
+    }
+    pulled.state = state;
+    return pulled;
+  }
+
+  async function pushHiveSlice(list, settings) {
+    const part = await cloudCall({ action: "push", state: { hives: list, settings: settings || {} }, times: {}, ack: true });
+    if (part && part.error === "state_too_large" && list.length > 1) {
+      const mid = Math.ceil(list.length / 2);
+      const left = await pushHiveSlice(list.slice(0, mid), settings);
+      if (!left || !left.ok) return left;
+      return pushHiveSlice(list.slice(mid), settings);
+    }
+    return part;
+  }
+
+  async function pushChunks(state, times) {
+    const slim = stripState(state);
+    if (Array.isArray(slim.activity) && slim.activity.length > 400) slim.activity = slim.activity.slice(0, 400);
+    if (Array.isArray(slim.messages) && slim.messages.length > 300) slim.messages = slim.messages.slice(0, 300);
+    const hives = Array.isArray(slim.hives) ? slim.hives : [];
+    const shell = Object.assign({}, slim, { hives: [] });
+    const first = await cloudCall({ action: "push", state: shell, times: times || {}, ack: true });
+    if (!first || !first.ok) return first;
+    const settings = slim.settings || {};
+    for (let i = 0; i < hives.length; i += 20) {
+      const part = await pushHiveSlice(hives.slice(i, i + 20), settings);
+      if (!part || !part.ok) return part;
+    }
+    return first;
+  }
+
+  function applyCloudState(app, merged) {
+    app.state = merged;
+    app._listsSorted = false;
+    if (typeof root.murabbiNormalizeState === "function") root.murabbiNormalizeState(app.state);
+    const save = app.saveState;
+    app._cloudWrite = true;
+    try { save.call(app); } catch (error) { noteLag("save"); }
+    app._cloudWrite = false;
+  }
+
   async function cloudCycle() {
     if (cloudBusy || !root.murabbiCloud || !root.APP || !root.APP.state) return;
     if (root.APP._lastInput && Date.now() - root.APP._lastInput < 2000) {
@@ -794,7 +856,7 @@
     root.APP._fromCloud = true;
     let changed = false;
     try {
-      const pulled = await cloudCall({ action: "pull" });
+      const pulled = await pullFull();
       if (pulled && typeof pulled.serverNow === "number") root.__murabbiServerNow = Math.max(root.__murabbiServerNow || 0, pulled.serverNow);
       if (pulled && pulled.error === "sync_auth") {
         setBadge(false, "اضغط للمزامنة");
@@ -813,37 +875,33 @@
       const merged = mergeApiary(root.APP.state, pulled.state || {}, times);
       const before = canonical(stripState(root.APP.state));
       if (canonical(stripState(merged)) !== before) {
-        root.APP.state = merged;
-        root.APP._listsSorted = false;
-        if (typeof root.murabbiNormalizeState === "function") root.murabbiNormalizeState(root.APP.state);
-        const save = root.APP.saveState;
-        root.APP._cloudWrite = true;
-        try { save.call(root.APP); } catch (error) { noteLag("save"); }
-        root.APP._cloudWrite = false;
+        applyCloudState(root.APP, merged);
         changed = true;
       }
-      const localDirty = root.APP._localRev !== root.APP._pushedRev;
+      const revAtPush = root.APP._localRev;
+      const localDirty = revAtPush !== root.APP._pushedRev;
       if (!localDirty) {
-        setBadge(true, "نفس المنحل");
+        setBadge(true, sameApiaryLabel(root.APP.state));
       } else {
-        const pushed = await cloudCall({ action: "push", state: stripState(root.APP.state), times });
-        if (pushed && pushed.ok && pushed.state) {
-          root.APP._pushedRev = root.APP._localRev;
-          const finalTimes = Object.assign({}, times, pushed.times || {});
-          writeTimes(finalTimes);
-          if (pushed && typeof pushed.serverNow === "number") root.__murabbiServerNow = Math.max(root.__murabbiServerNow || 0, pushed.serverNow);
-          const finalState = mergeApiary(root.APP.state, pushed.state, finalTimes);
-          if (canonical(stripState(finalState)) !== canonical(stripState(root.APP.state))) {
-            root.APP.state = finalState;
-            root.APP._listsSorted = false;
-            if (typeof root.murabbiNormalizeState === "function") root.murabbiNormalizeState(root.APP.state);
-            const save = root.APP.saveState;
-            root.APP._cloudWrite = true;
-            try { save.call(root.APP); } catch (error) { noteLag("save"); }
-            root.APP._cloudWrite = false;
-            changed = true;
+        const pushed = await pushChunks(root.APP.state, times);
+        if (pushed && pushed.ok) {
+          if (root.APP._localRev === revAtPush) root.APP._pushedRev = revAtPush;
+          else scheduleCloud();
+          const again = await pullFull();
+          if (again && typeof again.serverNow === "number") root.__murabbiServerNow = Math.max(root.__murabbiServerNow || 0, again.serverNow);
+          if (again && again.ok && again.state) {
+            const finalTimes = Object.assign({}, times, again.times || {});
+            writeTimes(finalTimes);
+            const finalState = mergeApiary(root.APP.state, again.state, finalTimes);
+            if (canonical(stripState(finalState)) !== canonical(stripState(root.APP.state))) {
+              applyCloudState(root.APP, finalState);
+              changed = true;
+            }
           }
-          setBadge(true, "نفس المنحل");
+          setBadge(true, sameApiaryLabel(root.APP.state));
+        } else if (pushed && pushed.error === "sync_auth") {
+          setBadge(false, "اضغط للمزامنة");
+          offerSyncPassword(false);
         } else setBadge(false, "تعذر الرفع");
       }
     } catch (error) {

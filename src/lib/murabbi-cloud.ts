@@ -11,6 +11,8 @@ type CloudOp = {
   dataUrl?: string;
   error?: string;
   proof?: { login: string; hash: string };
+  ack?: boolean;
+  page?: number;
 };
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
@@ -23,6 +25,8 @@ type CloudResult = {
   dataUrl?: string;
   error?: string;
   serverNow?: number;
+  hiveCount?: number;
+  hivePages?: number;
 };
 
 function asState(value: Record<string, unknown> | undefined): { [key: string]: JsonValue } | undefined {
@@ -161,6 +165,22 @@ function unionIds(left: unknown, right: unknown): string[] {
   return Array.from(new Set([...(Array.isArray(left) ? left : []), ...(Array.isArray(right) ? right : [])].map(String).filter(Boolean)));
 }
 
+function probeHiveId(id: string): boolean {
+  if (id === "probe1" || id.startsWith("qa_")) return true;
+  const match = /^h(\d+)$/.exec(id);
+  if (!match) return false;
+  const n = Number(match[1]);
+  return n === 0 || n > 6;
+}
+
+function scrubProbeIds(ids: string[]): string[] {
+  return ids.filter((id) => !probeHiveId(id));
+}
+
+function scrubProbeRecords(keys: string[]): string[] {
+  return keys.filter((key) => !(key.startsWith("hives:") && probeHiveId(key.slice(6))));
+}
+
 function tombKey(list: string, id: unknown, parentId?: unknown): string {
   const own = String(id || "");
   if (!own) return "";
@@ -222,8 +242,8 @@ export function mergeApiary(local: Record<string, unknown>, remote: Record<strin
   const localSettings = (local.settings && typeof local.settings === "object" ? local.settings : {}) as Record<string, unknown>;
   const remoteSettings = (remote.settings && typeof remote.settings === "object" ? remote.settings : {}) as Record<string, unknown>;
   const deletedUserIds = unionIds(remoteSettings.deletedUserIds, localSettings.deletedUserIds);
-  const deletedHiveIds = unionIds(remoteSettings.deletedHiveIds, localSettings.deletedHiveIds);
-  const deletedRecords = unionIds(remoteSettings.deletedRecords, localSettings.deletedRecords);
+  const deletedHiveIds = scrubProbeIds(unionIds(remoteSettings.deletedHiveIds, localSettings.deletedHiveIds));
+  const deletedRecords = scrubProbeRecords(unionIds(remoteSettings.deletedRecords, localSettings.deletedRecords));
   harvestDeleted(out, deletedRecords);
   out.settings = {
     ...remoteSettings,
@@ -319,13 +339,14 @@ async function pushMerged(op: CloudOp, serverNow: number): Promise<CloudResult> 
     const times = withServerClock(current.times, op.times || {}, serverNow);
     const merged = mergeApiary(op.state || {}, current.state, times);
     const body = JSON.stringify({ state: merged, times, savedAt: new Date(serverNow).toISOString() });
+    if (body.length > 48_000_000) return { ok: false, configured: true, error: "state_too_large", serverNow };
     const wrote = await r2("PUT", "sync/apiary.json", body, current.etag ? { ifMatch: current.etag } : { ifNoneMatch: "*" });
     if (wrote.status === 412 || wrote.status === 409) {
       current = await readCloud();
       continue;
     }
     if (wrote.status >= 300) throw new Error("r2_" + wrote.status);
-    return { ok: true, configured: true, state: asState(merged), times, serverNow };
+    return finishPush(merged, times, serverNow, op.ack === true);
   }
   return { ok: false, configured: true, error: "conflict", serverNow };
 }
@@ -339,8 +360,8 @@ function proofOf(value: unknown): { login: string; hash: string } | undefined {
   if (!value || typeof value !== "object") return undefined;
   const row = value as Record<string, unknown>;
   const login = String(row.login || "").trim().slice(0, 80);
-  const hash = String(row.hash || "").trim().slice(0, 80);
-  if (!login || !/^[0-9a-f]+$/i.test(hash)) return undefined;
+  const hash = String(row.hash || "").trim().slice(0, 128);
+  if (!login || hash.length < 4 || /\s/.test(hash)) return undefined;
   return { login, hash };
 }
 
@@ -353,7 +374,7 @@ function adminLock(state: Record<string, unknown> | undefined): { login: string;
 
 function proofMatches(lock: { login: string; hash: string } | null, proof: { login: string; hash: string } | undefined): boolean {
   if (!lock || !proof) return false;
-  return proof.login.trim().toLowerCase() === lock.login && proof.hash === lock.hash;
+  return proof.login.trim().toLowerCase() === lock.login && proof.hash.toLowerCase() === lock.hash.toLowerCase();
 }
 
 type StoredSnap = { state: Record<string, unknown>; times: Record<string, number>; rev: number };
@@ -392,20 +413,20 @@ async function pushDb(op: CloudOp, serverNow: number, trusted: boolean): Promise
     const times = withServerClock(current.times, op.times || {}, serverNow);
     const merged = mergeApiary(op.state || {}, current.state, times);
     const body = JSON.stringify({ state: merged, times, savedAt: new Date(serverNow).toISOString() });
-    if (body.length > 8_000_000) return { ok: false, configured: true, error: "state_too_large", serverNow };
+    if (body.length > 48_000_000) return { ok: false, configured: true, error: "state_too_large", serverNow };
     if (!current.rev) {
       const inserted = await sql.query<{ rev: number }>(
         "insert into murabbi_apiary (id, body, rev) values ($1, $2, 1) on conflict (id) do nothing returning rev",
         ["main", body],
       );
-      if (inserted.length) return { ok: true, configured: true, state: asState(merged), times, serverNow };
+      if (inserted.length) return finishPush(merged, times, serverNow, op.ack === true);
       continue;
     }
     const updated = await sql.query<{ rev: number }>(
       "update murabbi_apiary set body = $1, rev = rev + 1, updated_at = now() where id = $2 and rev = $3 returning rev",
       [body, "main", current.rev],
     );
-    if (updated.length) return { ok: true, configured: true, state: asState(merged), times, serverNow };
+    if (updated.length) return finishPush(merged, times, serverNow, op.ack === true);
   }
   return { ok: false, configured: true, error: "conflict", serverNow };
 }
@@ -415,7 +436,44 @@ async function pullDb(op: CloudOp, serverNow: number, trusted: boolean): Promise
   if (adminLock(current.state) && !apiaryProofAllows(trusted, current.state, op.proof)) {
     return { ok: false, configured: true, error: "sync_auth", serverNow };
   }
-  return { ok: true, configured: true, state: asState(current.state), times: current.times, serverNow };
+  return pullPayload(current, op.page, serverNow);
+}
+
+const HIVE_PAGE = 20;
+const PULL_FULL_LIMIT = 1_600_000;
+
+function finishPush(merged: Record<string, unknown>, times: Record<string, number>, serverNow: number, ack: boolean): CloudResult {
+  const hiveCount = Array.isArray(merged.hives) ? merged.hives.length : 0;
+  if (ack) return { ok: true, configured: true, times, serverNow, hiveCount };
+  return { ok: true, configured: true, state: asState(merged), times, serverNow, hiveCount };
+}
+
+function pullPayload(snap: { state: Record<string, unknown>; times: Record<string, number> }, page: number | undefined, serverNow: number): CloudResult {
+  const state = snap.state || {};
+  const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
+  if (typeof page === "number") {
+    const start = page * HIVE_PAGE;
+    return { ok: true, configured: true, state: asState({ hives: hives.slice(start, start + HIVE_PAGE) }), times: snap.times, serverNow };
+  }
+  let bytes = 0;
+  try {
+    bytes = JSON.stringify(state).length;
+  } catch {
+    bytes = PULL_FULL_LIMIT + 1;
+  }
+  if (bytes <= PULL_FULL_LIMIT) {
+    return { ok: true, configured: true, state: asState(state), times: snap.times, serverNow, hiveCount: hives.length };
+  }
+  const shell: Record<string, unknown> = { ...state, hives: [] };
+  return {
+    ok: true,
+    configured: true,
+    state: asState(shell),
+    times: snap.times,
+    serverNow,
+    hiveCount: hives.length,
+    hivePages: Math.max(1, Math.ceil(hives.length / HIVE_PAGE)),
+  };
 }
 
 async function putMediaDb(id: string, dataUrl: string, serverNow: number): Promise<CloudResult> {
@@ -461,6 +519,8 @@ function asOp(input: unknown): CloudOp {
     dataUrl,
     error,
     proof: proofOf(raw.proof),
+    ack: raw.ack === true,
+    page: typeof raw.page === "number" && Number.isFinite(raw.page) && raw.page >= 0 && raw.page < 10000 ? Math.floor(raw.page) : undefined,
   };
 }
 
@@ -500,7 +560,7 @@ async function run(op: CloudOp, trusted: boolean): Promise<CloudResult> {
         if (adminLock(current.state) && !apiaryProofAllows(trusted, current.state, op.proof)) {
           return { ok: false, configured: true, error: "sync_auth", serverNow };
         }
-        return { ok: true, configured: true, state: asState(current.state), times: current.times, serverNow };
+        return pullPayload(current, op.page, serverNow);
       }
       if (!apiaryProofAllows(trusted, current.state, op.proof, op.state)) {
         return { ok: false, configured: true, error: "sync_auth", serverNow };

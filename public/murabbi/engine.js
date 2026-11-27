@@ -1451,8 +1451,18 @@
                   const tl = this.getTrafficLight(h);
                   const age = this.hiveFreshness(h);
                   const band = this.strengthBand(tl);
-                  const letter = h.partner || String(h.code || '').split('-')[0] || '•';
-                  const serial = h.num || String(h.code || '').split('-').slice(1).join('-') || h.code;
+                  const codeText = String(h.code || "").trim();
+                  const partnerText = String(h.partner || "").trim();
+                  const numText = String(h.num || "").trim();
+                  const hyphenAt = codeText.indexOf("-");
+                  const letter = partnerText || (hyphenAt > 0 ? codeText.slice(0, hyphenAt) : (codeText || "•"));
+                  const serial = numText && numText !== codeText && numText !== letter
+                    ? numText
+                    : (hyphenAt > 0 ? codeText.slice(hyphenAt + 1) : "");
+                  const doubled = hyphenAt > 0 && codeText.slice(0, hyphenAt) === codeText.slice(hyphenAt + 1);
+                  const headLabel = doubled ? codeText.slice(0, hyphenAt) : (codeText || (letter && serial ? letter + "-" + serial : (serial || letter || "—")));
+                  const siteText = h.site && h.site !== "undefined" ? h.site : "—";
+                  const standText = h.stand && h.stand !== "undefined" ? h.stand : "";
                   const showStrength = !this.canSee || this.canSee("view_hives_strength") || (this.canAction && this.canAction("inspect_strength"));
                   const showCounts = !this.canSee || this.canSee("view_hives_counts");
                   const showQueen = !this.canSee || this.canSee("view_hives_queen");
@@ -1461,12 +1471,12 @@
                   const named = this.hiveStrengthWord ? this.hiveStrengthWord(h) : "";
                   const strengthWord = named && named !== "لم تُفحص" && !String(named).endsWith("%") ? named : band.word;
                   const trend = this.hiveTrendArrow ? this.hiveTrendArrow(h) : "";
-                  const head = `<div class="${band.bg} ${band.text} flex items-center justify-between gap-1 px-1.5 py-1.5"><span class="min-w-0 truncate font-black leading-none tabular-nums ${String(serial).length > 4 ? 'text-[13px]' : 'text-base'}">${letter}-${serial}</span>${showStrength ? `<span class="shrink-0 font-black text-[11px] leading-none">${strengthWord}${trend}</span>` : trend}</div>`;
+                  const head = `<div class="${band.bg} ${band.text} flex items-center justify-between gap-1 px-1.5 py-1.5"><span class="min-w-0 truncate font-black leading-none tabular-nums ${headLabel.length > 4 ? 'text-[13px]' : 'text-base'}">${headLabel}</span>${showStrength ? `<span class="shrink-0 font-black text-[11px] leading-none">${strengthWord}${trend}</span>` : trend}</div>`;
                   if (this.hivesGridCols === 4) {
                     return `
                       <div onclick="APP.pushView({ name: 'hive_detail', hiveId: '${h.id}' })" data-hive-anchor="${h.id}" class="rounded-2xl border-2 ${tl.cardBorder} shadow-sm cursor-pointer min-w-0 overflow-hidden min-h-[84px] flex flex-col">
                         <div class="${band.bg} ${band.text} text-center font-black text-lg leading-none py-2">${letter}</div>
-                        <div class="${age.bg} text-slate-950 text-center font-black text-base leading-none py-2 flex-1 flex items-center justify-center gap-1">${serial}${trend}</div>
+                        <div class="${age.bg} text-slate-950 text-center font-black text-base leading-none py-2 flex-1 flex items-center justify-center gap-1">${serial || headLabel}${trend}</div>
                       </div>
                     `;
                   }
@@ -1476,8 +1486,8 @@
                         ${head}
                         <div class="${age.bg} px-2.5 py-2">
                         <div class="flex items-center justify-between gap-1 text-[10px] text-slate-600">
-                          <span class="truncate">${h.site}</span>
-                          <span class="shrink-0 text-[9px] text-slate-500">${h.stand}</span>
+                          <span class="truncate">${siteText}</span>
+                          <span class="shrink-0 text-[9px] text-slate-500">${standText}</span>
                         </div>
                         ${this.hivesGridCols <= 2 ? `<div class="mt-1 text-[9px] text-emerald-900 font-bold truncate">${this.getHiveTypeLabel(h)}${h.hiveCategory==='modern' ? ' • ' + this.getHiveFrameCapacityLabel(h) : ''}</div>` : ''}
                         ${showCounts && this.hivesGridCols <= 3 ? `
@@ -1517,10 +1527,13 @@
       renderHivesTree(hivesList) {
         const bySite = {};
         hivesList.forEach(h => {
-          bySite[h.site] = bySite[h.site] || {};
-          bySite[h.site][h.apiary] = bySite[h.site][h.apiary] || {};
-          bySite[h.site][h.apiary][h.stand] = bySite[h.site][h.apiary][h.stand] || [];
-          bySite[h.site][h.apiary][h.stand].push(h);
+          const siteName = h.site && h.site !== "undefined" ? h.site : "—";
+          const apiaryName = h.apiary && h.apiary !== "undefined" ? h.apiary : "—";
+          const standName = h.stand && h.stand !== "undefined" ? h.stand : "—";
+          bySite[siteName] = bySite[siteName] || {};
+          bySite[siteName][apiaryName] = bySite[siteName][apiaryName] || {};
+          bySite[siteName][apiaryName][standName] = bySite[siteName][apiaryName][standName] || [];
+          bySite[siteName][apiaryName][standName].push(h);
         });
         return Object.entries(bySite).map(([site, apiaries]) => `
           <div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm space-y-2.5">
@@ -4509,7 +4522,7 @@
           return;
         }
         window.__murabbiDidBoot = true;
-        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=' + 'v48').catch(() => {});
+        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=' + 'v49').catch(() => {});
         const manifests = document.querySelectorAll('link[rel="manifest"]');
         manifests.forEach((node, index) => {
           if (index === 0) node.setAttribute("href", "/manifest.webmanifest");
