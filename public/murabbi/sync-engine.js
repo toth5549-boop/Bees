@@ -673,23 +673,49 @@
   }
 
   function offerSyncPassword(force) {
-    if (!force && (root.__murabbiSyncAsked || screenBusy())) return;
+    if (!root.document) return;
+    if (!force && root.__murabbiSyncAsked) return;
     root.__murabbiSyncAsked = true;
-    const typed = root.prompt ? root.prompt("اكتب كلمة مرور المدير نفسها التي على الجوال. بدونها لا يصل حذف الخلايا إلى هذا الجهاز.") : "";
-    if (!typed || !root.APP || typeof root.APP.hashLoginPassword !== "function") return;
-    const users = (root.APP.state && root.APP.state.users) || [];
-    const admin = users.find((user) => user && user.role === "admin");
-    if (!admin) return;
-    admin.passwordHash = root.APP.hashLoginPassword(typed);
-    if (!admin.loginName) admin.loginName = "admin";
-    root.APP._cloudWrite = true;
-    try { root.APP.saveState(); } catch (error) { noteLag("sync-auth"); }
-    root.APP._cloudWrite = false;
-    scheduleCloud();
+    showLinkBar();
+  }
+
+  function showLinkBar() {
+    const doc = root.document;
+    if (!doc || doc.getElementById("murabbiLinkBar")) return;
+    const bar = doc.createElement("div");
+    bar.id = "murabbiLinkBar";
+    bar.setAttribute("style", "background:#ecfdf5;color:#064e3b;padding:8px 12px;font-size:12px;line-height:1.5;border-bottom:1px solid #6ee7b7");
+    bar.innerHTML = '<div style="font-weight:800;margin-bottom:6px">اكتب كلمة مرور المدير نفسها التي على الجوال الآخر. بدونها تبقى الأجهزة منفصلة.</div>' +
+      '<div style="display:flex;gap:6px"><input id="murabbiLinkPass" type="password" autocomplete="current-password" placeholder="كلمة مرور المدير" style="flex:1;border:1px solid #6ee7b7;border-radius:10px;padding:8px;color:#064e3b;font-weight:800" />' +
+      '<button type="button" id="murabbiLinkGo" style="padding:8px 12px;border-radius:10px;background:#065f46;color:#fff;font-weight:800">ربط</button></div>';
+    const header = doc.querySelector("header");
+    if (header && header.parentNode) header.parentNode.insertBefore(bar, header.nextSibling);
+    else doc.body.insertBefore(bar, doc.body.firstChild);
+    const go = doc.getElementById("murabbiLinkGo");
+    if (!go) return;
+    go.onclick = function () {
+      const typed = (doc.getElementById("murabbiLinkPass") || {}).value || "";
+      if (!typed || !root.APP || typeof root.APP.hashLoginPassword !== "function") {
+        if (root.APP && root.APP.toast) root.APP.toast("اكتب كلمة المرور");
+        return;
+      }
+      const users = (root.APP.state && root.APP.state.users) || [];
+      const admin = users.find((user) => user && user.role === "admin");
+      if (!admin) return;
+      admin.passwordHash = root.APP.hashLoginPassword(typed);
+      if (!admin.loginName) admin.loginName = "admin";
+      root.APP._cloudWrite = true;
+      try { root.APP.saveState(); } catch (error) { noteLag("sync-auth"); }
+      root.APP._cloudWrite = false;
+      root.__murabbiSyncAsked = false;
+      bar.remove();
+      scheduleCloud();
+    };
   }
 
   function setBadge(on, text) {
     root.__murabbiCloudOn = on;
+    root.__murabbiCloudLabel = text;
     const badge = root.document && root.document.getElementById("syncStatusBadge");
     if (!badge) return;
     badge.textContent = text;
@@ -777,7 +803,6 @@
       try { app.paintSmartBell(); } catch (error) { noteLag("bell"); }
     }
     if (screenBusy()) return;
-    if (app._lastInput && Date.now() - app._lastInput < 12000) return;
     if (typeof app.render !== "function") return;
     app._allowCloudPaint = true;
     try { app.render(); } catch (error) { noteLag("paint"); }
@@ -859,11 +884,11 @@
     return out;
   }
 
-  async function pushChunks(state, times) {
+  async function pushChunks(state, times, onlyHives) {
     const slim = stripState(state);
     if (Array.isArray(slim.activity) && slim.activity.length > 400) slim.activity = slim.activity.slice(0, 400);
     if (Array.isArray(slim.messages) && slim.messages.length > 300) slim.messages = slim.messages.slice(0, 300);
-    const hives = Array.isArray(slim.hives) ? slim.hives : [];
+    const hives = Array.isArray(onlyHives) ? onlyHives : (Array.isArray(slim.hives) ? slim.hives : []);
     const settings = slim.settings || {};
     const earlyNames = ["users", "tasks", "messages", "expenses", "payments", "notices"];
     const early = { settings: tombSettings(settings) };
@@ -889,70 +914,217 @@
     app._cloudWrite = false;
   }
 
-  async function cloudCycle() {
-    if (cloudBusy || !root.murabbiCloud || !root.APP || !root.APP.state) return;
-    if (root.APP._lastInput && Date.now() - root.APP._lastInput < 2000) {
+  function withTimeout(promise, ms) {
+    return new Promise((resolve, reject) => {
+      const timer = root.setTimeout(() => reject(new Error("timeout")), ms);
+      Promise.resolve(promise).then((value) => {
+        root.clearTimeout(timer);
+        resolve(value);
+      }, (error) => {
+        root.clearTimeout(timer);
+        reject(error);
+      });
+    });
+  }
+
+  function floodGet(kind) {
+    try {
+      return (root.localStorage && root.localStorage.getItem("murabbi_flood_" + kind)) || "";
+    } catch (error) {
+      return "";
+    }
+  }
+
+  function floodSet(kind, value) {
+    try {
+      if (root.localStorage) root.localStorage.setItem("murabbi_flood_" + kind, value);
+    } catch (error) {
+      noteLag("flood");
+    }
+  }
+
+  function ensureHoldBar() {
+    const doc = root.document;
+    if (!doc) return null;
+    const existing = doc.getElementById("murabbiHoldBar");
+    if (existing) return existing;
+    const bar = doc.createElement("div");
+    bar.id = "murabbiHoldBar";
+    bar.setAttribute("style", "background:#fff7ed;color:#7c2d12;padding:8px 12px;font-size:12px;line-height:1.55;border-bottom:1px solid #fdba74");
+    bar.addEventListener("click", (event) => {
+      const act = event.target && event.target.getAttribute && event.target.getAttribute("data-act");
+      if (!act) return;
+      if (act === "push") floodSet("push", "yes");
+      if (act === "keep") floodSet("push", "no");
+      if (act === "pull") floodSet("pull", "yes");
+      if (act === "stay") floodSet("pull", "no");
+      root.__murabbiForcePush = act === "push" || act === "pull";
+      paintHoldBar();
       scheduleCloud();
+    });
+    const header = doc.querySelector("header");
+    const link = doc.getElementById("murabbiLinkBar");
+    const anchor = link || header;
+    if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(bar, anchor.nextSibling);
+    else doc.body.insertBefore(bar, doc.body.firstChild);
+    return bar;
+  }
+
+  function paintHoldBar() {
+    const doc = root.document;
+    if (!doc) return;
+    const pushN = root.__murabbiHoldPush || 0;
+    const pullN = root.__murabbiHoldPull || 0;
+    const pushChoice = floodGet("push");
+    const pullChoice = floodGet("pull");
+    let html = "";
+    if (pushN && pushChoice !== "yes") {
+      html += pushChoice === "no"
+        ? '<div>بقيت <b>' + pushN + '</b> خلية على هذا الجهاز ولم تُرفع. <button type="button" data-act="push" style="margin:0 4px;padding:4px 8px;border-radius:8px;background:#9a3412;color:#fff;font-weight:800">ارفعها للكل</button></div>'
+        : '<div>هذا الجهاز فيه <b>' + pushN + '</b> خلية غير موجودة في السحابة. لن أرفعها حتى لا تنتقل لكل الجوالات. <button type="button" data-act="push" style="margin:0 4px;padding:4px 8px;border-radius:8px;background:#9a3412;color:#fff;font-weight:800">ارفعها للكل</button><button type="button" data-act="keep" style="margin:0 4px;padding:4px 8px;border-radius:8px;background:#fff;color:#9a3412;border:1px solid #fdba74;font-weight:800">ابقها هنا</button></div>';
+    }
+    if (pullN && pullChoice !== "yes") {
+      html += pullChoice === "no"
+        ? '<div>السحابة أكبر ولم تُنزَّل (<b>' + pullN + '</b>). <button type="button" data-act="pull" style="margin:0 4px;padding:4px 8px;border-radius:8px;background:#9a3412;color:#fff;font-weight:800">نزّلها هنا</button></div>'
+        : '<div>السحابة فيها <b>' + pullN + '</b> خلية ليست على هذا الجهاز. لن أنزلها حتى لا تمتلئ الشاشة بخلايا قديمة. <button type="button" data-act="pull" style="margin:0 4px;padding:4px 8px;border-radius:8px;background:#9a3412;color:#fff;font-weight:800">نزّلها هنا</button><button type="button" data-act="stay" style="margin:0 4px;padding:4px 8px;border-radius:8px;background:#fff;color:#9a3412;border:1px solid #fdba74;font-weight:800">ابق جهازي</button></div>';
+    }
+    if (!html) {
+      const old = doc.getElementById("murabbiHoldBar");
+      if (old) old.remove();
       return;
     }
+    const bar = ensureHoldBar();
+    if (bar && bar.innerHTML !== html) bar.innerHTML = html;
+  }
+
+  function remoteForMerge(remoteState) {
+    const plan = hiveFloodPlan((root.APP && root.APP.state && root.APP.state.hives) || [], (remoteState && remoteState.hives) || [], Date.now());
+    const allowPull = floodGet("pull") === "yes";
+    root.__murabbiHoldPull = plan.holdPull && !allowPull ? plan.remoteExtra.length : 0;
+    if (!plan.holdPull || allowPull) return remoteState || {};
+    const drop = new Set(plan.remoteExtra);
+    return Object.assign({}, remoteState || {}, {
+      hives: ((remoteState && remoteState.hives) || []).filter((hive) => hive && !drop.has(String(hive.id))),
+    });
+  }
+
+  function choosePushHives(state, remoteHives) {
+    const plan = hiveFloodPlan((state && state.hives) || [], remoteHives, Date.now());
+    const allowPush = floodGet("push") === "yes";
+    if (!plan.holdPush || allowPush) {
+      root.__murabbiHoldPush = 0;
+      return (state && state.hives) || [];
+    }
+    root.__murabbiHoldPush = plan.localExtra.length;
+    const keep = new Set(plan.pushIds);
+    return ((state && state.hives) || []).filter((hive) => hive && keep.has(String(hive.id)));
+  }
+
+  function syncLabel(state) {
+    const count = hiveCountOf(state);
+    if (root.__murabbiHoldPush) return "متزامن · " + root.__murabbiHoldPush + " لن تُرفع";
+    if (root.__murabbiHoldPull) return "متزامن · السحابة أكبر ولم تُنزّل";
+    return "نفس المنحل · " + count;
+  }
+
+  async function cloudCycle() {
+    if (cloudBusy || !root.murabbiCloud || !root.APP || !root.APP.state) return;
     if (root.navigator && root.navigator.onLine === false) {
-      setBadge(false, "محلي بلا شبكة");
+      setBadge(false, "بلا شبكة");
       return;
     }
     cloudBusy = true;
     root.APP._fromCloud = true;
     let changed = false;
     try {
-      const pulled = await pullFull();
+      setBadge(Boolean(root.__murabbiCloudOn), "تتم المزامنة…");
+      let pulled = null;
+      let pullFailed = false;
+      try {
+        pulled = await withTimeout(pullFull(), 45000);
+      } catch (error) {
+        pullFailed = true;
+      }
       if (pulled && typeof pulled.serverNow === "number") root.__murabbiServerNow = Math.max(root.__murabbiServerNow || 0, pulled.serverNow);
       if (pulled && pulled.error === "sync_auth") {
         setBadge(false, "اضغط للمزامنة");
         offerSyncPassword(false);
         return;
       }
-      if (!pulled || pulled.configured === false) {
+      if (pulled && pulled.configured === false) {
         setBadge(false, "تعذر ربط الأجهزة");
         return;
       }
-      if (!pulled.ok) {
+      if (!pulled || !pulled.ok) pullFailed = true;
+      const times = Object.assign({}, readTimes(), (pulled && pulled.times) || {});
+      let remoteHives = null;
+      if (!pullFailed && pulled.state) {
+        remoteHives = pulled.state.hives || [];
+        root.__murabbiKnownHiveIds = remoteHives;
+        if (!screenBusy()) {
+          const merged = mergeApiary(root.APP.state, remoteForMerge(pulled.state), times);
+          if (stateSig(merged) !== stateSig(root.APP.state)) {
+            applyCloudState(root.APP, merged);
+            changed = true;
+          }
+        } else remoteForMerge(pulled.state);
+      }
+      const revAtPush = root.APP._localRev;
+      const localDirty = revAtPush !== root.APP._pushedRev || root.__murabbiForcePush;
+      if (!localDirty && pullFailed) {
+        root.__murabbiHoldPull = 0;
+        choosePushHives(root.APP.state, root.__murabbiKnownHiveIds || null);
+        paintHoldBar();
         setBadge(false, "تعذر السحابة");
         return;
       }
-      const times = Object.assign({}, readTimes(), pulled.times || {});
-      const merged = mergeApiary(root.APP.state, pulled.state || {}, times);
-      const before = stateSig(root.APP.state);
-      if (stateSig(merged) !== before) {
-        applyCloudState(root.APP, merged);
-        changed = true;
-      }
-      const revAtPush = root.APP._localRev;
-      const localDirty = revAtPush !== root.APP._pushedRev;
       if (!localDirty) {
-        setBadge(true, sameApiaryLabel(root.APP.state));
+        choosePushHives(root.APP.state, remoteHives != null ? remoteHives : (root.__murabbiKnownHiveIds || null));
+        paintHoldBar();
+        setBadge(true, syncLabel(root.APP.state));
       } else {
-        const pushed = await pushChunks(root.APP.state, times);
+        const known = remoteHives != null ? remoteHives : (root.__murabbiKnownHiveIds || null);
+        const slice = choosePushHives(root.APP.state, known);
+        paintHoldBar();
+        let pushed = null;
+        try {
+          pushed = await withTimeout(pushChunks(root.APP.state, times, slice), 60000);
+        } catch (error) {
+          pushed = { ok: false, error: "timeout" };
+        }
         if (pushed && pushed.ok) {
+          root.__murabbiForcePush = false;
           if (root.APP._localRev === revAtPush) root.APP._pushedRev = revAtPush;
           else scheduleCloud();
-          const again = await pullFull();
+          let again = null;
+          try { again = await withTimeout(pullFull(), 45000); } catch (error) { again = null; }
           if (again && typeof again.serverNow === "number") root.__murabbiServerNow = Math.max(root.__murabbiServerNow || 0, again.serverNow);
-          if (again && again.ok && again.state) {
+          if (again && again.error === "sync_auth") {
+            setBadge(false, "اضغط للمزامنة");
+            offerSyncPassword(false);
+          } else if (again && again.ok && again.state) {
+            root.__murabbiKnownHiveIds = again.state.hives || [];
             const finalTimes = Object.assign({}, times, again.times || {});
             writeTimes(finalTimes);
-            const finalState = mergeApiary(root.APP.state, again.state, finalTimes);
-            if (stateSig(finalState) !== stateSig(root.APP.state)) {
-              applyCloudState(root.APP, finalState);
-              changed = true;
-            }
+            if (!screenBusy()) {
+              const finalState = mergeApiary(root.APP.state, remoteForMerge(again.state), finalTimes);
+              if (stateSig(finalState) !== stateSig(root.APP.state)) {
+                applyCloudState(root.APP, finalState);
+                changed = true;
+              }
+            } else remoteForMerge(again.state);
+            paintHoldBar();
+            setBadge(true, syncLabel(root.APP.state));
+          } else {
+            setBadge(false, "رُفع · تعذر التنزيل");
           }
-          setBadge(true, sameApiaryLabel(root.APP.state));
         } else if (pushed && pushed.error === "sync_auth") {
           setBadge(false, "اضغط للمزامنة");
           offerSyncPassword(false);
-        } else setBadge(false, "تعذر الرفع");
+        } else setBadge(false, pullFailed ? "تعذر السحابة" : "تعذر الرفع");
       }
     } catch (error) {
-      setBadge(false, "محلي بلا شبكة");
+      setBadge(false, "بلا شبكة");
     } finally {
       if (root.APP) {
         root.APP._fromCloud = false;
@@ -1178,7 +1350,51 @@
       return result || state;
     };
   }
-  root.MurabbiSync = Object.assign(api, { journal, recoverMirror, noteLag, storageMode, pushPending, mergeApiary, photoNeedsUpload, photoNeedsDownload, lag, heads, stabilizeUsers });
+  root.MurabbiSync = Object.assign(api, { journal, recoverMirror, noteLag, storageMode, pushPending, mergeApiary, photoNeedsUpload, photoNeedsDownload, lag, heads, stabilizeUsers, hiveFloodPlan });
+
+  function isRecentHive(hive, now) {
+    if (!hive) return false;
+    const created = Date.parse(hive.createdAt || "") || 0;
+    const match = /^h_(\d{10,16})$/.exec(String(hive.id || ""));
+    const fromId = match ? Number(match[1]) : 0;
+    const stamp = Math.max(created, fromId);
+    if (!stamp) return false;
+    const age = now - stamp;
+    return age >= 0 && age < 14 * 24 * 60 * 60 * 1000;
+  }
+
+  function hiveFloodPlan(localHives, remoteHives, now) {
+    now = now || Date.now();
+    const local = Array.isArray(localHives) ? localHives : [];
+    const unknown = remoteHives == null;
+    const remote = unknown ? [] : remoteHives;
+    const remoteIds = new Set();
+    remote.forEach((hive) => {
+      if (hive && hive.id) remoteIds.add(String(hive.id));
+    });
+    const localIds = new Set();
+    local.forEach((hive) => {
+      if (hive && hive.id) localIds.add(String(hive.id));
+    });
+    const localExtra = [];
+    const pushIds = [];
+    local.forEach((hive) => {
+      if (!hive || !hive.id) return;
+      const id = String(hive.id);
+      if ((!unknown && remoteIds.has(id)) || isRecentHive(hive, now)) pushIds.push(id);
+      else localExtra.push(id);
+    });
+    const remoteExtra = [];
+    if (!unknown) {
+      remoteIds.forEach((id) => {
+        if (!localIds.has(id)) remoteExtra.push(id);
+      });
+    }
+    const holdPush = localExtra.length > 40;
+    const holdPull = remoteExtra.length > 40;
+    const allIds = local.filter((hive) => hive && hive.id).map((hive) => String(hive.id));
+    return { localExtra: localExtra, remoteExtra: remoteExtra, pushIds: holdPush ? pushIds : allIds, holdPush: holdPush, holdPull: holdPull };
+  }
 
   function idSet(list) {
     const set = new Set();

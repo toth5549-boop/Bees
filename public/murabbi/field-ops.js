@@ -826,7 +826,25 @@
     const line = cards
       ? '<div class="grid grid-cols-2 gap-2">' + cards + "</div>"
       : '<p class="text-[11px] text-slate-400">لا تقييم بعد. آخر فحص هو الذي يلوّن الخلية.</p>';
-    return '<!-- عدادات البراويز --><p class="text-[11px] font-extrabold text-slate-500">تقييم الخلية من آخر فحص</p>' + line;
+    return '<!-- عدادات البراويز --><p class="text-[11px] font-extrabold text-slate-500">تقييم الخلية من آخر فحص</p>' + line + traditionalDescription(hive);
+  }
+
+  function traditionalDescription(hive) {
+    if (!hive || hive.hiveCategory === "modern") return "";
+    const see = (key) => (typeof APP.canSee === "function" ? APP.canSee(key) : true);
+    const latest = latestInspection(hive);
+    const state = Object.assign({}, (latest && latest.kindData) || {}, hive.kindState || {});
+    const entrance = { tight: "ضيقة", normal: "طبيعية", wide: "واسعة" };
+    const cover = { sound: "سليم", cracked: "متشقق", open: "مفتوح" };
+    const rows = [];
+    if (see("view_trad_kind")) rows.push(["نوع الخلية", APP.getHiveTypeLabel ? APP.getHiveTypeLabel(hive) : (hive.type || "بلدية")]);
+    if (see("view_trad_entrance")) rows.push(["فتحة المدخل", entrance[state.entrance] || "—"]);
+    if (see("view_trad_length")) rows.push(["طول الجذع", state.logLength ? state.logLength + " سم" : "—"]);
+    if (see("view_trad_cover")) rows.push(["غطاء الخلية", cover[state.cover] || "—"]);
+    if (!rows.length) return "";
+    return '<div class="mt-2 rounded-2xl border border-amber-200 bg-amber-50 p-2 space-y-1">' +
+      rows.map((row) => '<div class="flex items-center justify-between gap-2 text-[11px]"><span class="font-bold text-slate-500">' + row[0] + '</span><b class="text-slate-900">' + esc(row[1]) + "</b></div>").join("") +
+      "</div>";
   }
 
   APP.hiveFace = function (hive, key) {

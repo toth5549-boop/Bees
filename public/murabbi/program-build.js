@@ -245,7 +245,9 @@
   if (typeof originalHome === "function") {
     APP.renderHomeTab = function () {
       const html = originalHome.apply(this, arguments);
-      return this.renderHomeBoard() + html;
+      const board = this.renderHomeBoard();
+      if (html.indexOf("<!--slot:follow-->") >= 0) return html.replace("<!--slot:follow-->", board);
+      return board + html;
     };
   }
 

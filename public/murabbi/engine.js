@@ -766,13 +766,12 @@
       updateSyncBadge() {
         const badge = document.getElementById('syncStatusBadge');
         if (!badge) return;
-        if (this.state.settings.supabaseUrl && this.state.settings.supabaseKey || window.__murabbiCloudOn) {
-          badge.textContent = window.__murabbiCloudOn ? 'سحابة + محلي' : 'Supabase + محلي';
-          badge.className = 'inline-block text-[10px] px-2 py-1 rounded-lg bg-emerald-500/25 text-emerald-100 border border-emerald-400/50';
-        } else {
-          badge.textContent = 'محلي فقط';
-          badge.className = 'inline-block text-[10px] px-2 py-1 rounded-lg bg-emerald-800/80 text-emerald-100 border border-emerald-700/60';
+        if (window.__murabbiCloudLabel) {
+          badge.textContent = window.__murabbiCloudLabel;
+          return;
         }
+        badge.textContent = 'تتم المزامنة…';
+        badge.className = 'inline-block text-[10px] px-2 py-1 rounded-lg bg-emerald-800/80 text-emerald-100 border border-emerald-700/60';
       },
 
       toast(msg) {
@@ -1213,25 +1212,7 @@
             ` : ""}
             <!--/view:home_summary-->
 
-            <!--view:home_varroa-->
-            ${seeHome("view_home_varroa") ? `
-            <div class="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 shadow-sm flex items-start justify-between gap-3">
-              <div class="space-y-1">
-                <div class="flex items-center gap-1.5">
-                  <span class="text-base">🌿</span>
-                  <h3 class="font-extrabold text-xs sm:text-sm text-amber-950">برنامج علاج الفاروا المعتمد (أوكساليك + زيوت عطرية)</h3>
-                </div>
-                <p class="text-[11px] text-amber-900 leading-relaxed">
-                  المزيج المعتمد: <b>حمض الأوكساليك</b> مع خلطة الزيوت العطرية (<b>ميرمية، زعتر، كافور، نعناع، أركان</b> مع الفازلين).
-                  ${weakHives.length > 0 ? `<span class="text-rose-700 font-bold">• توجد (${weakHives.length}) خلايا ضعيفة تحتاج دعماً وعلاجاً.</span>` : ''}
-                </p>
-              </div>
-              <button onclick="APP.switchTab('tasks')" class="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-emerald-950 font-extrabold text-[11px] shrink-0">
-                المهام ←
-              </button>
-            </div>
-            ` : ""}
-            <!--/view:home_varroa-->
+            <!--slot:follow-->
 
             <!--view:home_actions-->
             ${showHomeActions ? `
@@ -1291,6 +1272,8 @@
             ` : ""}
             <!--/view:home_actions-->
 
+            <!--slot:notices-->
+
             <!--view:home_messages-->
             ${seeHome("view_home_messages") ? `
             <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
@@ -1304,6 +1287,26 @@
             </div>
             ` : ""}
             <!--/view:home_messages-->
+
+            <!--view:home_varroa-->
+            ${seeHome("view_home_varroa") ? `
+            <div class="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 shadow-sm flex items-start justify-between gap-3">
+              <div class="space-y-1">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-base">🌿</span>
+                  <h3 class="font-extrabold text-xs sm:text-sm text-amber-950">برنامج علاج الفاروا المعتمد (أوكساليك + زيوت عطرية)</h3>
+                </div>
+                <p class="text-[11px] text-amber-900 leading-relaxed">
+                  المزيج المعتمد: <b>حمض الأوكساليك</b> مع خلطة الزيوت العطرية (<b>ميرمية، زعتر، كافور، نعناع، أركان</b> مع الفازلين).
+                  ${weakHives.length > 0 ? `<span class="text-rose-700 font-bold">• توجد (${weakHives.length}) خلايا ضعيفة تحتاج دعماً وعلاجاً.</span>` : ''}
+                </p>
+              </div>
+              <button onclick="APP.switchTab('tasks')" class="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-emerald-950 font-extrabold text-[11px] shrink-0">
+                المهام ←
+              </button>
+            </div>
+            ` : ""}
+            <!--/view:home_varroa-->
           </div>
         `;
       },
@@ -4557,7 +4560,7 @@
           return;
         }
         window.__murabbiDidBoot = true;
-        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=' + 'v50').catch(() => {});
+        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=' + 'v51').catch(() => {});
         const manifests = document.querySelectorAll('link[rel="manifest"]');
         manifests.forEach((node, index) => {
           if (index === 0) node.setAttribute("href", "/manifest.webmanifest");

@@ -479,9 +479,8 @@
     APP.renderHomeTab = function () {
       const html = originalHome.apply(this, arguments);
       const block = this.renderHomeWork();
-      const marker = "<!-- آخر التوجيهات الميدانية وإيصالات القراءة الزرقاء -->";
-      if (html.indexOf(marker) >= 0) return html.replace(marker, block + marker);
-      return block + html;
+      if (html.indexOf("<!--slot:notices-->") >= 0) return html.replace("<!--slot:notices-->", block);
+      return html + block;
     };
   }
 

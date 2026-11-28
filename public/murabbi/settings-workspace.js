@@ -132,6 +132,16 @@
       ],
     },
     {
+      id: "trad_view",
+      title: "وصف الخلية البلدية تحت التقييم",
+      items: [
+        ["view_trad_kind", "نوع الخلية مثل شمراني"],
+        ["view_trad_entrance", "فتحة المدخل"],
+        ["view_trad_length", "طول الجذع"],
+        ["view_trad_cover", "غطاء الخلية"],
+      ],
+    },
+    {
       id: "detail_view",
       title: "ما يظهر داخل الخلية",
       items: [

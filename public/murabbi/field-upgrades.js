@@ -1810,6 +1810,7 @@
       photos: [],
       inspections: [],
       transfers: [],
+      createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
     this.state.hives.push(newHive);

@@ -194,9 +194,9 @@ test("a deleted task or message does not come back", () => {
 });
 
 test("real numbered hives are not treated as probe junk", () => {
-  const source = readFileSync(new URL("../src/lib/murabbi-cloud.ts", import.meta.url), "utf8");
-  assert.match(source, /id === "probe1"/);
-  assert.doesNotMatch(source, /n > 6/);
+  const cloud = readFileSync(new URL("../src/lib/murabbi-cloud.ts", import.meta.url), "utf8");
+  assert.match(cloud, /id === "probe1"/);
+  assert.doesNotMatch(cloud, /n > 6/);
 });
 
 test("a deleted expense, inspection, or photo does not come back", () => {
@@ -215,4 +215,53 @@ test("a deleted expense, inspection, or photo does not come back", () => {
   assert.deepEqual(hive.inspections.map((item) => item.id), ["i1"]);
   assert.equal(hive.photos.length, 0);
   assert.equal(merged.expenses[0].amount, 10);
+});
+
+test("a small hive gap still syncs and a huge extra set is held back", () => {
+  const now = Date.now();
+  const phone = [{ id: "h1" }, { id: "h_" + now, createdAt: new Date(now).toISOString() }];
+  const other = ["h1", "h2", "h3", "h4", "h5", "h6"].map((id) => ({ id }));
+  const small = sync.hiveFloodPlan(phone, other, now);
+  assert.equal(small.holdPush, false);
+  assert.equal(small.holdPull, false);
+  assert.deepEqual(small.pushIds.sort(), ["h1", "h_" + now].sort());
+  const restored = [];
+  for (let n = 0; n < 210; n += 1) restored.push({ id: "old" + n });
+  restored.push({ id: "h1" });
+  const flood = sync.hiveFloodPlan(restored, other, now);
+  assert.equal(flood.holdPush, true);
+  assert.equal(flood.holdPull, false);
+  assert.equal(JSON.stringify(flood.pushIds), JSON.stringify(["h1"]));
+  const fresh = sync.hiveFloodPlan(restored.concat([{ id: "h_" + now }]), other, now);
+  assert.equal(fresh.pushIds.includes("h_" + now), true);
+  assert.equal(fresh.pushIds.includes("old0"), false);
+  const heavyCloud = [];
+  for (let n = 0; n < 216; n += 1) heavyCloud.push({ id: "c" + n });
+  const download = sync.hiveFloodPlan(other, heavyCloud, now);
+  assert.equal(download.holdPull, true);
+  assert.equal(download.holdPush, false);
+  const unknown = sync.hiveFloodPlan(restored, null, now);
+  assert.equal(unknown.holdPush, true);
+  assert.equal(unknown.pushIds.length, 0);
+});
+
+test("sync keeps running while the screen is in use and remembers its badge", () => {
+  const engineSource = readFileSync(new URL("../public/murabbi/sync-engine.js", import.meta.url), "utf8");
+  assert.doesNotMatch(engineSource, /_lastInput && Date\.now\(\) - root\.APP\._lastInput < 2000/);
+  assert.match(engineSource, /__murabbiCloudLabel/);
+  assert.match(engineSource, /لن أرفعها حتى لا تنتقل لكل الجوالات/);
+  const engine = readFileSync(new URL("../public/murabbi/engine.js", import.meta.url), "utf8");
+  const summary = engine.indexOf("<!--view:home_summary-->");
+  const follow = engine.indexOf("<!--slot:follow-->");
+  const actions = engine.indexOf("<!--view:home_actions-->");
+  const notices = engine.indexOf("<!--slot:notices-->");
+  const messages = engine.indexOf("<!--view:home_messages-->");
+  assert.ok(summary >= 0 && summary < follow && follow < actions && actions < notices && notices < messages);
+  const field = readFileSync(new URL("../public/murabbi/field-ops.js", import.meta.url), "utf8");
+  assert.match(field, /view_trad_kind/);
+  assert.match(field, /view_trad_entrance/);
+  assert.match(field, /view_trad_length/);
+  assert.match(field, /view_trad_cover/);
+  const settings = readFileSync(new URL("../public/murabbi/settings-workspace.js", import.meta.url), "utf8");
+  assert.match(settings, /view_trad_kind/);
 });
