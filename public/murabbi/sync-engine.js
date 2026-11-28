@@ -552,12 +552,19 @@
     const localSettings = local && local.settings || {};
     const remoteSettings = remote && remote.settings || {};
     const deletedUserIds = unionStrings(remoteSettings.deletedUserIds, localSettings.deletedUserIds);
-    const deletedHiveIds = unionStrings(remoteSettings.deletedHiveIds, localSettings.deletedHiveIds);
-    const deletedRecords = unionStrings(remoteSettings.deletedRecords, localSettings.deletedRecords);
+    const localHealed = localSettings.hiveListHealedV56 === true;
+    const remoteHealed = remoteSettings.hiveListHealedV56 === true;
+    const healed = localHealed || remoteHealed;
+    const killsOf = (settings, trustListed) => unionStrings(settings && settings.explicitKilledHiveIds, trustListed ? settings && settings.deletedHiveIds : []);
+    const deletedHiveIds = healed ? unionStrings(killsOf(localSettings, localHealed), killsOf(remoteSettings, remoteHealed)) : unionStrings(remoteSettings.deletedHiveIds, localSettings.deletedHiveIds);
+    let deletedRecords = unionStrings(remoteSettings.deletedRecords, localSettings.deletedRecords);
+    if (healed) deletedRecords = deletedRecords.filter((key) => String(key).indexOf("hives:") !== 0 || deletedHiveIds.indexOf(String(key).slice(6)) >= 0);
     harvestDeleted(out, deletedRecords);
     out.settings = Object.assign({}, remoteSettings, localSettings, {
       deviceId: localSettings.deviceId || remoteSettings.deviceId || "",
       purgedDemoV1: localSettings.purgedDemoV1 === true || remoteSettings.purgedDemoV1 === true,
+      hiveListHealedV56: healed,
+      explicitKilledHiveIds: deletedHiveIds.slice(),
       deletedUserIds: deletedUserIds,
       deletedHiveIds: deletedHiveIds,
       deletedRecords: deletedRecords,
@@ -1642,6 +1649,7 @@
       added = true;
     };
     LISTS.forEach((name) => {
+      if (name === "hives") return;
       const before = prev.map[name] || new Set();
       const after = now.map[name] || new Set();
       before.forEach((id) => {
@@ -1649,7 +1657,7 @@
       });
     });
     prev.hives.forEach((hiveId) => {
-      if (!now.hives.has(hiveId)) add("hives:" + hiveId);
+      if (!now.hives.has(hiveId)) return;
       const oldNested = prev.nested[hiveId] || {};
       const neu = now.nested[hiveId] || {};
       ["inspection", "photo", "transfer"].forEach((bucket) => {
@@ -1708,6 +1716,19 @@
     }
   }
 
+  function healFalseHiveDeletes(state) {
+    if (!state) return false;
+    state.settings = state.settings || {};
+    if (state.settings.hiveListHealedV56 === true) return false;
+    const explicit = Array.isArray(state.settings.explicitKilledHiveIds) ? state.settings.explicitKilledHiveIds.map(String).filter(Boolean) : [];
+    state.settings.explicitKilledHiveIds = explicit;
+    state.settings.deletedHiveIds = explicit.slice();
+    const records = Array.isArray(state.settings.deletedRecords) ? state.settings.deletedRecords.map(String) : [];
+    state.settings.deletedRecords = records.filter((key) => !key.startsWith("hives:") || explicit.indexOf(key.slice(6)) >= 0);
+    state.settings.hiveListHealedV56 = true;
+    return true;
+  }
+
   function install() {
     const app = root.APP;
     if (!app || typeof app.saveState !== "function" || app.__murabbiSyncInstalled) return;
@@ -1764,6 +1785,11 @@
             root.localStorage.removeItem("murabbi_flood_pull");
           }
         } catch (error) { noteLag("flood"); }
+        if (healFalseHiveDeletes(this.state)) {
+          this._cloudWrite = true;
+          try { this.saveState(); } catch (error) { noteLag("heal"); }
+          this._cloudWrite = false;
+        }
         const chunkHives = loadHiveChunks();
         if (chunkHives.length) {
           const restored = mergeApiary(this.state || {}, { hives: chunkHives }, {});

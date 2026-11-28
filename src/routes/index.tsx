@@ -19,7 +19,7 @@ import { murabbiAiComplete } from "@/lib/murabbi-ai";
 import { murabbiCloud } from "@/lib/murabbi-cloud";
 import { murabbiLookupLanguage } from "@/lib/language-lookup";
 
-const FIELD_BUILD = "v55";
+const FIELD_BUILD = "v56";
 const SOURCES = [
   engineSource,
   domainSource,
@@ -52,6 +52,7 @@ function Home() {
     if (host && !host.querySelector("#appMain")) host.innerHTML = shellHtml;
     const win = window as Window & {
       __murabbiScriptsReady?: boolean;
+      __MURABBI_RUNNING_BUILD?: string;
       bootMurabbi?: () => void;
       murabbiAskAi?: (payload: unknown) => Promise<unknown>;
       murabbiCloud?: (payload: unknown) => Promise<unknown>;
@@ -60,6 +61,15 @@ function Home() {
     win.murabbiAskAi = (payload) => murabbiAiComplete({ data: payload as never });
     win.murabbiCloud = (payload) => murabbiCloud({ data: payload as never });
     win.murabbiLookupLanguage = (payload) => murabbiLookupLanguage({ data: payload as never });
+    if (win.__murabbiScriptsReady && win.__MURABBI_RUNNING_BUILD !== FIELD_BUILD) {
+      const reloadKey = "murabbi_reload_" + FIELD_BUILD;
+      if (!sessionStorage.getItem(reloadKey)) {
+        sessionStorage.setItem(reloadKey, "1");
+        window.location.reload();
+        return;
+      }
+    }
+    win.__MURABBI_RUNNING_BUILD = FIELD_BUILD;
     if (win.__murabbiScriptsReady) {
       win.bootMurabbi?.();
       document.getElementById("murabbiSplash")?.remove();

@@ -231,7 +231,27 @@ function applyTombstones(state: Record<string, unknown>, tomb: string[], deleted
   });
 }
 
+function trustedHiveKills(settings: Record<string, unknown>): string[] {
+  const explicit = Array.isArray(settings.explicitKilledHiveIds) ? settings.explicitKilledHiveIds.map(String).filter(Boolean) : [];
+  if (settings.hiveListHealedV56 !== true) return Array.from(new Set(explicit));
+  const listed = Array.isArray(settings.deletedHiveIds) ? settings.deletedHiveIds.map(String).filter(Boolean) : [];
+  return Array.from(new Set([...explicit, ...listed]));
+}
+
+function keepExplicitHiveKills(state: Record<string, unknown>) {
+  const settings = (state.settings && typeof state.settings === "object" ? { ...(state.settings as Record<string, unknown>) } : {}) as Record<string, unknown>;
+  const kills = scrubProbeIds(trustedHiveKills(settings));
+  settings.explicitKilledHiveIds = kills;
+  settings.deletedHiveIds = kills.slice();
+  const records = Array.isArray(settings.deletedRecords) ? settings.deletedRecords.map(String) : [];
+  settings.deletedRecords = records.filter((key) => !key.startsWith("hives:") || kills.includes(key.slice(6)));
+  settings.hiveListHealedV56 = true;
+  state.settings = settings;
+}
+
 export function mergeApiary(local: Record<string, unknown>, remote: Record<string, unknown>, times: Record<string, number>) {
+  keepExplicitHiveKills(local);
+  keepExplicitHiveKills(remote);
   const out: Record<string, unknown> = { ...remote, ...local };
   LISTS.forEach((name) => {
     if (local[name] || remote[name]) out[name] = mergeList(remote[name], local[name], times);
@@ -239,8 +259,9 @@ export function mergeApiary(local: Record<string, unknown>, remote: Record<strin
   const localSettings = (local.settings && typeof local.settings === "object" ? local.settings : {}) as Record<string, unknown>;
   const remoteSettings = (remote.settings && typeof remote.settings === "object" ? remote.settings : {}) as Record<string, unknown>;
   const deletedUserIds = unionIds(remoteSettings.deletedUserIds, localSettings.deletedUserIds);
-  const deletedHiveIds = scrubProbeIds(unionIds(remoteSettings.deletedHiveIds, localSettings.deletedHiveIds));
-  const deletedRecords = scrubProbeRecords(unionIds(remoteSettings.deletedRecords, localSettings.deletedRecords));
+  const explicitKilled = scrubProbeIds(unionIds(remoteSettings.explicitKilledHiveIds, localSettings.explicitKilledHiveIds));
+  const deletedHiveIds = explicitKilled;
+  const deletedRecords = scrubProbeRecords(unionIds(remoteSettings.deletedRecords, localSettings.deletedRecords)).filter((key) => !key.startsWith("hives:") || explicitKilled.includes(key.slice(6)));
   harvestDeleted(out, deletedRecords);
   out.settings = {
     ...remoteSettings,
@@ -248,6 +269,7 @@ export function mergeApiary(local: Record<string, unknown>, remote: Record<strin
     deviceId: localSettings.deviceId || remoteSettings.deviceId || "",
     purgedDemoV1: localSettings.purgedDemoV1 === true || remoteSettings.purgedDemoV1 === true,
     deletedUserIds,
+    explicitKilledHiveIds: explicitKilled,
     deletedHiveIds,
     deletedRecords,
   };
@@ -482,7 +504,8 @@ function finishPush(merged: Record<string, unknown>, times: Record<string, numbe
 }
 
 function pullPayload(snap: { state: Record<string, unknown>; times: Record<string, number> }, page: number | undefined, serverNow: number): CloudResult {
-  const state = snap.state || {};
+  const state = { ...(snap.state || {}) };
+  keepExplicitHiveKills(state);
   const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
   const ordered = hives.slice().sort((a, b) => hiveRecency(b) - hiveRecency(a));
   const hiveIds = ordered.map((hive) => String(hive.id || "")).filter(Boolean);
