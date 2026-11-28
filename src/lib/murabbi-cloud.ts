@@ -231,11 +231,14 @@ function applyTombstones(state: Record<string, unknown>, tomb: string[], deleted
   });
 }
 
+function redHiveKills(settings: Record<string, unknown>): string[] {
+  return Array.isArray(settings.redKilledV58) ? settings.redKilledV58.map(String).filter(Boolean) : [];
+}
+
 function trustedHiveKills(settings: Record<string, unknown>): string[] {
+  if (settings.hiveAmnestyV58 === true || settings.hiveListHealedV56 === true) return Array.from(new Set(redHiveKills(settings)));
   const explicit = Array.isArray(settings.explicitKilledHiveIds) ? settings.explicitKilledHiveIds.map(String).filter(Boolean) : [];
-  if (settings.hiveListHealedV56 !== true) return Array.from(new Set(explicit));
-  const listed = Array.isArray(settings.deletedHiveIds) ? settings.deletedHiveIds.map(String).filter(Boolean) : [];
-  return Array.from(new Set([...explicit, ...listed]));
+  return Array.from(new Set(explicit));
 }
 
 function keepExplicitHiveKills(state: Record<string, unknown>) {
@@ -243,9 +246,11 @@ function keepExplicitHiveKills(state: Record<string, unknown>) {
   const kills = scrubProbeIds(trustedHiveKills(settings));
   settings.explicitKilledHiveIds = kills;
   settings.deletedHiveIds = kills.slice();
+  settings.redKilledV58 = kills.slice();
   const records = Array.isArray(settings.deletedRecords) ? settings.deletedRecords.map(String) : [];
   settings.deletedRecords = records.filter((key) => !key.startsWith("hives:") || kills.includes(key.slice(6)));
   settings.hiveListHealedV56 = true;
+  settings.hiveAmnestyV58 = true;
   state.settings = settings;
 }
 
@@ -271,6 +276,8 @@ export function mergeApiary(local: Record<string, unknown>, remote: Record<strin
     deletedUserIds,
     explicitKilledHiveIds: explicitKilled,
     deletedHiveIds,
+    redKilledV58: explicitKilled.slice(),
+    hiveAmnestyV58: true,
     deletedRecords,
   };
   applyTombstones(out, deletedRecords, deletedHiveIds);

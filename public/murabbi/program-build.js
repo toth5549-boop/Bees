@@ -2033,6 +2033,10 @@
     });
     this.state.settings = this.state.settings || {};
     this.state.settings.hiveListHealedV56 = true;
+    this.state.settings.hiveAmnestyV58 = true;
+    const red = Array.isArray(this.state.settings.redKilledV58) ? this.state.settings.redKilledV58.slice() : [];
+    if (!red.includes(hiveId)) red.push(hiveId);
+    this.state.settings.redKilledV58 = red;
     const killed = Array.isArray(this.state.settings.explicitKilledHiveIds) ? this.state.settings.explicitKilledHiveIds.slice() : [];
     if (!killed.includes(hiveId)) killed.push(hiveId);
     this.state.settings.explicitKilledHiveIds = killed;
@@ -2067,6 +2071,7 @@
       this.viewStack = viewSnap;
       this.state.settings.deletedHiveIds = tomb.filter((id) => id !== hiveId);
       this.state.settings.explicitKilledHiveIds = killed.filter((id) => id !== hiveId);
+      this.state.settings.redKilledV58 = red.filter((id) => id !== hiveId);
       this.state.settings.deletedRecords = records.filter((key) => key !== "hives:" + hiveId && key.indexOf(":" + hiveId + ":") < 0);
       this.toast("تعذر الحذف لأن التخزين ممتلئ");
       this.render();

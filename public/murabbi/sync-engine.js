@@ -554,17 +554,19 @@
     const deletedUserIds = unionStrings(remoteSettings.deletedUserIds, localSettings.deletedUserIds);
     const localHealed = localSettings.hiveListHealedV56 === true;
     const remoteHealed = remoteSettings.hiveListHealedV56 === true;
-    const healed = localHealed || remoteHealed;
-    const killsOf = (settings, trustListed) => unionStrings(settings && settings.explicitKilledHiveIds, trustListed ? settings && settings.deletedHiveIds : []);
-    const deletedHiveIds = healed ? unionStrings(killsOf(localSettings, localHealed), killsOf(remoteSettings, remoteHealed)) : unionStrings(remoteSettings.deletedHiveIds, localSettings.deletedHiveIds);
+    const amnesty = localSettings.hiveAmnestyV58 === true || remoteSettings.hiveAmnestyV58 === true || localHealed || remoteHealed;
+    const redKilled = unionStrings(localSettings.redKilledV58, remoteSettings.redKilledV58);
+    const deletedHiveIds = amnesty ? redKilled : unionStrings(remoteSettings.deletedHiveIds, localSettings.deletedHiveIds);
     let deletedRecords = unionStrings(remoteSettings.deletedRecords, localSettings.deletedRecords);
-    if (healed) deletedRecords = deletedRecords.filter((key) => String(key).indexOf("hives:") !== 0 || deletedHiveIds.indexOf(String(key).slice(6)) >= 0);
+    if (amnesty) deletedRecords = deletedRecords.filter((key) => String(key).indexOf("hives:") !== 0 || deletedHiveIds.indexOf(String(key).slice(6)) >= 0);
     harvestDeleted(out, deletedRecords);
     out.settings = Object.assign({}, remoteSettings, localSettings, {
       deviceId: localSettings.deviceId || remoteSettings.deviceId || "",
       purgedDemoV1: localSettings.purgedDemoV1 === true || remoteSettings.purgedDemoV1 === true,
-      hiveListHealedV56: healed,
+      hiveListHealedV56: amnesty,
+      hiveAmnestyV58: amnesty,
       explicitKilledHiveIds: deletedHiveIds.slice(),
+      redKilledV58: deletedHiveIds.slice(),
       deletedUserIds: deletedUserIds,
       deletedHiveIds: deletedHiveIds,
       deletedRecords: deletedRecords,
@@ -820,7 +822,10 @@
     if (typeof app.paintSmartBell === "function") {
       try { app.paintSmartBell(); } catch (error) { noteLag("bell"); }
     }
-    if (screenBusy()) return;
+    if (screenBusy()) {
+      const topBusy = (app.viewStack || [])[app.viewStack.length - 1];
+      if (topBusy && (topBusy.name === "inspection_form" || topBusy.name === "care_form")) return;
+    }
     if (app.settingsStack && app.settingsStack.length) return;
     if (typeof app.render !== "function") return;
     app._allowCloudPaint = true;
@@ -906,23 +911,25 @@
 
   function tombSettings(settings) {
     settings = settings || {};
-    const killed = Array.isArray(settings.explicitKilledHiveIds) ? settings.explicitKilledHiveIds : [];
-    const listed = Array.isArray(settings.deletedHiveIds) ? settings.deletedHiveIds : [];
+    const red = Array.isArray(settings.redKilledV58) ? settings.redKilledV58 : [];
     const ids = [];
     const seen = {};
-    listed.concat(killed).forEach((id) => {
+    red.forEach((id) => {
       const key = String(id || "");
       if (!key || seen[key]) return;
       seen[key] = 1;
       ids.push(key);
     });
+    const records = Array.isArray(settings.deletedRecords) ? settings.deletedRecords.map(String) : [];
     return {
       deletedHiveIds: ids,
       explicitKilledHiveIds: ids.slice(),
-      deletedRecords: Array.isArray(settings.deletedRecords) ? settings.deletedRecords : [],
+      redKilledV58: ids.slice(),
+      deletedRecords: records.filter((key) => key.indexOf("hives:") !== 0 || ids.indexOf(key.slice(6)) >= 0),
       deletedUserIds: Array.isArray(settings.deletedUserIds) ? settings.deletedUserIds : [],
       purgedDemoV1: settings.purgedDemoV1 === true,
       hiveListHealedV56: true,
+      hiveAmnestyV58: true,
     };
   }
 
@@ -1729,16 +1736,18 @@
     }
   }
 
-  function healFalseHiveDeletes(state) {
+  function amnestyLegacyHiveKills(state) {
     if (!state) return false;
     state.settings = state.settings || {};
-    if (state.settings.hiveListHealedV56 === true) return false;
-    const explicit = Array.isArray(state.settings.explicitKilledHiveIds) ? state.settings.explicitKilledHiveIds.map(String).filter(Boolean) : [];
-    state.settings.explicitKilledHiveIds = explicit;
-    state.settings.deletedHiveIds = explicit.slice();
+    if (state.settings.hiveAmnestyV58 === true) return false;
+    const red = Array.isArray(state.settings.redKilledV58) ? state.settings.redKilledV58.map(String).filter(Boolean) : [];
+    state.settings.redKilledV58 = red;
+    state.settings.explicitKilledHiveIds = red.slice();
+    state.settings.deletedHiveIds = red.slice();
     const records = Array.isArray(state.settings.deletedRecords) ? state.settings.deletedRecords.map(String) : [];
-    state.settings.deletedRecords = records.filter((key) => !key.startsWith("hives:") || explicit.indexOf(key.slice(6)) >= 0);
+    state.settings.deletedRecords = records.filter((key) => key.indexOf("hives:") !== 0 || red.indexOf(key.slice(6)) >= 0);
     state.settings.hiveListHealedV56 = true;
+    state.settings.hiveAmnestyV58 = true;
     return true;
   }
 
@@ -1750,6 +1759,7 @@
     app.saveState = function () {
       if (!this._cloudWrite && this._idSnap) diffTombstones(this, this._idSnap);
       const parked = parkAudio(this);
+      try { if (this.state) persistHiveChunks(this.state); } catch (error) { noteLag("chunks"); }
       const result = previousSave.apply(this, arguments);
       parked.forEach((pair) => {
         pair[0].audioDataUrl = pair[1];
@@ -1798,7 +1808,7 @@
             root.localStorage.removeItem("murabbi_flood_pull");
           }
         } catch (error) { noteLag("flood"); }
-        if (healFalseHiveDeletes(this.state)) {
+        if (amnestyLegacyHiveKills(this.state)) {
           this._cloudWrite = true;
           try { this.saveState(); } catch (error) { noteLag("heal"); }
           this._cloudWrite = false;
