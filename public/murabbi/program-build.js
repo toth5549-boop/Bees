@@ -1548,11 +1548,14 @@
     const kept = [];
     (this.state.hives || []).forEach((hive) => {
       (hive.photos || []).forEach((photo) => {
-        if (photo.mediaId && photo.dataUrl) {
-          kept.push([photo, photo.dataUrl]);
-          photo.dataUrl = "";
-        }
+        if (!photo || !photo.dataUrl) return;
+        if (!photo.mediaId) photo.mediaId = "media_" + (photo.id || ("p" + kept.length));
+        kept.push([photo, photo.dataUrl, photo.mediaId]);
+        photo.dataUrl = "";
       });
+    });
+    kept.forEach((pair) => {
+      mediaPut(pair[2], pair[1]).catch(() => {});
     });
     const result = originalSaveForMedia.apply(this, arguments);
     kept.forEach((pair) => {

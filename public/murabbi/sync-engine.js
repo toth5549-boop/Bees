@@ -662,9 +662,10 @@
 
   function syncProof() {
     const users = (root.APP && root.APP.state && root.APP.state.users) || [];
-    const admin = users.find((user) => user && user.role === "admin" && user.passwordHash);
+    const admins = users.filter((user) => user && user.role === "admin" && user.passwordHash);
+    const admin = admins.find((user) => String(user.loginName || "").trim().toLowerCase() === "admin") || admins[0];
     if (!admin) return null;
-    return { login: String(admin.loginName || "admin"), hash: String(admin.passwordHash) };
+    return { login: String(admin.loginName || "admin").trim(), hash: String(admin.passwordHash) };
   }
 
   function cloudCall(payload) {
@@ -830,30 +831,40 @@
   async function pullFull() {
     let pulled;
     try {
-      pulled = await withTimeout(cloudCall({ action: "pull" }), 20000);
+      pulled = await withTimeout(cloudCall({ action: "pull" }), 45000);
     } catch (error) {
       return { ok: false, error: "timeout" };
     }
     if (!pulled || !pulled.ok || !pulled.hivePages) return pulled;
     let state = pulled.state || {};
+    const pages = pulled.hivePages;
+    async function pullPage(page) {
+      let last = null;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          last = await withTimeout(cloudCall({ action: "pull", page: page }), 45000);
+        } catch (error) {
+          last = null;
+        }
+        if (last && last.ok) return last;
+        await new Promise((resolve) => root.setTimeout(resolve, 400 * (attempt + 1)));
+      }
+      return last;
+    }
+    const parts = new Array(pages);
     const pending = [];
-    for (let page = 0; page < pulled.hivePages; page += 1) pending.push(page);
-    const parts = new Array(pulled.hivePages);
+    for (let page = 0; page < pages; page += 1) pending.push(page);
     let failed = false;
     const workers = Math.min(3, pending.length);
     await Promise.all(new Array(workers).fill(0).map(async () => {
-      while (pending.length && !failed) {
+      while (pending.length) {
         const page = pending.shift();
-        try {
-          const part = await withTimeout(cloudCall({ action: "pull", page: page }), 20000);
-          if (!part || !part.ok) {
-            failed = true;
-            return;
-          }
-          parts[page] = part.state || {};
-        } catch (error) {
+        const part = await pullPage(page);
+        if (!part || !part.ok) {
           failed = true;
+          continue;
         }
+        parts[page] = part.state || {};
       }
     }));
     parts.forEach((part) => {
@@ -861,7 +872,6 @@
     });
     pulled.state = state;
     pulled.partial = failed;
-    if (!state.hives || !state.hives.length) return pulled;
     return pulled;
   }
 
@@ -1007,20 +1017,35 @@
     if (Array.isArray(slim.messages) && slim.messages.length > 300) slim.messages = slim.messages.slice(0, 300);
     const hives = Array.isArray(onlyHives) ? onlyHives : (Array.isArray(slim.hives) ? slim.hives : []);
     const settings = slim.settings || {};
-    const earlyNames = ["users", "tasks", "messages", "expenses", "payments", "notices"];
-    const early = { settings: tombSettings(settings) };
-    earlyNames.forEach((name) => { early[name] = Array.isArray(slim[name]) ? slim[name] : []; });
-    const stamped = await pushCall({ action: "push", state: early, times: timesForLists(slim, times || {}, earlyNames), ack: true });
-    if (!stamped || !stamped.ok) return stamped;
-    const batch = hives.slice(0, 8);
-    for (let i = 0; i < batch.length; i += 4) {
-      const part = await pushHiveSlice(batch.slice(i, i + 4), settings);
-      if (!part || !part.ok) return part;
+    const tombs = tombSettings(settings);
+    const usersPush = await pushCall({
+      action: "push",
+      state: { users: Array.isArray(slim.users) ? slim.users : [], settings: tombs },
+      times: timesForLists(slim, times || {}, ["users"]),
+      ack: true,
+    });
+    if (usersPush && usersPush.error === "sync_auth") return usersPush;
+    let hiveFailed = 0;
+    for (let i = 0; i < hives.length; i += 8) {
+      const part = await pushHiveSlice(hives.slice(i, i + 8), settings);
+      if (part && part.error === "sync_auth") return part;
+      if (!part || !part.ok) hiveFailed += 1;
     }
-    const shell = lightShell(slim);
-    const rest = await pushCall({ action: "push", state: shell, times: {}, ack: true });
-    if (rest && rest.ok) return Object.assign({}, rest, { pending: Math.max(0, hives.length - batch.length) });
-    return Object.assign({}, stamped, { ok: true, pending: Math.max(0, hives.length - batch.length), shellSkipped: true });
+    const lists = ["tasks", "messages", "expenses", "payments", "notices"];
+    for (let n = 0; n < lists.length; n += 1) {
+      const name = lists[n];
+      const rows = Array.isArray(slim[name]) ? slim[name] : [];
+      if (!rows.length) continue;
+      const rowState = { settings: tombs };
+      rowState[name] = rows;
+      const part = await pushCall({ action: "push", state: rowState, times: timesForLists(slim, times || {}, [name]), ack: true });
+      if (part && part.error === "sync_auth") return part;
+    }
+    const rest = await pushCall({ action: "push", state: lightShell(slim), times: {}, ack: true });
+    if (rest && rest.error === "sync_auth") return rest;
+    const hiveCount = (rest && rest.hiveCount) || (usersPush && usersPush.hiveCount) || 0;
+    if (!hives.length && (!usersPush || !usersPush.ok) && (!rest || !rest.ok)) return usersPush || rest || { ok: false, error: "timeout" };
+    return { ok: true, pending: hiveFailed, hiveCount: hiveCount };
   }
 
   function applyCloudState(app, merged) {
@@ -1116,33 +1141,55 @@
     if (bar && bar.innerHTML !== html) bar.innerHTML = html;
   }
 
+  function editingForm() {
+    const app = root.APP;
+    if (!app) return false;
+    const top = (app.viewStack || [])[app.viewStack.length - 1];
+    if (top && (top.name === "inspection_form" || top.name === "care_form")) return true;
+    return Boolean(root.NAV_GUARD && root.NAV_GUARD.isDirty);
+  }
+
   function remoteForMerge(remoteState) {
-    const plan = hiveFloodPlan((root.APP && root.APP.state && root.APP.state.hives) || [], (remoteState && remoteState.hives) || [], Date.now());
-    const allowPull = floodGet("pull") === "yes";
-    root.__murabbiHoldPull = plan.holdPull && !allowPull ? plan.remoteExtra.length : 0;
-    if (!plan.holdPull || allowPull) return remoteState || {};
-    const drop = new Set(plan.remoteExtra);
-    return Object.assign({}, remoteState || {}, {
-      hives: ((remoteState && remoteState.hives) || []).filter((hive) => hive && !drop.has(String(hive.id))),
-    });
+    root.__murabbiHoldPull = 0;
+    root.__murabbiHoldPush = 0;
+    return remoteState || {};
   }
 
-  function choosePushHives(state, remoteHives) {
-    const plan = hiveFloodPlan((state && state.hives) || [], remoteHives, Date.now());
-    const allowPush = floodGet("push") === "yes";
-    if (!plan.holdPush || allowPush) {
-      root.__murabbiHoldPush = 0;
-      return (state && state.hives) || [];
+  function choosePushHives(state) {
+    root.__murabbiHoldPush = 0;
+    root.__murabbiHoldPull = 0;
+    return (state && state.hives) || [];
+  }
+
+  function apiaryGap(state, pulled) {
+    const local = ((state && state.hives) || []).map((hive) => (hive && hive.id ? String(hive.id) : "")).filter(Boolean);
+    const ids = pulled && Array.isArray(pulled.hiveIds) ? pulled.hiveIds.map(String).filter(Boolean) : null;
+    if (ids) {
+      const have = new Set(local);
+      const remote = new Set(ids);
+      let missing = 0;
+      let extra = 0;
+      ids.forEach((id) => { if (!have.has(id)) missing += 1; });
+      local.forEach((id) => { if (!remote.has(id)) extra += 1; });
+      return { known: true, missing: missing, extra: extra, local: local.length };
     }
-    root.__murabbiHoldPush = plan.localExtra.length;
-    const keep = new Set(plan.pushIds);
-    return ((state && state.hives) || []).filter((hive) => hive && keep.has(String(hive.id)));
+    if (pulled && typeof pulled.hiveCount === "number") {
+      return {
+        known: true,
+        missing: Math.max(0, pulled.hiveCount - local.length),
+        extra: Math.max(0, local.length - pulled.hiveCount),
+        local: local.length,
+      };
+    }
+    return { known: false, missing: 0, extra: 0, local: local.length };
   }
 
-  function syncLabel(state) {
+  function syncLabel(state, pulled) {
     const count = hiveCountOf(state);
     if (root.__murabbiHoldPush) return "متزامن · " + root.__murabbiHoldPush + " لن تُرفع";
     if (root.__murabbiHoldPull) return "متزامن · السحابة أكبر ولم تُنزّل";
+    const gap = apiaryGap(state, pulled);
+    if (gap.known && (gap.missing || gap.extra)) return "أوحّد الخلايا · هنا " + gap.local + " · الكل " + (gap.local + gap.missing);
     return "نفس المنحل · " + count;
   }
 
@@ -1180,7 +1227,7 @@
       if (!pullFailed && pulled.state) {
         remoteHives = pulled.state.hives || [];
         root.__murabbiKnownHiveIds = remoteHives;
-        if (!screenBusy()) {
+        if (!editingForm()) {
           const merged = mergeApiary(root.APP.state, remoteForMerge(pulled.state), times);
           if (stateSig(merged) !== stateSig(root.APP.state)) {
             applyCloudState(root.APP, merged);
@@ -1189,6 +1236,8 @@
         } else remoteForMerge(pulled.state);
       }
       const revAtPush = root.APP._localRev;
+      const gapNow = !pullFailed ? apiaryGap(root.APP.state, pulled) : null;
+      if (gapNow && gapNow.known && (gapNow.missing || gapNow.extra)) root.__murabbiForcePush = true;
       const localDirty = revAtPush !== root.APP._pushedRev || root.__murabbiForcePush;
       if (!localDirty && pullFailed) {
         root.__murabbiHoldPull = 0;
@@ -1200,7 +1249,7 @@
       if (!localDirty) {
         choosePushHives(root.APP.state, remoteHives != null ? remoteHives : (root.__murabbiKnownHiveIds || null));
         paintHoldBar();
-        setBadge(true, syncLabel(root.APP.state));
+        setBadge(true, syncLabel(root.APP.state, pulled));
       } else {
         const known = remoteHives != null ? remoteHives : (root.__murabbiKnownHiveIds || null);
         const allowed = choosePushHives(root.APP.state, known);
@@ -1211,7 +1260,7 @@
         if (!changedHives.length && !accountDrift && !root.__murabbiForcePush) {
           root.__murabbiForcePush = false;
           if (root.APP._localRev === revAtPush) root.APP._pushedRev = revAtPush;
-          setBadge(true, syncLabel(root.APP.state));
+          setBadge(true, syncLabel(root.APP.state, pulled));
         } else {
         const slice = changedHives;
         let pushed = null;
@@ -1241,7 +1290,7 @@
             root.__murabbiKnownHiveIds = again.state.hives || [];
             const finalTimes = Object.assign({}, times, again.times || {});
             writeTimes(finalTimes);
-            if (!screenBusy()) {
+            if (!editingForm()) {
               const finalState = mergeApiary(root.APP.state, remoteForMerge(again.state), finalTimes);
               if (stateSig(finalState) !== stateSig(root.APP.state)) {
                 applyCloudState(root.APP, finalState);
@@ -1249,9 +1298,15 @@
               }
             } else remoteForMerge(again.state);
             paintHoldBar();
-            setBadge(true, syncLabel(root.APP.state));
+            const finalGap = apiaryGap(root.APP.state, again);
+            if (finalGap.known && (finalGap.missing || finalGap.extra)) {
+              root.__murabbiForcePush = true;
+              scheduleCloud();
+            }
+            setBadge(true, syncLabel(root.APP.state, again));
           } else {
-            setBadge(true, syncLabel(root.APP.state));
+            setBadge(false, "أعيد الربط…");
+            scheduleCloud();
           }
           }
         } else if (pushed && pushed.error === "sync_auth") {
@@ -1259,10 +1314,8 @@
           offerSyncPassword(false);
         } else {
           root.__murabbiPushTries = (root.__murabbiPushTries || 0) + 1;
-          if ((root.__murabbiPushTries || 0) < 8) {
-            scheduleCloud();
-            setBadge(false, pushed && pushed.error === "timeout" ? "الاتصال بطيء، سأعيد الرفع" : "أعيد الرفع…");
-          } else setBadge(false, "تعذر الرفع");
+          if ((root.__murabbiPushTries || 0) < 6) scheduleCloud();
+          setBadge(false, "أعيد الرفع…");
         }
         }
       }
@@ -1622,6 +1675,39 @@
     return kept;
   }
 
+  function persistHiveChunks(state) {
+    if (!root.localStorage || !state) return;
+    try {
+      const hives = stripMedia(Array.isArray(state.hives) ? state.hives : []);
+      const size = 25;
+      let n = 0;
+      for (let i = 0; i < hives.length; i += size) {
+        root.localStorage.setItem("murabbi_hive_chunk_" + n, JSON.stringify(hives.slice(i, i + size)));
+        n += 1;
+      }
+      const prev = Number(root.localStorage.getItem("murabbi_hive_chunks") || 0);
+      for (let i = n; i < prev; i += 1) root.localStorage.removeItem("murabbi_hive_chunk_" + i);
+      root.localStorage.setItem("murabbi_hive_chunks", String(n));
+    } catch (error) {
+      noteLag("chunks");
+    }
+  }
+
+  function loadHiveChunks() {
+    if (!root.localStorage) return [];
+    try {
+      const n = Number(root.localStorage.getItem("murabbi_hive_chunks") || 0);
+      const hives = [];
+      for (let i = 0; i < n && i < 400; i += 1) {
+        const part = JSON.parse(root.localStorage.getItem("murabbi_hive_chunk_" + i) || "[]");
+        if (Array.isArray(part)) part.forEach((hive) => hives.push(hive));
+      }
+      return hives;
+    } catch (error) {
+      return [];
+    }
+  }
+
   function install() {
     const app = root.APP;
     if (!app || typeof app.saveState !== "function" || app.__murabbiSyncInstalled) return;
@@ -1635,6 +1721,7 @@
         pair[0].audioDataUrl = pair[1];
       });
       if (result !== false && this.state) {
+        persistHiveChunks(this.state);
         this._idSnap = snapshotIds(this.state);
         if (!this._cloudWrite) {
           this._listsSorted = false;
@@ -1671,6 +1758,28 @@
         const result = previousInit.apply(this, arguments);
         if (this._localRev == null) this._localRev = 1;
         if (this._pushedRev == null) this._pushedRev = 0;
+        try {
+          if (root.localStorage) {
+            root.localStorage.removeItem("murabbi_flood_push");
+            root.localStorage.removeItem("murabbi_flood_pull");
+          }
+        } catch (error) { noteLag("flood"); }
+        const chunkHives = loadHiveChunks();
+        if (chunkHives.length) {
+          const restored = mergeApiary(this.state || {}, { hives: chunkHives }, {});
+          const beforeIds = ((this.state && this.state.hives) || []).map((hive) => hive && hive.id).join(",");
+          const afterIds = (restored.hives || []).map((hive) => hive && hive.id).join(",");
+          if (beforeIds !== afterIds) {
+            this.state = restored;
+            this._cloudWrite = true;
+            try { this.saveState(); } catch (error) { noteLag("chunks"); }
+            this._cloudWrite = false;
+            this._userNav = true;
+            if (typeof this.render === "function") {
+              try { this.render(); } catch (error) { noteLag("chunks"); }
+            }
+          }
+        }
         this._idSnap = snapshotIds(this.state || {});
         try {
           const sealed = mergeApiary(this.state || {}, { settings: {} }, {});
