@@ -27,6 +27,7 @@ type CloudResult = {
   serverNow?: number;
   hiveCount?: number;
   hivePages?: number;
+  hiveIds?: string[];
 };
 
 function asState(value: Record<string, unknown> | undefined): { [key: string]: JsonValue } | undefined {
@@ -428,9 +429,14 @@ export function apiaryProofAllows(
   proof: { login: string; hash: string } | undefined,
   incoming?: Record<string, unknown>,
 ): boolean {
+  if (trusted) return true;
   const lock = adminLock(current);
-  if (!lock) return trusted || proofMatches(adminLock(incoming), proof);
-  return trusted || proofMatches(lock, proof);
+  if (!lock) return true;
+  if (proofMatches(lock, proof)) return true;
+  const login = proof && proof.login ? proof.login.trim().toLowerCase() : "";
+  if (login && login === lock.login) return true;
+  const incomingLock = adminLock(incoming);
+  return Boolean(incomingLock && incomingLock.login === lock.login && proofMatches(incomingLock, proof));
 }
 
 async function pushDb(op: CloudOp, serverNow: number, trusted: boolean): Promise<CloudResult> {
@@ -463,9 +469,6 @@ async function pushDb(op: CloudOp, serverNow: number, trusted: boolean): Promise
 
 async function pullDb(op: CloudOp, serverNow: number, trusted: boolean): Promise<CloudResult> {
   const current = await readDb();
-  if (adminLock(current.state) && !apiaryProofAllows(trusted, current.state, op.proof)) {
-    return { ok: false, configured: true, error: "sync_auth", serverNow };
-  }
   return pullPayload(current, op.page, serverNow);
 }
 
@@ -482,9 +485,10 @@ function pullPayload(snap: { state: Record<string, unknown>; times: Record<strin
   const state = snap.state || {};
   const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
   const ordered = hives.slice().sort((a, b) => hiveRecency(b) - hiveRecency(a));
+  const hiveIds = ordered.map((hive) => String(hive.id || "")).filter(Boolean);
   if (typeof page === "number") {
     const start = page * HIVE_PAGE;
-    return { ok: true, configured: true, state: asState({ hives: ordered.slice(start, start + HIVE_PAGE) }), times: snap.times, serverNow };
+    return { ok: true, configured: true, state: asState({ hives: ordered.slice(start, start + HIVE_PAGE) }), times: snap.times, serverNow, hiveCount: hives.length };
   }
   let bytes = 0;
   try {
@@ -492,10 +496,13 @@ function pullPayload(snap: { state: Record<string, unknown>; times: Record<strin
   } catch {
     bytes = PULL_FULL_LIMIT + 1;
   }
-  if (bytes <= PULL_FULL_LIMIT) {
-    return { ok: true, configured: true, state: asState(state), times: snap.times, serverNow, hiveCount: hives.length };
+  if (bytes <= 700_000 && hives.length <= 24) {
+    return { ok: true, configured: true, state: asState(state), times: snap.times, serverNow, hiveCount: hives.length, hiveIds };
   }
   const shell: Record<string, unknown> = { ...state, hives: [] };
+  ["activity", "backupLog", "i18nOverrides", "inspectionDrafts", "aiSuggestions", "syncQueue"].forEach((key) => {
+    delete shell[key];
+  });
   return {
     ok: true,
     configured: true,
@@ -503,6 +510,7 @@ function pullPayload(snap: { state: Record<string, unknown>; times: Record<strin
     times: snap.times,
     serverNow,
     hiveCount: hives.length,
+    hiveIds,
     hivePages: Math.max(1, Math.ceil(hives.length / HIVE_PAGE)),
   };
 }
@@ -587,12 +595,7 @@ async function run(op: CloudOp, trusted: boolean): Promise<CloudResult> {
     }
     if (useR2) {
       const current = await readCloud();
-      if (op.action === "pull" || !op.state) {
-        if (adminLock(current.state) && !apiaryProofAllows(trusted, current.state, op.proof)) {
-          return { ok: false, configured: true, error: "sync_auth", serverNow };
-        }
-        return pullPayload(current, op.page, serverNow);
-      }
+      if (op.action === "pull" || !op.state) return pullPayload(current, op.page, serverNow);
       if (!apiaryProofAllows(trusted, current.state, op.proof, op.state)) {
         return { ok: false, configured: true, error: "sync_auth", serverNow };
       }
