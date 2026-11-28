@@ -805,8 +805,39 @@
     return pulled;
   }
 
+  function stateSig(state) {
+    const slim = stripState(state || {});
+    let text = "";
+    try { text = JSON.stringify(slim); } catch (error) { text = ""; }
+    if (text && text.length < 180000) return text;
+    const settings = slim.settings || {};
+    const bits = [(settings.deletedHiveIds || []).join(","), String((settings.deletedRecords || []).length), String((settings.deletedRecords || []).slice(-12).join(","))];
+    (slim.hives || []).forEach((hive) => {
+      if (!hive) return;
+      const top = (hive.inspections || [])[0] || {};
+      bits.push(hive.id, hive.code, String((hive.inspections || []).length), top.id || "", top.date || "", String(top.notes || "").slice(0, 40), String((hive.photos || []).length));
+    });
+    ["tasks", "messages", "expenses", "payments", "users", "notices"].forEach((name) => {
+      (slim[name] || []).forEach((item) => {
+        if (!item) return;
+        bits.push(name, item.id || "", item.updatedAt || "", item.title || "", item.text || "", String(item.amount || ""));
+      });
+    });
+    return bits.join("\u0001");
+  }
+
+  function tombSettings(settings) {
+    settings = settings || {};
+    return {
+      deletedHiveIds: Array.isArray(settings.deletedHiveIds) ? settings.deletedHiveIds : [],
+      deletedRecords: Array.isArray(settings.deletedRecords) ? settings.deletedRecords : [],
+      deletedUserIds: Array.isArray(settings.deletedUserIds) ? settings.deletedUserIds : [],
+      purgedDemoV1: settings.purgedDemoV1 === true,
+    };
+  }
+
   async function pushHiveSlice(list, settings) {
-    const part = await cloudCall({ action: "push", state: { hives: list, settings: settings || {} }, times: {}, ack: true });
+    const part = await cloudCall({ action: "push", state: { hives: list, settings: tombSettings(settings) }, times: {}, ack: true });
     if (part && part.error === "state_too_large" && list.length > 1) {
       const mid = Math.ceil(list.length / 2);
       const left = await pushHiveSlice(list.slice(0, mid), settings);
@@ -816,20 +847,36 @@
     return part;
   }
 
+  function timesForLists(state, times, names) {
+    const out = {};
+    names.forEach((name) => {
+      (state[name] || []).forEach((item) => {
+        if (!item || !item.id || !times) return;
+        const key = "id:" + item.id;
+        if (typeof times[key] === "number") out[key] = times[key];
+      });
+    });
+    return out;
+  }
+
   async function pushChunks(state, times) {
     const slim = stripState(state);
     if (Array.isArray(slim.activity) && slim.activity.length > 400) slim.activity = slim.activity.slice(0, 400);
     if (Array.isArray(slim.messages) && slim.messages.length > 300) slim.messages = slim.messages.slice(0, 300);
     const hives = Array.isArray(slim.hives) ? slim.hives : [];
-    const shell = Object.assign({}, slim, { hives: [] });
-    const first = await cloudCall({ action: "push", state: shell, times: times || {}, ack: true });
-    if (!first || !first.ok) return first;
     const settings = slim.settings || {};
+    const earlyNames = ["users", "tasks", "messages", "expenses", "payments", "notices"];
+    const early = { settings: tombSettings(settings) };
+    earlyNames.forEach((name) => { early[name] = Array.isArray(slim[name]) ? slim[name] : []; });
+    const stamped = await cloudCall({ action: "push", state: early, times: timesForLists(slim, times || {}, earlyNames), ack: true });
+    if (!stamped || !stamped.ok) return stamped;
     for (let i = 0; i < hives.length; i += 20) {
       const part = await pushHiveSlice(hives.slice(i, i + 20), settings);
       if (!part || !part.ok) return part;
     }
-    return first;
+    const shell = Object.assign({}, slim, { hives: [] });
+    const rest = await cloudCall({ action: "push", state: shell, times: times || {}, ack: true });
+    return rest && rest.ok ? rest : rest || stamped;
   }
 
   function applyCloudState(app, merged) {
@@ -873,8 +920,8 @@
       }
       const times = Object.assign({}, readTimes(), pulled.times || {});
       const merged = mergeApiary(root.APP.state, pulled.state || {}, times);
-      const before = canonical(stripState(root.APP.state));
-      if (canonical(stripState(merged)) !== before) {
+      const before = stateSig(root.APP.state);
+      if (stateSig(merged) !== before) {
         applyCloudState(root.APP, merged);
         changed = true;
       }
@@ -893,7 +940,7 @@
             const finalTimes = Object.assign({}, times, again.times || {});
             writeTimes(finalTimes);
             const finalState = mergeApiary(root.APP.state, again.state, finalTimes);
-            if (canonical(stripState(finalState)) !== canonical(stripState(root.APP.state))) {
+            if (stateSig(finalState) !== stateSig(root.APP.state)) {
               applyCloudState(root.APP, finalState);
               changed = true;
             }

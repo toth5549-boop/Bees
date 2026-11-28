@@ -1242,6 +1242,8 @@
   const originalMessages = APP.renderMessagesTab;
   APP.renderMessagesTab = function () {
     const html = originalMessages.call(this);
+    if (this.canSee && !this.canSee("view_messages_compose")) return html;
+    if (this.canAction && !this.canAction("msg_templates")) return html;
     const chips = ((this.state.messageTemplates || []).filter((item) => item.approved))
       .map((item) => '<button type="button" onclick="APP.composeFromTemplate(\'message\',\'' + item.id + '\')" class="px-2.5 py-1.5 rounded-full bg-white border border-emerald-200 text-[11px] font-extrabold text-emerald-900 shrink-0">' + esc(item.name) + "</button>")
       .join("");
@@ -1604,6 +1606,8 @@
   };
 
   APP.renderTasksTab = function () {
+    const showCreate = (!this.canSee || this.canSee("view_tasks_create")) && (!this.canAction || this.canAction("task_create"));
+    const showList = !this.canSee || this.canSee("view_tasks_list");
     const accessibleIds = new Set(this.getAccessibleHives().map((hive) => hive.id));
     const tasks = (this.state.tasks || []).filter((task) =>
       this.isAdmin() || task.assignedTo === this.state.currentUserId || (task.assignedToIds || []).includes(this.state.currentUserId) || (task.hiveIds || []).some((id) => accessibleIds.has(id)),
@@ -1658,6 +1662,7 @@
         '<button type="button" onclick="APP.markTaskStarted(\'' + task.id + '\')" class="px-2 py-1 rounded-lg bg-sky-50 text-sky-900 text-[10px] font-extrabold">بدأ التنفيذ</button>' +
         '<button type="button" onclick="APP.blockTask(\'' + task.id + '\')" class="px-2 py-1 rounded-lg bg-amber-50 text-amber-950 text-[10px] font-extrabold">تعذر</button>' +
         (this.isAdmin() ? '<button type="button" onclick="APP.cancelTask(\'' + task.id + '\')" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[10px] font-extrabold">إلغاء مع الحفظ</button>' : "") +
+        (this.isAdmin() ? '<button type="button" onclick="APP.deleteRecord(\'task\',\'' + task.id + '\',\'\')" class="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-[11px] font-extrabold">حذف المهمة</button>' : "") +
         "</div>" +
         "<!--act:task:" + task.id + ':-->' +
         '<div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden"><div class="h-full ' + (pct === 100 ? "bg-emerald-600" : "bg-amber-500") + '" style="width:' + pct + '%"></div></div>' +
@@ -1669,9 +1674,11 @@
       '<div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm space-y-2">' +
       '<div class="flex items-center justify-between gap-2"><div><h2 class="font-extrabold text-base text-slate-900">المهام</h2>' +
       '<p class="app-hint text-[11px] text-slate-500">تُنجز كل خلية بالفحص أو التصوير أو الدعم، أو بزر تم التنفيذ.</p></div>' +
-      '<button onclick="APP.openCreateTaskModal()" class="px-3.5 py-2 rounded-xl bg-emerald-700 text-white text-xs font-extrabold shrink-0">+ مهمة</button></div>' +
-      '<div class="text-[11px] font-bold text-slate-500">مهام جاهزة</div><div class="flex gap-1.5 overflow-x-auto">' + chips + "</div></div>" +
-      (cards || '<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">لا توجد مهام في نطاقك.</div>') +
+      (showCreate ? '<button onclick="APP.openCreateTaskModal()" class="px-3.5 py-2 rounded-xl bg-emerald-700 text-white text-xs font-extrabold shrink-0">+ مهمة</button>' : '') +
+      '</div>' +
+      (showCreate ? '<div class="text-[11px] font-bold text-slate-500">مهام جاهزة</div><div class="flex gap-1.5 overflow-x-auto">' + chips + "</div>" : "") +
+      '</div>' +
+      (showList ? (cards || '<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">لا توجد مهام في نطاقك.</div>') : '') +
       "</div>"
     );
   };
@@ -1803,6 +1810,7 @@
       photos: [],
       inspections: [],
       transfers: [],
+      updatedAt: new Date().toISOString(),
     };
     this.state.hives.push(newHive);
     if (!this.saveState()) {

@@ -166,11 +166,7 @@ function unionIds(left: unknown, right: unknown): string[] {
 }
 
 function probeHiveId(id: string): boolean {
-  if (id === "probe1" || id.startsWith("qa_")) return true;
-  const match = /^h(\d+)$/.exec(id);
-  if (!match) return false;
-  const n = Number(match[1]);
-  return n === 0 || n > 6;
+  return id === "probe1" || id.startsWith("qa_");
 }
 
 function scrubProbeIds(ids: string[]): string[] {

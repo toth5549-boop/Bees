@@ -164,9 +164,6 @@
         html += '<button type="button" onclick="APP.openReviseModal(\'' + kind + "','" + id + "'," + hive + ')" class="px-2 py-1 rounded-lg bg-sky-50 text-sky-900 text-[10px] font-extrabold">تعديل</button>';
       }
     }
-    if (kind !== "task" && APP.canDeleteRecord(record)) {
-      html += '<button type="button" onclick="APP.deleteRecord(\'' + kind + "','" + id + "'," + hive + ')" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-800 text-[10px] font-extrabold">حذف</button>';
-    }
     return html + "</div>";
   }
 
@@ -305,20 +302,34 @@
     this.toast("حُفظ التعديل في السجل");
   };
 
+  function tombstone(kind, id, hiveId) {
+    const settings = APP.state.settings || (APP.state.settings = {});
+    const records = Array.isArray(settings.deletedRecords) ? settings.deletedRecords.slice() : [];
+    const key = kind === "inspection" || kind === "photo" || kind === "transfer" ? kind + ":" + hiveId + ":" + id : kind + "s:" + id;
+    if (key && records.indexOf(key) < 0) records.push(key);
+    settings.deletedRecords = records;
+  }
+
   APP.deleteRecord = function (kind, id, hiveId) {
     const found = locate(kind, id, hiveId);
-    if (kind === "task") {
-      this.toast("المهام تُعدَّل ولا تُحذف");
+    const ownInspection = kind === "inspection" && found.record && this.ownsRecord(found.record);
+    if (!found.record || !(this.isAdmin() || ownInspection)) {
+      this.toast(kind === "inspection" ? "إلغاء الفحص للمدير أو لمن سجّله" : "الحذف للمدير فقط");
       return;
     }
-    if (!found.record || !this.canDeleteRecord(found.record)) {
-      this.toast("الحذف للمدير فقط");
-      return;
-    }
-    if (!window.confirm("حذف هذا الإدخال؟ سيبقى أثر الحذف في سجل العمليات.")) return;
+    const label = kind === "inspection" ? "إلغاء هذا الفحص؟ لن يعود في السجل على الجوالات الأخرى." : "حذف هذا الإدخال؟ لن يعود على الجوالات الأخرى.";
+    if (!window.confirm(label)) return;
     const summary = summaryOf(kind, found.record, found.hive);
+    tombstone(kind, id, hiveId || (found.hive && found.hive.id) || "");
     if (kind === "inspection" && found.hive) {
+      const wasLatest = found.hive.inspections[0] && found.hive.inspections[0].id === id;
       found.hive.inspections = found.hive.inspections.filter((item) => item.id !== id);
+      if (wasLatest && found.hive.inspections[0]) {
+        const next = found.hive.inspections[0];
+        ["framesBees", "framesBrood", "framesHoney", "framesPollen", "notes", "score"].forEach((key) => {
+          if (next[key] != null && next[key] !== "") found.hive[key] = next[key];
+        });
+      }
     } else if (kind === "expense") {
       this.state.expenses = this.state.expenses.filter((item) => item.id !== id);
     } else if (kind === "payment") {
@@ -326,12 +337,13 @@
     } else if (kind === "message") {
       this.state.messages = this.state.messages.filter((item) => item.id !== id);
     } else {
-      this.state.tasks = this.state.tasks.filter((item) => item.id !== id);
+      this.state.tasks = (this.state.tasks || []).filter((item) => item.id !== id);
+      this.state.notices = (this.state.notices || []).filter((item) => item.taskId !== id);
     }
     this.logActivity({ action: "delete", kind, targetId: id, summary, detail: "حُذف السجل" });
     this.saveState();
     this.render();
-    this.toast("حُذف الإدخال");
+    this.toast(kind === "inspection" ? "أُلغي الفحص" : "حُذف الإدخال");
   };
 
   APP.activityFilter = APP.activityFilter || "all";
@@ -387,6 +399,7 @@
   };
 
   APP.renderHomeWork = function () {
+    if (this.canSee && !this.canSee("view_home_notices")) return "";
     const userId = this.state.currentUserId;
     const tasks = (this.state.tasks || []).filter((task) => {
       const ids = Array.isArray(task.assignedToIds) && task.assignedToIds.length ? task.assignedToIds : [task.assignedTo];

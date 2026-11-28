@@ -1303,6 +1303,7 @@
         return waiting === "اكتملت" || waiting === "نُفذت";
       }).slice(0, 4);
       if (!done.length) return html;
+      if (this.canSee && !this.canSee("view_home_thanks")) return html;
       return html + '<section class="space-y-2">' + done.map((task) => thanksBar("task", task.id, task.title || "")).join("") + "</section>";
     };
   }

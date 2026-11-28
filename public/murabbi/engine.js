@@ -1148,10 +1148,26 @@
         const mediumCount = scoredHives.filter(h => h.score >= 60 && h.score < 80).length;
         const weakHives = scoredHives.filter(h => Number(h.score) < 60);
         const currentUser = this.getCurrentUser();
+        const allowHome = (view, action) => {
+          if (typeof this.showHomeControl === "function") return this.showHomeControl(view, action);
+          if (this.isAdmin && this.isAdmin()) return true;
+          if (view && this.canSee && !this.canSee(view)) return false;
+          if (action && this.canAction && !this.canAction(action)) return false;
+          return true;
+        };
+        const seeHome = (view) => !this.canSee || this.canSee(view);
+        const showOcr = allowHome("view_home_ocr", "hive_ocr");
+        const showBoost = allowHome("view_home_boost", "hive_boost");
+        const showMigrate = allowHome("view_home_migrate", "hive_migrate");
+        const showVoice = allowHome("view_home_voice", "msg_voice");
+        const showAi = this.isAdmin() && allowHome("view_home_ai", "report_ai");
+        const showLegacy = this.isAdmin() && allowHome("view_home_legacy", "");
+        const showHomeActions = seeHome("view_home_actions") && (showOcr || showBoost || showMigrate || showVoice || showAi || showLegacy);
 
         return `
           <div class="space-y-4 animate-fade-in">
             <!--view:home_summary-->
+            ${seeHome("view_home_summary") ? `
             <div class="bg-gradient-to-l from-emerald-800 to-emerald-950 text-white rounded-2xl p-4 shadow-md space-y-3">
               <div class="flex items-center justify-between">
                 <div>
@@ -1194,9 +1210,11 @@
                 </button>
               </div>
             </div>
+            ` : ""}
             <!--/view:home_summary-->
 
             <!--view:home_varroa-->
+            ${seeHome("view_home_varroa") ? `
             <div class="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 shadow-sm flex items-start justify-between gap-3">
               <div class="space-y-1">
                 <div class="flex items-center gap-1.5">
@@ -1212,43 +1230,45 @@
                 المهام ←
               </button>
             </div>
+            ` : ""}
             <!--/view:home_varroa-->
 
             <!--view:home_actions-->
+            ${showHomeActions ? `
             <div class="grid grid-cols-2 gap-2.5">
-              <button onclick="APP.openOcrScannerModal()" class="bg-white border border-slate-200 hover:border-emerald-500 rounded-2xl p-3.5 text-right shadow-sm flex items-center gap-3 active:scale-[0.99] transition">
+              ${showOcr ? `<button onclick="APP.openOcrScannerModal()" class="bg-white border border-slate-200 hover:border-emerald-500 rounded-2xl p-3.5 text-right shadow-sm flex items-center gap-3 active:scale-[0.99] transition">
                 <span class="w-11 h-11 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center text-2xl shrink-0">📷</span>
                 <div class="min-w-0">
                   <div class="font-extrabold text-xs sm:text-sm text-slate-800 truncate">${this.t('qa_ocr')}</div>
                   <div class="text-[10px] text-slate-500 truncate app-hint">ملصقات دائرية مثل 423</div>
                 </div>
-              </button>
+              </button>` : ""}
 
-              <button onclick="APP.openBoostWithdrawModal('${activeHives[0]?.id || 'h1'}')" class="bg-white border border-amber-200 hover:border-amber-500 rounded-2xl p-3.5 text-right shadow-sm flex items-center gap-3 active:scale-[0.99] transition">
+              ${showBoost ? `<button onclick="APP.openBoostWithdrawModal('${activeHives[0]?.id || ''}')" class="bg-white border border-amber-200 hover:border-amber-500 rounded-2xl p-3.5 text-right shadow-sm flex items-center gap-3 active:scale-[0.99] transition">
                 <span class="w-11 h-11 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center text-2xl shrink-0">🔄</span>
                 <div class="min-w-0">
                   <div class="font-extrabold text-xs sm:text-sm text-slate-800 truncate">${this.t('qa_boost')}</div>
                   <div class="text-[10px] text-slate-500 truncate app-hint">تحديث فوري للخليتين</div>
                 </div>
-              </button>
+              </button>` : ""}
 
-              <button onclick="APP.openMigrationWizardModal()" class="bg-white border border-teal-200 hover:border-teal-500 rounded-2xl p-3.5 text-right shadow-sm flex items-center gap-3 active:scale-[0.99] transition">
+              ${showMigrate ? `<button onclick="APP.openMigrationWizardModal()" class="bg-white border border-teal-200 hover:border-teal-500 rounded-2xl p-3.5 text-right shadow-sm flex items-center gap-3 active:scale-[0.99] transition">
                 <span class="w-11 h-11 rounded-xl bg-teal-100 text-teal-800 flex items-center justify-center text-2xl shrink-0">🚚</span>
                 <div class="min-w-0">
                   <div class="font-extrabold text-xs sm:text-sm text-slate-800 truncate">ترحيل منحل / موقع جديد</div>
                   <div class="text-[10px] text-slate-500 truncate app-hint">نقل خلايا لموقع أو دفاية</div>
                 </div>
-              </button>
+              </button>` : ""}
 
-              <button onclick="APP.openNewMessageModal('voice')" class="bg-white border border-slate-200 hover:border-sky-500 rounded-2xl p-3.5 text-right shadow-sm flex items-center gap-3 active:scale-[0.99] transition">
+              ${showVoice ? `<button onclick="APP.openNewMessageModal('voice')" class="bg-white border border-slate-200 hover:border-sky-500 rounded-2xl p-3.5 text-right shadow-sm flex items-center gap-3 active:scale-[0.99] transition">
                 <span class="w-11 h-11 rounded-xl bg-sky-100 text-sky-800 flex items-center justify-center text-2xl shrink-0">💬</span>
                 <div class="min-w-0">
                   <div class="font-extrabold text-xs sm:text-sm text-slate-800 truncate">${this.t('qa_voice')}</div>
                   <div class="text-[10px] text-slate-500 truncate app-hint">تسجيل صوتي وتكليف</div>
                 </div>
-              </button>
+              </button>` : ""}
 
-              ${this.isAdmin() ? `
+              ${showAi ? `
                 <button onclick="APP.reportsSubTab='ai_studio'; APP.switchTab('reports')" class="bg-white border border-purple-200 hover:border-purple-500 rounded-2xl p-3.5 text-right shadow-sm flex items-center gap-3 active:scale-[0.99] transition">
                   <span class="w-11 h-11 rounded-xl bg-purple-100 text-purple-800 flex items-center justify-center text-2xl shrink-0">🤖</span>
                   <div class="min-w-0">
@@ -1256,7 +1276,9 @@
                     <div class="text-[10px] text-purple-600 truncate">تحقق بصري ودراسة المنحل</div>
                   </div>
                 </button>
+              ` : ""}
 
+              ${showLegacy ? `
                 <button onclick="APP.openLegacyMigrationModal()" class="bg-white border border-indigo-200 hover:border-indigo-500 rounded-2xl p-3.5 text-right shadow-sm flex items-center gap-3 active:scale-[0.99] transition">
                   <span class="w-11 h-11 rounded-xl bg-indigo-100 text-indigo-800 flex items-center justify-center text-2xl shrink-0">📥</span>
                   <div class="min-w-0">
@@ -1264,11 +1286,13 @@
                     <div class="text-[10px] text-indigo-600 truncate">ترحيل الفحوصات والخلايا</div>
                   </div>
                 </button>
-              ` : ''}
+              ` : ""}
             </div>
+            ` : ""}
             <!--/view:home_actions-->
 
             <!--view:home_messages-->
+            ${seeHome("view_home_messages") ? `
             <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
               <div class="flex items-center justify-between mb-3">
                 <h3 class="font-extrabold text-sm text-slate-800">📢 آخر التوجيهات والبطاقات الميدانية</h3>
@@ -1278,6 +1302,7 @@
                 ${this.state.messages.slice(0, 2).map(m => this.renderMessageCard(m)).join('')}
               </div>
             </div>
+            ` : ""}
             <!--/view:home_messages-->
           </div>
         `;
@@ -1686,6 +1711,7 @@
                   ${ins.audioDataUrl ? `<div class="pt-1"><audio controls src="${ins.audioDataUrl}" class="w-full h-8"></audio></div>` : ''}
                   ${ins.notes ? `<div class="text-slate-500">ملاحظة: ${ins.notes}</div>` : ''}
                   ${this.renderInspectionPhotoStrip(ins, h)}
+                  ${(this.isAdmin() || (this.ownsRecord && this.ownsRecord(ins))) ? `<button type="button" onclick="APP.deleteRecord('inspection','${ins.id}','${h.id}')" class="mt-1 px-3 py-1.5 rounded-lg bg-rose-600 text-white text-[11px] font-extrabold">إلغاء هذا الفحص</button>` : ''}
                   <!--act:inspection:${ins.id}:${h.id}-->
                 </div>
               `).join('')}
@@ -2159,7 +2185,10 @@
           <div class="${st.bg} rounded-2xl border ${st.border} p-3.5 shadow-sm space-y-2">
             <div class="flex items-center justify-between gap-2">
               <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${st.badgeCls}">${st.badge}</span>
-              <span class="text-[10px] text-slate-400">${m.date}</span>
+              <span class="flex items-center gap-1.5">
+                ${this.isAdmin() ? `<button type="button" onclick="APP.deleteRecord('message','${m.id}','')" class="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-[11px] font-extrabold">حذف</button>` : ""}
+                <span class="text-[10px] text-slate-400">${m.date}</span>
+              </span>
             </div>
             <div class="text-xs font-extrabold text-emerald-900">${m.from} ⬅️ ${m.to}</div>
             ${m.text ? `<p class="text-xs text-slate-800 leading-relaxed">${m.text}</p>` : ''}
@@ -2261,7 +2290,10 @@
                   <div class="text-[10px] text-slate-400 mt-0.5">${e.date} ${e.notes ? '• ' + e.notes : ''}</div>
                   <!--act:expense:${e.id}:-->
                 </div>
-                <div class="font-black text-base text-rose-700 shrink-0">${Number(e.amount).toLocaleString()} ر.س</div>
+                <div class="flex flex-col items-end gap-1 shrink-0">
+                  <div class="font-black text-base text-rose-700">${Number(e.amount).toLocaleString()} ر.س</div>
+                  ${this.isAdmin() ? `<button type="button" onclick="APP.deleteRecord('expense','${e.id}','')" class="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-[11px] font-extrabold">حذف</button>` : ""}
+                </div>
               </div>
             `).join('')}
           </div>
@@ -2367,7 +2399,10 @@
                     <div class="text-[11px] text-slate-500">${pay.method} • ${pay.date} ${pay.notes ? '• ' + pay.notes : ''}</div>
                     <!--act:payment:${pay.id}:-->
                   </div>
-                  <div class="font-black text-base text-emerald-700">+${Number(pay.amount).toLocaleString()} ر.س</div>
+                  <div class="flex flex-col items-end gap-1 shrink-0">
+                    <div class="font-black text-base text-emerald-700">+${Number(pay.amount).toLocaleString()} ر.س</div>
+                    ${this.isAdmin() ? `<button type="button" onclick="APP.deleteRecord('payment','${pay.id}','')" class="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-[11px] font-extrabold">حذف</button>` : ""}
+                  </div>
                 </div>
               `;
             }).join('')}
@@ -4522,7 +4557,7 @@
           return;
         }
         window.__murabbiDidBoot = true;
-        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=' + 'v49').catch(() => {});
+        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?build=' + 'v50').catch(() => {});
         const manifests = document.querySelectorAll('link[rel="manifest"]');
         manifests.forEach((node, index) => {
           if (index === 0) node.setAttribute("href", "/manifest.webmanifest");

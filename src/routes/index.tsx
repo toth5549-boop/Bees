@@ -19,7 +19,7 @@ import { murabbiAiComplete } from "@/lib/murabbi-ai";
 import { murabbiCloud } from "@/lib/murabbi-cloud";
 import { murabbiLookupLanguage } from "@/lib/language-lookup";
 
-const FIELD_BUILD = "v49";
+const FIELD_BUILD = "v50";
 const SOURCES = [
   engineSource,
   domainSource,

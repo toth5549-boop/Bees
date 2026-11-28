@@ -105,10 +105,17 @@
       items: [
         ["view_home_summary", "ملخص المنحل والإشارات"],
         ["view_home_varroa", "تنبيه الفاروا"],
-        ["view_home_actions", "أزرار الرئيسية"],
+        ["view_home_actions", "كل أزرار الرئيسية"],
+        ["view_home_ocr", "قارئ الكاميرا"],
+        ["view_home_boost", "دعم وسحب"],
+        ["view_home_migrate", "ترحيل المنحل"],
+        ["view_home_voice", "رسالة صوتية"],
+        ["view_home_ai", "استوديو الذكاء"],
+        ["view_home_legacy", "سحب القاعدة القديمة"],
         ["view_home_messages", "آخر الرسائل"],
         ["view_home_follow", "المتابعة اليومية"],
         ["view_home_notices", "المهام والإشعارات في الرئيسية"],
+        ["view_home_thanks", "بطاقات الشكر في الرئيسية"],
       ],
     },
     {
@@ -314,6 +321,31 @@
     return views[known] === true;
   };
 
+  APP.showHomeControl = function (viewKey, actionKey) {
+    if (this.isAdmin && this.isAdmin()) return true;
+    if (typeof this.canSee === "function" && !this.canSee("view_home_actions")) return false;
+    if (viewKey && typeof this.canSee === "function" && !this.canSee(viewKey)) return false;
+    if (actionKey && typeof this.canAction === "function" && !this.canAction(actionKey)) return false;
+    if (viewKey === "view_home_voice" && typeof this.canAction === "function" && !this.canAction("msg_send")) return false;
+    return true;
+  };
+
+  APP.commitAccessDraft = function (workerId) {
+    const user = (this.state.users || []).find((item) => item.id === workerId);
+    const draft = this._accessDraft && this._accessDraft[workerId];
+    if (!user || !draft) return;
+    const next = JSON.parse(JSON.stringify(draft));
+    if (!next.pages || !Object.values(next.pages).some(Boolean)) {
+      next.pages = next.pages || {};
+      next.pages.home = true;
+    }
+    user.access = next;
+    user.accessUpdatedAt = new Date().toISOString();
+    user.updatedAt = user.accessUpdatedAt;
+    this.saveState();
+    if (window.MurabbiSync && typeof window.MurabbiSync.pushPending === "function") window.MurabbiSync.pushPending();
+  };
+
   APP.stageWorkerAccess = function (workerId, preset) {
     const flags =
       preset === "all"
@@ -330,27 +362,31 @@
     this._accessDirty = this._accessDirty || {};
     this._accessDirty[workerId] = true;
     this.permissionUserId = workerId;
+    this.commitAccessDraft(workerId);
     this.render();
   };
 
-  APP.toggleAccessDraft = function (workerId, bucket, key, checked) {
+  APP.toggleAccessDraft = function (workerId, bucket, key, checked, hold) {
     const user = this.state.users.find((item) => item.id === workerId);
     if (!this._accessDraft) this._accessDraft = {};
     if (!this._accessDraft[workerId]) this._accessDraft[workerId] = user?.access ? JSON.parse(JSON.stringify(user.access)) : blankAccess({ pages: FIELD_PAGES, actions: FIELD_ACTIONS });
     if (!this._accessDraft[workerId].views) this._accessDraft[workerId].views = {};
-    VIEW_KEYS.forEach((key) => {
-      if (!Object.prototype.hasOwnProperty.call(this._accessDraft[workerId].views, key)) this._accessDraft[workerId].views[key] = true;
+    VIEW_KEYS.forEach((viewKey) => {
+      if (!Object.prototype.hasOwnProperty.call(this._accessDraft[workerId].views, viewKey)) this._accessDraft[workerId].views[viewKey] = true;
     });
+    if (!this._accessDraft[workerId][bucket]) this._accessDraft[workerId][bucket] = {};
     this._accessDraft[workerId][bucket][key] = checked;
     this._accessDirty = this._accessDirty || {};
     this._accessDirty[workerId] = true;
+    if (!hold) this.commitAccessDraft(workerId);
   };
 
   APP.toggleAccessGroup = function (workerId, groupId, on) {
     const group = ACTION_GROUPS.concat(VIEW_GROUPS).find((item) => item.id === groupId);
     if (!group) return;
     const bucket = group.id.indexOf("_view") >= 0 || group.items[0][0].indexOf("view_") === 0 ? "views" : "actions";
-    group.items.forEach(([key]) => this.toggleAccessDraft(workerId, bucket, key, on));
+    group.items.forEach(([itemKey]) => this.toggleAccessDraft(workerId, bucket, itemKey, on, true));
+    this.commitAccessDraft(workerId);
     this.render();
   };
 
@@ -844,7 +880,7 @@
     }).join("");
     const cameraOn = access.actions.hive_ocr === true;
     return (
-      `<div class="space-y-3 animate-fade-in">${pageHead("صلاحيات " + selected.name.split("-")[0].trim(), "أخفِ الصفحات أو أوقف خيارات الفحص والرسائل ليسهل العمل")}` +
+      `<div class="space-y-3 animate-fade-in">${pageHead("صلاحيات " + selected.name.split("-")[0].trim(), "إزالة العلامة تُحفظ فوراً. الرئيسية: دعم وسحب والمتابعة اليومية والتنبيه لكل واحد مفتاح. العامل لا يراها إذا أُزيلت.")}` +
       `<div class="flex gap-1.5 overflow-x-auto">${chips}</div>` +
       `<button type="button" onclick="APP.toggleAccessDraft('${selected.id}','actions','hive_ocr', ${cameraOn ? "false" : "true"}); APP.render()" class="w-full rounded-2xl border p-3 flex items-center justify-between ${cameraOn ? "bg-emerald-50 border-emerald-300" : "bg-rose-50 border-rose-200"}">` +
       `<span class="text-sm font-extrabold">قارئ الكاميرا لرقم الخلية</span>` +

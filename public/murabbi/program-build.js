@@ -208,6 +208,7 @@
   }
 
   APP.renderHomeBoard = function () {
+    if (this.canSee && !this.canSee("view_home_follow")) return "";
     const hives = this.getAccessibleHives();
     const lights = { strong: 0, medium: 0, weak: 0, empty: 0 };
     const stale = [];

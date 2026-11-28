@@ -185,6 +185,20 @@ test("a hive deleted on one phone stays deleted on the other", () => {
   assert.equal(merged.settings.deletedRecords.includes("hives:h9"), true);
 });
 
+test("a deleted task or message does not come back", () => {
+  const phone = { tasks: [{ id: "t2", title: "تبقى" }], messages: [], settings: { deletedRecords: ["tasks:t1", "messages:m1"] } };
+  const other = { tasks: [{ id: "t1", title: "محذوفة" }, { id: "t2", title: "تبقى" }], messages: [{ id: "m1", text: "احذف" }, { id: "m2", text: "تبقى" }] };
+  const merged = sync.mergeApiary(other, phone, { "id:t1": 40, "id:m1": 40 });
+  assert.deepEqual(merged.tasks.map((item) => item.id), ["t2"]);
+  assert.deepEqual(merged.messages.map((item) => item.id), ["m2"]);
+});
+
+test("real numbered hives are not treated as probe junk", () => {
+  const source = readFileSync(new URL("../src/lib/murabbi-cloud.ts", import.meta.url), "utf8");
+  assert.match(source, /id === "probe1"/);
+  assert.doesNotMatch(source, /n > 6/);
+});
+
 test("a deleted expense, inspection, or photo does not come back", () => {
   const phoneA = {
     hives: [{ id: "h1", inspections: [{ id: "i1", notes: "باقي" }], photos: [] }],
