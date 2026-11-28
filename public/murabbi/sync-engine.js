@@ -896,13 +896,31 @@
     };
   }
 
+  async function pushCall(payload) {
+    let last = null;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      try {
+        last = await withTimeout(cloudCall(payload), 20000);
+      } catch (error) {
+        last = { ok: false, error: "timeout" };
+      }
+      if (last && (last.ok || last.error === "sync_auth")) return last;
+      if (last && last.error !== "conflict" && last.error !== "timeout") return last;
+      await new Promise((resolve) => root.setTimeout(resolve, 350 * (attempt + 1)));
+    }
+    return last || { ok: false, error: "timeout" };
+  }
+
   async function pushHiveSlice(list, settings) {
-    const part = await cloudCall({ action: "push", state: { hives: list, settings: tombSettings(settings) }, times: {}, ack: true });
-    if (part && part.error === "state_too_large" && list.length > 1) {
+    const part = await pushCall({ action: "push", state: { hives: list, settings: tombSettings(settings) }, times: {}, ack: true });
+    if (part && part.ok) return part;
+    if (list.length > 1 && (!part || part.error !== "sync_auth")) {
       const mid = Math.ceil(list.length / 2);
       const left = await pushHiveSlice(list.slice(0, mid), settings);
+      if (left && left.error === "sync_auth") return left;
+      const right = await pushHiveSlice(list.slice(mid), settings);
       if (!left || !left.ok) return left;
-      return pushHiveSlice(list.slice(mid), settings);
+      return right && right.ok ? right : right || left;
     }
     return part;
   }
@@ -919,6 +937,70 @@
     return out;
   }
 
+  function hiveBrief(hive) {
+    if (!hive) return "";
+    const inspections = hive.inspections || [];
+    const top = inspections[0] || {};
+    return [
+      hive.code || "", hive.status || "", hive.site || "", hive.apiary || "", hive.num || "",
+      inspections.length, top.id || "", top.date || "", String(top.notes || "").slice(0, 80),
+      (hive.photos || []).length, hive.score == null ? "" : hive.score, hive.type || "", hive.hiveCategory || "",
+    ].join("\u0001");
+  }
+
+  function hivesToSend(localHives, remoteHives) {
+    const remote = new Map();
+    (remoteHives || []).forEach((hive) => {
+      if (hive && hive.id) remote.set(String(hive.id), hive);
+    });
+    return (localHives || []).filter((hive) => {
+      if (!hive || !hive.id) return false;
+      const other = remote.get(String(hive.id));
+      if (!other) return true;
+      return hiveBrief(hive) !== hiveBrief(other);
+    }).sort((a, b) => {
+      const left = /^h_(\d{10,16})$/.exec(String(a.id || ""));
+      const right = /^h_(\d{10,16})$/.exec(String(b.id || ""));
+      return (right ? Number(right[1]) : 0) - (left ? Number(left[1]) : 0);
+    });
+  }
+
+  function usersDiffer(localUsers, remoteUsers) {
+    const remote = new Map();
+    (remoteUsers || []).forEach((user) => {
+      if (user && user.id) remote.set(String(user.id), user);
+    });
+    return (localUsers || []).some((user) => {
+      if (!user || !user.id) return false;
+      const other = remote.get(String(user.id));
+      if (!other) return true;
+      return String(user.passwordHash || "") !== String(other.passwordHash || "")
+        || String(user.loginName || "") !== String(other.loginName || "")
+        || String(user.name || "") !== String(other.name || "")
+        || String(user.role || "") !== String(other.role || "")
+        || String(user.accessUpdatedAt || "") !== String(other.accessUpdatedAt || "")
+        || JSON.stringify(user.access || null) !== JSON.stringify(other.access || null);
+    });
+  }
+
+  function tombsDiffer(localSettings, remoteSettings) {
+    const remote = new Set([].concat((remoteSettings && remoteSettings.deletedHiveIds) || [], (remoteSettings && remoteSettings.deletedRecords) || []).map(String));
+    return [].concat((localSettings && localSettings.deletedHiveIds) || [], (localSettings && localSettings.deletedRecords) || []).some((id) => id && !remote.has(String(id)));
+  }
+
+  function lightShell(slim) {
+    const skip = { hives: 1, activity: 1, i18nOverrides: 1, inspectionDrafts: 1, backupLog: 1, syncQueue: 1, aiSuggestions: 1 };
+    const shell = { hives: [] };
+    Object.keys(slim || {}).forEach((key) => {
+      if (skip[key]) return;
+      let size = 0;
+      try { size = JSON.stringify(slim[key]).length; } catch (error) { return; }
+      if (size > 160000) return;
+      shell[key] = slim[key];
+    });
+    return shell;
+  }
+
   async function pushChunks(state, times, onlyHives) {
     const slim = stripState(state);
     if (Array.isArray(slim.activity) && slim.activity.length > 400) slim.activity = slim.activity.slice(0, 400);
@@ -928,15 +1010,17 @@
     const earlyNames = ["users", "tasks", "messages", "expenses", "payments", "notices"];
     const early = { settings: tombSettings(settings) };
     earlyNames.forEach((name) => { early[name] = Array.isArray(slim[name]) ? slim[name] : []; });
-    const stamped = await cloudCall({ action: "push", state: early, times: timesForLists(slim, times || {}, earlyNames), ack: true });
+    const stamped = await pushCall({ action: "push", state: early, times: timesForLists(slim, times || {}, earlyNames), ack: true });
     if (!stamped || !stamped.ok) return stamped;
-    for (let i = 0; i < hives.length; i += 20) {
-      const part = await pushHiveSlice(hives.slice(i, i + 20), settings);
+    const batch = hives.slice(0, 8);
+    for (let i = 0; i < batch.length; i += 4) {
+      const part = await pushHiveSlice(batch.slice(i, i + 4), settings);
       if (!part || !part.ok) return part;
     }
-    const shell = Object.assign({}, slim, { hives: [] });
-    const rest = await cloudCall({ action: "push", state: shell, times: times || {}, ack: true });
-    return rest && rest.ok ? rest : rest || stamped;
+    const shell = lightShell(slim);
+    const rest = await pushCall({ action: "push", state: shell, times: {}, ack: true });
+    if (rest && rest.ok) return Object.assign({}, rest, { pending: Math.max(0, hives.length - batch.length) });
+    return Object.assign({}, stamped, { ok: true, pending: Math.max(0, hives.length - batch.length), shellSkipped: true });
   }
 
   function applyCloudState(app, merged) {
@@ -1119,20 +1203,36 @@
         setBadge(true, syncLabel(root.APP.state));
       } else {
         const known = remoteHives != null ? remoteHives : (root.__murabbiKnownHiveIds || null);
-        const slice = choosePushHives(root.APP.state, known);
+        const allowed = choosePushHives(root.APP.state, known);
+        const remoteState = !pullFailed && pulled && pulled.state ? pulled.state : null;
+        const changedHives = known == null ? allowed : hivesToSend(allowed, known);
+        const accountDrift = !remoteState || usersDiffer(root.APP.state.users, remoteState.users) || tombsDiffer(root.APP.state.settings, remoteState.settings);
         paintHoldBar();
+        if (!changedHives.length && !accountDrift && !root.__murabbiForcePush) {
+          root.__murabbiForcePush = false;
+          if (root.APP._localRev === revAtPush) root.APP._pushedRev = revAtPush;
+          setBadge(true, syncLabel(root.APP.state));
+        } else {
+        const slice = changedHives;
         let pushed = null;
         try {
-          pushed = await withTimeout(pushChunks(root.APP.state, times, slice), 60000);
+          pushed = await pushChunks(root.APP.state, times, slice);
         } catch (error) {
           pushed = { ok: false, error: "timeout" };
         }
         if (pushed && pushed.ok) {
+          root.__murabbiPushTries = 0;
+          const pending = pushed.pending || 0;
+          if (pending > 0) {
+            root.__murabbiForcePush = true;
+            scheduleCloud();
+            setBadge(true, "يتم الرفع · بقي " + pending);
+          } else {
           root.__murabbiForcePush = false;
           if (root.APP._localRev === revAtPush) root.APP._pushedRev = revAtPush;
           else scheduleCloud();
           let again = null;
-          try { again = await withTimeout(pullFull(), 120000); } catch (error) { again = null; }
+          try { again = await pullFull(); } catch (error) { again = null; }
           if (again && typeof again.serverNow === "number") root.__murabbiServerNow = Math.max(root.__murabbiServerNow || 0, again.serverNow);
           if (again && again.error === "sync_auth") {
             setBadge(false, "اضغط للمزامنة");
@@ -1151,12 +1251,20 @@
             paintHoldBar();
             setBadge(true, syncLabel(root.APP.state));
           } else {
-            setBadge(false, "رُفع · تعذر التنزيل");
+            setBadge(true, syncLabel(root.APP.state));
+          }
           }
         } else if (pushed && pushed.error === "sync_auth") {
           setBadge(false, "اضغط للمزامنة");
           offerSyncPassword(false);
-        } else setBadge(false, pullFailed ? "تعذر السحابة" : "تعذر الرفع");
+        } else {
+          root.__murabbiPushTries = (root.__murabbiPushTries || 0) + 1;
+          if ((root.__murabbiPushTries || 0) < 8) {
+            scheduleCloud();
+            setBadge(false, pushed && pushed.error === "timeout" ? "الاتصال بطيء، سأعيد الرفع" : "أعيد الرفع…");
+          } else setBadge(false, "تعذر الرفع");
+        }
+        }
       }
     } catch (error) {
       setBadge(false, "بلا شبكة");

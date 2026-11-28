@@ -291,7 +291,13 @@
     if (!box || !this.state) return;
     ensureLexicon(this.state);
     const current = this.state.lang || "ar";
-    box.innerHTML = this.state.languages
+    const langs = this.state.languages || [];
+    if (box.tagName === "SELECT") {
+      box.innerHTML = langs.map((lang) => `<option value="${lang.code}"${lang.code === current ? " selected" : ""}>${esc(lang.name || lang.code)}</option>`).join("");
+      box.value = current;
+      return;
+    }
+    box.innerHTML = langs
       .map((lang) => {
         const active = lang.code === current;
         const label = lang.code === "ar" ? "عربي" : lang.code === "en" ? "EN" : lang.code === "am" ? "አማ" : lang.code.toUpperCase();
@@ -800,11 +806,13 @@
     const user = this.getCurrentUser && this.getCurrentUser();
     if (user && user.langLocked && !this.isAdmin()) {
       this.toast("اللغة محددة من المدير");
+      if (this.syncLangSwitcher) this.syncLangSwitcher();
       return;
     }
     const known = (this.state.languages || []).find((item) => item.code === lang);
     if (user && user.role !== "admin" && known && known.enabledForWorkers === false) {
       this.toast("هذه اللغة غير مفعّلة للعمال");
+      if (this.syncLangSwitcher) this.syncLangSwitcher();
       return;
     }
     return originalSetLang.call(this, lang);

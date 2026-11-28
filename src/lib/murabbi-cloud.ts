@@ -435,7 +435,7 @@ export function apiaryProofAllows(
 
 async function pushDb(op: CloudOp, serverNow: number, trusted: boolean): Promise<CloudResult> {
   const sql = await getSql();
-  for (let attempt = 0; attempt < 5; attempt += 1) {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
     const current = await readDb();
     if (!apiaryProofAllows(trusted, current.state, op.proof, op.state)) {
       return { ok: false, configured: true, error: "sync_auth", serverNow };
