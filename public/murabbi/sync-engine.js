@@ -695,21 +695,31 @@
     if (!go) return;
     go.onclick = function () {
       const typed = (doc.getElementById("murabbiLinkPass") || {}).value || "";
-      if (!typed || !root.APP || typeof root.APP.hashLoginPassword !== "function") {
+      if (!typed || !root.APP || typeof root.APP.hashLoginPassword !== "function" || typeof root.murabbiCloud !== "function") {
         if (root.APP && root.APP.toast) root.APP.toast("اكتب كلمة المرور");
         return;
       }
       const users = (root.APP.state && root.APP.state.users) || [];
       const admin = users.find((user) => user && user.role === "admin");
       if (!admin) return;
-      admin.passwordHash = root.APP.hashLoginPassword(typed);
-      if (!admin.loginName) admin.loginName = "admin";
-      root.APP._cloudWrite = true;
-      try { root.APP.saveState(); } catch (error) { noteLag("sync-auth"); }
-      root.APP._cloudWrite = false;
-      root.__murabbiSyncAsked = false;
-      bar.remove();
-      scheduleCloud();
+      const hash = root.APP.hashLoginPassword(typed);
+      const login = admin.loginName || "admin";
+      root.murabbiCloud({ action: "pull", proof: { login: login, hash: hash } }).then((probe) => {
+        if (probe && probe.error === "sync_auth") {
+          if (root.APP && root.APP.toast) root.APP.toast("كلمة المرور لا تطابق المنحل على الأجهزة الأخرى");
+          return;
+        }
+        admin.passwordHash = hash;
+        if (!admin.loginName) admin.loginName = "admin";
+        root.APP._cloudWrite = true;
+        try { root.APP.saveState(); } catch (error) { noteLag("sync-auth"); }
+        root.APP._cloudWrite = false;
+        root.__murabbiSyncAsked = false;
+        bar.remove();
+        scheduleCloud();
+      }).catch(() => {
+        if (root.APP && root.APP.toast) root.APP.toast("تعذر التحقق الآن. أعد المحاولة");
+      });
     };
   }
 
@@ -818,15 +828,40 @@
   }
 
   async function pullFull() {
-    const pulled = await cloudCall({ action: "pull" });
+    let pulled;
+    try {
+      pulled = await withTimeout(cloudCall({ action: "pull" }), 20000);
+    } catch (error) {
+      return { ok: false, error: "timeout" };
+    }
     if (!pulled || !pulled.ok || !pulled.hivePages) return pulled;
     let state = pulled.state || {};
-    for (let page = 0; page < pulled.hivePages; page += 1) {
-      const part = await cloudCall({ action: "pull", page: page });
-      if (!part || !part.ok) return part || pulled;
-      state = mergeApiary(state, part.state || {}, pulled.times || {});
-    }
+    const pending = [];
+    for (let page = 0; page < pulled.hivePages; page += 1) pending.push(page);
+    const parts = new Array(pulled.hivePages);
+    let failed = false;
+    const workers = Math.min(3, pending.length);
+    await Promise.all(new Array(workers).fill(0).map(async () => {
+      while (pending.length && !failed) {
+        const page = pending.shift();
+        try {
+          const part = await withTimeout(cloudCall({ action: "pull", page: page }), 20000);
+          if (!part || !part.ok) {
+            failed = true;
+            return;
+          }
+          parts[page] = part.state || {};
+        } catch (error) {
+          failed = true;
+        }
+      }
+    }));
+    parts.forEach((part) => {
+      if (part) state = mergeApiary(state, part, pulled.times || {});
+    });
     pulled.state = state;
+    pulled.partial = failed;
+    if (!state.hives || !state.hives.length) return pulled;
     return pulled;
   }
 
@@ -1041,7 +1076,7 @@
       let pulled = null;
       let pullFailed = false;
       try {
-        pulled = await withTimeout(pullFull(), 45000);
+        pulled = await withTimeout(pullFull(), 120000);
       } catch (error) {
         pullFailed = true;
       }
@@ -1097,7 +1132,7 @@
           if (root.APP._localRev === revAtPush) root.APP._pushedRev = revAtPush;
           else scheduleCloud();
           let again = null;
-          try { again = await withTimeout(pullFull(), 45000); } catch (error) { again = null; }
+          try { again = await withTimeout(pullFull(), 120000); } catch (error) { again = null; }
           if (again && typeof again.serverNow === "number") root.__murabbiServerNow = Math.max(root.__murabbiServerNow || 0, again.serverNow);
           if (again && again.error === "sync_auth") {
             setBadge(false, "اضغط للمزامنة");
@@ -1354,13 +1389,12 @@
 
   function isRecentHive(hive, now) {
     if (!hive) return false;
-    const created = Date.parse(hive.createdAt || "") || 0;
     const match = /^h_(\d{10,16})$/.exec(String(hive.id || ""));
-    const fromId = match ? Number(match[1]) : 0;
-    const stamp = Math.max(created, fromId);
+    if (!match) return false;
+    const stamp = Number(match[1]);
     if (!stamp) return false;
     const age = now - stamp;
-    return age >= 0 && age < 14 * 24 * 60 * 60 * 1000;
+    return age >= 0 && age < 180 * 24 * 60 * 60 * 1000;
   }
 
   function hiveFloodPlan(localHives, remoteHives, now) {
@@ -1385,15 +1419,26 @@
       else localExtra.push(id);
     });
     const remoteExtra = [];
+    const remoteStale = [];
     if (!unknown) {
-      remoteIds.forEach((id) => {
-        if (!localIds.has(id)) remoteExtra.push(id);
+      remote.forEach((hive) => {
+        if (!hive || !hive.id) return;
+        const id = String(hive.id);
+        if (localIds.has(id)) return;
+        if (isRecentHive(hive, now)) remoteExtra.push(id);
+        else remoteStale.push(id);
       });
     }
     const holdPush = localExtra.length > 40;
-    const holdPull = remoteExtra.length > 40;
+    const holdPull = remoteStale.length > 40;
     const allIds = local.filter((hive) => hive && hive.id).map((hive) => String(hive.id));
-    return { localExtra: localExtra, remoteExtra: remoteExtra, pushIds: holdPush ? pushIds : allIds, holdPush: holdPush, holdPull: holdPull };
+    return {
+      localExtra: localExtra,
+      remoteExtra: holdPull ? remoteStale : remoteStale.concat(remoteExtra),
+      pushIds: holdPush ? pushIds : allIds,
+      holdPush: holdPush,
+      holdPull: holdPull,
+    };
   }
 
   function idSet(list) {
@@ -1533,7 +1578,7 @@
         } catch (error) { noteLag("seal"); }
         hydrateAudio(this).catch(() => noteLag("audio-local"));
         Promise.resolve().then(() => recoverMirror()).then(() => scheduleCloud()).catch(() => noteLag("recover"));
-        if (root.setInterval) root.setInterval(() => scheduleCloud(), 25000);
+        if (root.setInterval) root.setInterval(() => scheduleCloud(), 8000);
         if (root.addEventListener) root.addEventListener("online", () => scheduleCloud());
         if (root.document && !root.__murabbiVisSync) {
           root.__murabbiVisSync = true;

@@ -240,6 +240,11 @@ test("a small hive gap still syncs and a huge extra set is held back", () => {
   const download = sync.hiveFloodPlan(other, heavyCloud, now);
   assert.equal(download.holdPull, true);
   assert.equal(download.holdPush, false);
+  heavyCloud.push({ id: "h_" + now });
+  const withNew = sync.hiveFloodPlan(other, heavyCloud, now);
+  assert.equal(withNew.holdPull, true);
+  assert.equal(withNew.remoteExtra.indexOf("h_" + now), -1);
+  assert.equal(withNew.remoteExtra.indexOf("c0") >= 0, true);
   const unknown = sync.hiveFloodPlan(restored, null, now);
   assert.equal(unknown.holdPush, true);
   assert.equal(unknown.pushIds.length, 0);

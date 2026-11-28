@@ -329,11 +329,31 @@ function withServerClock(remoteTimes: Record<string, number>, clientTimes: Recor
   return out;
 }
 
+function stripStored(value: unknown): unknown {
+  if (typeof value === "string") {
+    if (value.startsWith("data:image/") || value.startsWith("data:audio/") || value.length > 120000) return "";
+    return value;
+  }
+  if (Array.isArray(value)) return value.map(stripStored);
+  if (!value || typeof value !== "object") return value;
+  const copy: Record<string, unknown> = {};
+  Object.keys(value as Record<string, unknown>).forEach((key) => {
+    if (key === "dataUrl" || key === "audioDataUrl" || key === "recordedAudioUrl") return;
+    copy[key] = stripStored((value as Record<string, unknown>)[key]);
+  });
+  return copy;
+}
+
+function hiveRecency(hive: Record<string, unknown>): number {
+  const match = /^h_(\d{10,16})$/.exec(String(hive.id || ""));
+  return match ? Number(match[1]) : 0;
+}
+
 async function pushMerged(op: CloudOp, serverNow: number): Promise<CloudResult> {
   let current = await readCloud();
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const times = withServerClock(current.times, op.times || {}, serverNow);
-    const merged = mergeApiary(op.state || {}, current.state, times);
+    const merged = stripStored(mergeApiary(op.state || {}, current.state, times)) as Record<string, unknown>;
     const body = JSON.stringify({ state: merged, times, savedAt: new Date(serverNow).toISOString() });
     if (body.length > 48_000_000) return { ok: false, configured: true, error: "state_too_large", serverNow };
     const wrote = await r2("PUT", "sync/apiary.json", body, current.etag ? { ifMatch: current.etag } : { ifNoneMatch: "*" });
@@ -382,7 +402,21 @@ async function readDb(): Promise<StoredSnap> {
   if (!row) return { state: {}, times: {}, rev: 0 };
   try {
     const parsed = JSON.parse(row.body || "{}") as { state?: Record<string, unknown>; times?: Record<string, number> };
-    return { state: parsed.state || {}, times: parsed.times || {}, rev: Number(row.rev) || 0 };
+    let state = parsed.state || {};
+    let times = parsed.times || {};
+    const raw = row.body || "";
+    if (raw.includes("data:image/") || raw.includes("data:audio/")) {
+      const slim = stripStored({ state, times }) as { state?: Record<string, unknown>; times?: Record<string, number> };
+      state = slim.state || {};
+      times = slim.times || {};
+      const body = JSON.stringify({ state, times, savedAt: new Date().toISOString() });
+      const rev = Number(row.rev) || 0;
+      if (body.length < raw.length && rev) {
+        await sql.query("update murabbi_apiary set body = $1, rev = rev + 1, updated_at = now() where id = $2 and rev = $3", [body, "main", rev]);
+        return { state, times, rev: rev + 1 };
+      }
+    }
+    return { state, times, rev: Number(row.rev) || 0 };
   } catch {
     return { state: {}, times: {}, rev: Number(row.rev) || 0 };
   }
@@ -407,7 +441,7 @@ async function pushDb(op: CloudOp, serverNow: number, trusted: boolean): Promise
       return { ok: false, configured: true, error: "sync_auth", serverNow };
     }
     const times = withServerClock(current.times, op.times || {}, serverNow);
-    const merged = mergeApiary(op.state || {}, current.state, times);
+    const merged = stripStored(mergeApiary(op.state || {}, current.state, times)) as Record<string, unknown>;
     const body = JSON.stringify({ state: merged, times, savedAt: new Date(serverNow).toISOString() });
     if (body.length > 48_000_000) return { ok: false, configured: true, error: "state_too_large", serverNow };
     if (!current.rev) {
@@ -447,9 +481,10 @@ function finishPush(merged: Record<string, unknown>, times: Record<string, numbe
 function pullPayload(snap: { state: Record<string, unknown>; times: Record<string, number> }, page: number | undefined, serverNow: number): CloudResult {
   const state = snap.state || {};
   const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
+  const ordered = hives.slice().sort((a, b) => hiveRecency(b) - hiveRecency(a));
   if (typeof page === "number") {
     const start = page * HIVE_PAGE;
-    return { ok: true, configured: true, state: asState({ hives: hives.slice(start, start + HIVE_PAGE) }), times: snap.times, serverNow };
+    return { ok: true, configured: true, state: asState({ hives: ordered.slice(start, start + HIVE_PAGE) }), times: snap.times, serverNow };
   }
   let bytes = 0;
   try {
