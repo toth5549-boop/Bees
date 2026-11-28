@@ -821,6 +821,7 @@
       try { app.paintSmartBell(); } catch (error) { noteLag("bell"); }
     }
     if (screenBusy()) return;
+    if (app.settingsStack && app.settingsStack.length) return;
     if (typeof app.render !== "function") return;
     app._allowCloudPaint = true;
     try { app.render(); } catch (error) { noteLag("paint"); }
@@ -905,11 +906,23 @@
 
   function tombSettings(settings) {
     settings = settings || {};
+    const killed = Array.isArray(settings.explicitKilledHiveIds) ? settings.explicitKilledHiveIds : [];
+    const listed = Array.isArray(settings.deletedHiveIds) ? settings.deletedHiveIds : [];
+    const ids = [];
+    const seen = {};
+    listed.concat(killed).forEach((id) => {
+      const key = String(id || "");
+      if (!key || seen[key]) return;
+      seen[key] = 1;
+      ids.push(key);
+    });
     return {
-      deletedHiveIds: Array.isArray(settings.deletedHiveIds) ? settings.deletedHiveIds : [],
+      deletedHiveIds: ids,
+      explicitKilledHiveIds: ids.slice(),
       deletedRecords: Array.isArray(settings.deletedRecords) ? settings.deletedRecords : [],
       deletedUserIds: Array.isArray(settings.deletedUserIds) ? settings.deletedUserIds : [],
       purgedDemoV1: settings.purgedDemoV1 === true,
+      hiveListHealedV56: true,
     };
   }
 

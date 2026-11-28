@@ -253,12 +253,14 @@
     if (id === "users" && !this.isAdmin()) id = "account";
     this.settingsStack = this.settingsStack || [];
     this.settingsStack.push(id);
+    this._userNav = true;
     this.renderHeader();
     this.render();
   };
 
   APP.closeSettingsPage = function () {
     if (this.settingsStack && this.settingsStack.length) this.settingsStack.pop();
+    this._userNav = true;
     this.renderHeader();
     this.render();
   };
