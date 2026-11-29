@@ -194,7 +194,7 @@ test("a deleted task or message does not come back", () => {
 });
 
 test("real numbered hives are not treated as probe junk", () => {
-  const cloud = readFileSync(new URL("../src/lib/murabbi-cloud.ts", import.meta.url), "utf8");
+  const cloud = readFileSync(new URL("../src/lib/murabbi-cloud.server.ts", import.meta.url), "utf8");
   assert.match(cloud, /id === "probe1"/);
   assert.doesNotMatch(cloud, /n > 6/);
 });
@@ -273,9 +273,10 @@ test("sync keeps running while the screen is in use and remembers its badge", ()
 
 test("live sync is incremental after the cursor and one tab holds the lock", () => {
   const engine = readFileSync(new URL("../public/murabbi/sync-engine.js", import.meta.url), "utf8");
-  assert.match(engine, /murabbi_sync_cursor_v62/);
+  assert.match(engine, /murabbi_cursor:main:/);
   assert.match(engine, /action: "pull", since: cursor/);
-  assert.match(engine, /murabbi-sync-v63/);
+  assert.match(engine, /function lockName\(\)/);
+  assert.match(engine, /فجوة في التسلسل/);
   assert.match(engine, /ensureHiveOps/);
   assert.doesNotMatch(engine, /ifAvailable: true/);
   assert.doesNotMatch(engine, /id === deviceId\(\)/);
@@ -283,10 +284,25 @@ test("live sync is incremental after the cursor and one tab holds the lock", () 
   assert.match(engine, /BroadcastChannel/);
   assert.match(engine, /type: "delete"/);
   assert.match(engine, /توقف التحقق من التسلسل/);
-  const cloud = readFileSync(new URL("../src/lib/murabbi-cloud.ts", import.meta.url), "utf8");
+  const cloud = readFileSync(new URL("../src/lib/murabbi-cloud.server.ts", import.meta.url), "utf8");
   assert.match(cloud, /function acceptLoggedOps/);
-  assert.match(cloud, /function pullChanges/);
-  assert.match(cloud, /confirmedHiveDels/);
+  assert.match(cloud, /withDbTransaction/);
+  assert.match(cloud, /commitOps/);
   assert.match(cloud, /incremental: true/);
+  const clientCloud = readFileSync(new URL("../src/lib/murabbi-cloud.ts", import.meta.url), "utf8");
+  assert.match(clientCloud, /murabbi-cloud\.server/);
+  assert.doesNotMatch(clientCloud, /node:crypto/);
+  assert.doesNotMatch(clientCloud, /hash-wasm/);
+  const core = readFileSync(new URL("../src/lib/murabbi-sync-core.ts", import.meta.url), "utf8");
+  assert.match(core, /confirmedOps/);
+  assert.match(core, /confirmedHiveDels/);
   assert.doesNotMatch(cloud, /grant insert on murabbi_sync\.change_log/i);
+});
+
+test("pending op stays with its creator and a quarantined hive is not sent", () => {
+  const quarantine = { h9: { reason: "local-only" } };
+  assert.equal(sync.opSendable({ clientOpId: "a", actorId: "u_admin", entity: "hive", entityId: "h1" }, "u_admin", quarantine), true);
+  assert.equal(sync.opSendable({ clientOpId: "a", actorId: "u_admin", entity: "hive", entityId: "h1" }, "u_w1", quarantine), false);
+  assert.equal(sync.opSendable({ clientOpId: "b", actorId: "u_admin", entity: "hive", entityId: "h9" }, "u_admin", quarantine), false);
+  assert.equal(sync.opSendable({ clientOpId: "c", entity: "hive", entityId: "h1" }, "u_admin", {}), false);
 });

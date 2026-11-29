@@ -48,6 +48,7 @@ const globalRef = globalThis as typeof globalThis & {
   __pgSqlPromise__?: Promise<Sql>;
   __pgliteInstance__?: Promise<import("@electric-sql/pglite").PGlite>;
   __pgliteMigrateChain__?: Promise<void>;
+  __pgPool__?: import("pg").Pool;
 };
 
 /**
@@ -94,6 +95,7 @@ function createNeonSql(): Promise<Sql> {
     types.setTypeParser(OID_DATE, identity);
     types.setTypeParser(OID_INTERVAL, identity);
     const pool = new Pool({ connectionString: databaseUrl });
+    globalRef.__pgPool__ = pool;
     return toSql(async <T>(text: string, params: unknown[]) => {
       const res = await pool.query(text, params);
       return res.rows as T[];
@@ -192,6 +194,45 @@ export function getSql(): Promise<Sql> {
     throw err;
   });
   return sqlPromise;
+}
+
+/** One database transaction. The rev check and the write share this transaction. */
+export async function withDbTransaction<T>(fn: (sql: Sql) => Promise<T>): Promise<T> {
+  if (dbSource === "pglite") {
+    const pg = await getPglite();
+    return pg.transaction(async (tx) =>
+      fn(
+        toSql(async <TRow>(text: string, params: unknown[]) => {
+          const result = await tx.query<TRow>(text, params);
+          return result.rows;
+        }),
+      ),
+    );
+  }
+  await getSql();
+  const pool = globalRef.__pgPool__;
+  if (!pool) throw new Error("postgres pool missing");
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    const value = await fn(
+      toSql(async <TRow>(text: string, params: unknown[]) => {
+        const result = await client.query(text, params);
+        return result.rows as TRow[];
+      }),
+    );
+    await client.query("commit");
+    return value;
+  } catch (error) {
+    try {
+      await client.query("rollback");
+    } catch {
+      /* the original error is the one to surface */
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 /**

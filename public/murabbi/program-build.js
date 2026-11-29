@@ -1963,22 +1963,29 @@
   APP.submitLogin = function () {
     const name = (document.getElementById("loginUser") || {}).value || "";
     const password = (document.getElementById("loginPass") || {}).value || "";
-    const user = (this.state.users || []).find((item) => String(item.loginName || "").toLowerCase() === name.trim().toLowerCase());
-    if (!user || passHash(password) !== user.passwordHash) {
-      this.toast("اسم المستخدم أو كلمة المرور غير صحيحة");
+    const auth = window.murabbiAuth;
+    if (!auth) {
+      this.toast("تعذر التحقق من الحساب");
       return;
     }
-    sessionStorage.setItem("murabbi_session", user.id);
-    this.state.currentUserId = user.id;
-    if (user.lang) this.state.lang = user.lang;
-    this.saveState();
-    const cover = document.getElementById("loginGate");
-    if (cover) cover.remove();
-    if (typeof this.applyLanguage === "function") this.applyLanguage();
-    if (typeof this.updateNavStyles === "function") this.updateNavStyles();
-    this._userNav = true;
-    this.render();
-    this.showDeviceLock();
+    auth.login(name, password).then((result) => {
+      if (!result || !result.ok || !result.actor) {
+        this.toast("اسم المستخدم أو كلمة المرور غير صحيحة");
+        return;
+      }
+      sessionStorage.setItem("murabbi_session", result.actor.id);
+      this.state.currentUserId = result.actor.id;
+      const user = (this.state.users || []).find((item) => item.id === result.actor.id);
+      if (user && user.lang) this.state.lang = user.lang;
+      this.saveState();
+      const cover = document.getElementById("loginGate");
+      if (cover) cover.remove();
+      if (typeof this.applyLanguage === "function") this.applyLanguage();
+      if (typeof this.updateNavStyles === "function") this.updateNavStyles();
+      this._userNav = true;
+      this.render();
+      this.showDeviceLock();
+    }).catch(() => this.toast("تعذر التحقق من الحساب"));
   };
 
   APP.logout = function () {
@@ -2100,11 +2107,22 @@
       return;
     }
     user.loginName = loginName.trim();
-    user.passwordHash = passHash(password);
-    note("edit", "task", "بيانات الدخول", user.name);
-    this.saveState();
-    this.render();
-    this.toast("حُفظ اسم الدخول وكلمة المرور");
+    const auth = window.murabbiAuth;
+    if (!auth) {
+      this.toast("تعذر حفظ كلمة المرور على الخادم");
+      return;
+    }
+    auth.setPassword(user.id, password, user.loginName).then((result) => {
+      if (!result || !result.ok) {
+        this.toast("تعذر حفظ كلمة المرور على الخادم");
+        return;
+      }
+      user.passwordHash = "server-held";
+      note("edit", "task", "بيانات الدخول", user.name);
+      this.saveState();
+      this.render();
+      this.toast("حُفظ اسم الدخول وكلمة المرور");
+    }).catch(() => this.toast("تعذر حفظ كلمة المرور على الخادم"));
   };
 
   APP.changeOwnPassword = function () {
@@ -2124,9 +2142,20 @@
       this.toast("كلمتا المرور غير متطابقتين");
       return;
     }
-    user.passwordHash = passHash(password);
-    this.saveState();
-    this.toast("تم تغيير الرقم السري");
+    const auth = window.murabbiAuth;
+    if (!auth) {
+      this.toast("تعذر حفظ كلمة المرور على الخادم");
+      return;
+    }
+    auth.setPassword(user.id, password).then((result) => {
+      if (!result || !result.ok) {
+        this.toast("تعذر حفظ كلمة المرور على الخادم");
+        return;
+      }
+      user.passwordHash = "server-held";
+      this.saveState();
+      this.toast("تم تغيير الرقم السري");
+    }).catch(() => this.toast("تعذر حفظ كلمة المرور على الخادم"));
   };
 
   APP.openCreateUser = function () {
@@ -2160,22 +2189,41 @@
       this.toast("اسم الدخول مستخدم");
       return false;
     }
-    const user = {
+    const auth = window.murabbiAuth;
+    if (!auth) {
+      this.toast("تعذر حفظ المستخدم على الخادم");
+      return false;
+    }
+    const draft = {
       id: "u_" + Date.now(),
       name,
       role,
       loginName,
-      passwordHash: passHash(password),
+      password,
       scopeType: "all",
       scopeValues: [],
-      access: this.state.settings && this.state.settings.defaultWorkerAccess ? JSON.parse(JSON.stringify(this.state.settings.defaultWorkerAccess)) : undefined,
     };
-    this.state.users.push(user);
-    note("add", "task", "مستخدم جديد", name + " • " + loginName);
-    this.saveState();
-    this.forceCloseModal();
-    this.render();
-    this.toast("أُضيف المستخدم. حدّد صلاحياته من صفحة الصلاحيات");
+    auth.createUser(draft).then((result) => {
+      if (!result || !result.ok) {
+        this.toast("تعذر حفظ المستخدم على الخادم");
+        return;
+      }
+      const user = {
+        id: (result.actor && result.actor.id) || draft.id,
+        name,
+        role,
+        loginName,
+        passwordHash: "server-held",
+        scopeType: "all",
+        scopeValues: [],
+        access: this.state.settings && this.state.settings.defaultWorkerAccess ? JSON.parse(JSON.stringify(this.state.settings.defaultWorkerAccess)) : undefined,
+      };
+      this.state.users.push(user);
+      note("add", "task", "مستخدم جديد", name + " • " + loginName);
+      this.saveState();
+      this.forceCloseModal();
+      this.render();
+    }).catch(() => this.toast("تعذر حفظ المستخدم على الخادم"));
     return false;
   };
 
