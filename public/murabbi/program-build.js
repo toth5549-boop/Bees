@@ -1961,49 +1961,76 @@
   };
 
   APP.submitLogin = function () {
-    const name = (document.getElementById("loginUser") || {}).value || "";
-    const password = (document.getElementById("loginPass") || {}).value || "";
-    const auth = window.murabbiAuth;
-    if (!auth || typeof auth.login !== "function") {
-      this.toast("تعذر التحقق من الحساب");
+    const nameEl = document.getElementById("loginUser");
+    const passEl = document.getElementById("loginPass");
+    const note = document.getElementById("loginNote");
+    const button = document.getElementById("loginGo");
+    const say = (text) => { if (note) note.textContent = text || ""; };
+    const name = (nameEl && nameEl.value) || "";
+    const password = (passEl && passEl.value) || "";
+    if (!name.trim() || !password) {
+      say("اكتب اسم المستخدم وكلمة المرور");
       return;
     }
+    const auth = window.murabbiAuth;
+    if (!auth || typeof auth.login !== "function") {
+      say("تعذر التحقق. أغلق الصفحة وافتحها من جديد");
+      return;
+    }
+    if (this._loginBusy) return;
+    this._loginBusy = true;
+    if (button) button.disabled = true;
+    say("جارٍ التحقق…");
     const needle = name.trim().toLowerCase();
     const local = (this.state.users || []).find((item) => item && String(item.loginName || "").trim().toLowerCase() === needle);
     let profile = null;
-    if (local && local.passwordHash && local.passwordHash !== "server-held") {
-      if (passHash(password) !== local.passwordHash) {
-        profile = null;
-      } else {
-        profile = {
-          id: local.id,
-          name: local.name || "",
-          role: local.role || "admin",
-          loginName: local.loginName || name.trim(),
-          scopeType: local.scopeType || "all",
-          scopeValues: Array.isArray(local.scopeValues) ? local.scopeValues : [],
-        };
-      }
+    if (local && local.passwordHash && local.passwordHash !== "server-held" && passHash(password) === local.passwordHash) {
+      profile = {
+        id: local.id,
+        name: local.name || "",
+        role: local.role || "admin",
+        loginName: local.loginName || name.trim(),
+        scopeType: local.scopeType || "all",
+        scopeValues: Array.isArray(local.scopeValues) ? local.scopeValues : [],
+      };
     }
-    auth.login(name.trim(), password, profile).then((result) => {
+    let settled = false;
+    const finish = (text) => {
+      settled = true;
+      this._loginBusy = false;
+      if (button) button.disabled = false;
+      say(text);
+    };
+    const timer = setTimeout(() => { if (!settled) say("ما زال التحقق جارياً، انتظر قليلاً"); }, 4000);
+    const attempt = auth.login(name.trim(), password, profile);
+    const timeout = new Promise((resolve) => setTimeout(() => resolve({ ok: false, error: "timeout" }), 20000));
+    Promise.race([attempt, timeout]).then((result) => {
+      clearTimeout(timer);
+      if (settled) return;
       if (!result || !result.ok || !result.actor) {
-        this.toast("اسم المستخدم أو كلمة المرور غير صحيحة");
+        finish(result && result.error === "timeout" ? "تأخر التحقق. أعد الضغط على دخول" : "اسم المستخدم أو كلمة المرور غير صحيحة");
         return;
       }
-      if (local && result.actor.id === local.id) local.passwordHash = local.passwordHash && local.passwordHash !== "server-held" && passHash(password) === local.passwordHash ? local.passwordHash : "server-held";
-      sessionStorage.setItem("murabbi_session", result.actor.id);
+      this._loginBusy = false;
+      settled = true;
+      say("تم الدخول");
+      if (local && result.actor.id === local.id && passHash(password) !== local.passwordHash) local.passwordHash = "server-held";
+      try { sessionStorage.setItem("murabbi_session", result.actor.id); } catch (error) {}
       this.state.currentUserId = result.actor.id;
       const user = (this.state.users || []).find((item) => item.id === result.actor.id);
       if (user && user.lang) this.state.lang = user.lang;
-      this.saveState();
       const cover = document.getElementById("loginGate");
       if (cover) cover.remove();
+      try { this.saveState(); } catch (error) {}
       if (typeof this.applyLanguage === "function") this.applyLanguage();
       if (typeof this.updateNavStyles === "function") this.updateNavStyles();
       this._userNav = true;
-      this.render();
+      try { this.render(); } catch (error) {}
       this.showDeviceLock();
-    }).catch(() => this.toast("تعذر التحقق من الحساب"));
+    }).catch(() => {
+      clearTimeout(timer);
+      finish("تعذر الاتصال. تحقق من الشبكة ثم أعد المحاولة");
+    });
   };
 
   APP.logout = function () {
@@ -2012,15 +2039,21 @@
   };
 
   APP.showLoginGate = function () {
-    if (sessionStorage.getItem("murabbi_session")) {
-      const id = sessionStorage.getItem("murabbi_session");
-      if ((this.state.users || []).some((item) => item.id === id)) return;
+    const sessionId = sessionStorage.getItem("murabbi_session");
+    let cloudReady = false;
+    try {
+      const actor = localStorage.getItem("murabbi_active_actor") || "";
+      const tokens = JSON.parse(localStorage.getItem("murabbi_tokens:main:" + actor) || "null");
+      cloudReady = !!(sessionId && actor === sessionId && tokens && tokens.refresh && Number(tokens.refreshExp) > Date.now() && (this.state.users || []).some((item) => item.id === sessionId));
+    } catch (error) {
+      cloudReady = false;
     }
+    if (cloudReady) return;
     if (document.getElementById("loginGate")) return;
     const cover = document.createElement("div");
     cover.id = "loginGate";
     cover.className = "fixed inset-0 z-[10001] bg-emerald-950 text-white flex items-center justify-center p-6";
-    cover.innerHTML = '<style>#loginUser::placeholder,#loginPass::placeholder{color:#bbf7d0}</style><form onsubmit="APP.submitLogin(); return false" class="w-full max-w-xs space-y-3 text-center"><img src="/icon-192.png" alt="" width="88" height="88" style="width:88px;height:88px;margin:0 auto;border-radius:24px;background:#fff;object-fit:contain" /><h2 class="font-black text-xl">المربي الذكي</h2><p class="text-xs" style="color:#d1fae5">ادخل باسم المستخدم وكلمة المرور</p><input id="loginUser" autocomplete="username" placeholder="اسم المستخدم" style="width:100%;border-radius:12px;padding:12px;text-align:center;font-weight:800;background:#065f46;color:#f0fdf4;caret-color:#f0fdf4;border:1px solid #6ee7b7" /><input id="loginPass" type="password" autocomplete="current-password" placeholder="كلمة المرور" style="width:100%;border-radius:12px;padding:12px;text-align:center;font-weight:800;background:#065f46;color:#f0fdf4;caret-color:#f0fdf4;border:1px solid #6ee7b7" /><button class="w-full py-3 rounded-xl bg-amber-400 text-emerald-950 font-extrabold">دخول</button></form>';
+    cover.innerHTML = '<style>#loginUser::placeholder,#loginPass::placeholder{color:#bbf7d0}</style><form onsubmit="APP.submitLogin(); return false" class="w-full max-w-xs space-y-3 text-center"><img src="/icon-192.png" alt="" width="88" height="88" style="width:88px;height:88px;margin:0 auto;border-radius:24px;background:#fff;object-fit:contain" /><h2 class="font-black text-xl">المربي الذكي</h2><p class="text-xs" style="color:#d1fae5">ادخل باسم المستخدم وكلمة المرور</p><input id="loginUser" autocomplete="username" placeholder="اسم المستخدم" style="width:100%;border-radius:12px;padding:12px;text-align:center;font-weight:800;background:#065f46;color:#f0fdf4;caret-color:#f0fdf4;border:1px solid #6ee7b7" /><input id="loginPass" type="password" autocomplete="current-password" placeholder="كلمة المرور" style="width:100%;border-radius:12px;padding:12px;text-align:center;font-weight:800;background:#065f46;color:#f0fdf4;caret-color:#f0fdf4;border:1px solid #6ee7b7" /><p id="loginNote" class="text-xs font-extrabold" style="color:#fde68a;min-height:1.25rem"></p><button id="loginGo" class="w-full py-3 rounded-xl bg-amber-400 text-emerald-950 font-extrabold">دخول</button></form>';
     document.body.appendChild(cover);
   };
 
