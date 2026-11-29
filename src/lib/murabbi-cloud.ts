@@ -8,6 +8,7 @@ type CloudOp = {
   state?: Record<string, unknown>;
   times?: Record<string, number>;
   ops?: Record<string, unknown>[];
+  manifest?: { hiveIds: string[]; redIds: string[] };
   id?: string;
   dataUrl?: string;
   error?: string;
@@ -29,6 +30,8 @@ type CloudResult = {
   hiveCount?: number;
   hivePages?: number;
   hiveIds?: string[];
+  redIds?: string[];
+  need?: string[];
 };
 
 function asState(value: Record<string, unknown> | undefined): { [key: string]: JsonValue } | undefined {
@@ -255,6 +258,51 @@ function keepExplicitHiveKills(state: Record<string, unknown>) {
   state.settings = settings;
 }
 
+function applyMembership(state: Record<string, unknown>, manifest?: { hiveIds: string[]; redIds: string[] }): string[] {
+  if (!manifest) return [];
+  const settings = (state.settings && typeof state.settings === "object" ? { ...(state.settings as Record<string, unknown>) } : {}) as Record<string, unknown>;
+  const red = new Set(trustedHiveKills(settings));
+  manifest.redIds.forEach((id) => {
+    const key = String(id || "");
+    if (key) red.add(key);
+  });
+  const redList = scrubProbeIds(Array.from(red));
+  settings.redKilledV58 = redList;
+  settings.deletedHiveIds = redList.slice();
+  settings.explicitKilledHiveIds = redList.slice();
+  settings.hiveAmnestyV58 = true;
+  settings.hiveListHealedV56 = true;
+  state.settings = settings;
+  const records = Array.isArray(settings.deletedRecords) ? settings.deletedRecords.map(String) : [];
+  applyTombstones(state, records, redList);
+  const have = new Set<string>();
+  const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
+  hives.forEach((hive) => {
+    const id = String((hive && hive.id) || "");
+    if (id && !red.has(id)) have.add(id);
+  });
+  const need: string[] = [];
+  manifest.hiveIds.forEach((id) => {
+    const key = String(id || "");
+    if (!key || red.has(key) || have.has(key) || need.length >= 8) return;
+    need.push(key);
+  });
+  return need;
+}
+
+function catalogOf(state: Record<string, unknown>): { hiveIds: string[]; redIds: string[]; hiveCount: number } {
+  const settings = (state.settings && typeof state.settings === "object" ? state.settings : {}) as Record<string, unknown>;
+  const redIds = scrubProbeIds(trustedHiveKills(settings));
+  const gone = new Set(redIds);
+  const hiveIds: string[] = [];
+  const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
+  hives.forEach((hive) => {
+    const id = String((hive && hive.id) || "");
+    if (id && !gone.has(id)) hiveIds.push(id);
+  });
+  return { hiveIds, redIds, hiveCount: hiveIds.length };
+}
+
 export function mergeApiary(local: Record<string, unknown>, remote: Record<string, unknown>, times: Record<string, number>) {
   keepExplicitHiveKills(local);
   keepExplicitHiveKills(remote);
@@ -472,6 +520,7 @@ async function pushMerged(op: CloudOp, serverNow: number): Promise<CloudResult> 
     const times = withServerClock(current.times, op.times || {}, serverNow);
     if (op.ops && op.ops.length) applyIncomingOps(current.state, op.ops);
     const merged = stripStored(mergeApiary(op.state || {}, current.state, times)) as Record<string, unknown>;
+    const need = applyMembership(merged, op.manifest);
     const body = JSON.stringify({ state: merged, times, savedAt: new Date(serverNow).toISOString() });
     if (body.length > 48_000_000) return { ok: false, configured: true, error: "state_too_large", serverNow };
     const wrote = await r2("PUT", "sync/apiary.json", body, current.etag ? { ifMatch: current.etag } : { ifNoneMatch: "*" });
@@ -480,7 +529,7 @@ async function pushMerged(op: CloudOp, serverNow: number): Promise<CloudResult> 
       continue;
     }
     if (wrote.status >= 300) throw new Error("r2_" + wrote.status);
-    return finishPush(merged, times, serverNow, op.ack === true);
+    return finishPush(merged, times, serverNow, op.ack === true, need);
   }
   return { ok: false, configured: true, error: "conflict", serverNow };
 }
@@ -566,6 +615,7 @@ async function pushDb(op: CloudOp, serverNow: number, trusted: boolean): Promise
     const times = withServerClock(current.times, op.times || {}, serverNow);
     if (op.ops && op.ops.length) applyIncomingOps(current.state, op.ops);
     const merged = stripStored(mergeApiary(op.state || {}, current.state, times)) as Record<string, unknown>;
+    const need = applyMembership(merged, op.manifest);
     const body = JSON.stringify({ state: merged, times, savedAt: new Date(serverNow).toISOString() });
     if (body.length > 48_000_000) return { ok: false, configured: true, error: "state_too_large", serverNow };
     if (!current.rev) {
@@ -573,14 +623,14 @@ async function pushDb(op: CloudOp, serverNow: number, trusted: boolean): Promise
         "insert into murabbi_apiary (id, body, rev) values ($1, $2, 1) on conflict (id) do nothing returning rev",
         ["main", body],
       );
-      if (inserted.length) return finishPush(merged, times, serverNow, op.ack === true);
+      if (inserted.length) return finishPush(merged, times, serverNow, op.ack === true, need);
       continue;
     }
     const updated = await sql.query<{ rev: number }>(
       "update murabbi_apiary set body = $1, rev = rev + 1, updated_at = now() where id = $2 and rev = $3 returning rev",
       [body, "main", current.rev],
     );
-    if (updated.length) return finishPush(merged, times, serverNow, op.ack === true);
+    if (updated.length) return finishPush(merged, times, serverNow, op.ack === true, need);
   }
   return { ok: false, configured: true, error: "conflict", serverNow };
 }
@@ -593,21 +643,23 @@ async function pullDb(op: CloudOp, serverNow: number, trusted: boolean): Promise
 const HIVE_PAGE = 20;
 const PULL_FULL_LIMIT = 1_600_000;
 
-function finishPush(merged: Record<string, unknown>, times: Record<string, number>, serverNow: number, ack: boolean): CloudResult {
-  const hiveCount = Array.isArray(merged.hives) ? merged.hives.length : 0;
-  if (ack) return { ok: true, configured: true, times, serverNow, hiveCount };
-  return { ok: true, configured: true, state: asState(merged), times, serverNow, hiveCount };
+function finishPush(merged: Record<string, unknown>, times: Record<string, number>, serverNow: number, ack: boolean, need: string[] = []): CloudResult {
+  const catalog = catalogOf(merged);
+  const base: CloudResult = { ok: true, configured: true, times, serverNow, hiveCount: catalog.hiveCount, hiveIds: catalog.hiveIds, redIds: catalog.redIds, need };
+  if (ack) return base;
+  return { ...base, state: asState(merged) };
 }
 
 function pullPayload(snap: { state: Record<string, unknown>; times: Record<string, number> }, page: number | undefined, serverNow: number): CloudResult {
   const state = { ...(snap.state || {}) };
   keepExplicitHiveKills(state);
+  const catalog = catalogOf(state);
   const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
   const ordered = hives.slice().sort((a, b) => hiveRecency(b) - hiveRecency(a));
-  const hiveIds = ordered.map((hive) => String(hive.id || "")).filter(Boolean);
+  const hiveIds = catalog.hiveIds;
   if (typeof page === "number") {
     const start = page * HIVE_PAGE;
-    return { ok: true, configured: true, state: asState({ hives: ordered.slice(start, start + HIVE_PAGE) }), times: snap.times, serverNow, hiveCount: hives.length };
+    return { ok: true, configured: true, state: asState({ hives: ordered.slice(start, start + HIVE_PAGE) }), times: snap.times, serverNow, hiveCount: catalog.hiveCount, hiveIds, redIds: catalog.redIds };
   }
   let bytes = 0;
   try {
@@ -616,10 +668,10 @@ function pullPayload(snap: { state: Record<string, unknown>; times: Record<strin
     bytes = PULL_FULL_LIMIT + 1;
   }
   if (bytes <= 700_000 && hives.length <= 24) {
-    return { ok: true, configured: true, state: asState(state), times: snap.times, serverNow, hiveCount: hives.length, hiveIds };
+    return { ok: true, configured: true, state: asState(state), times: snap.times, serverNow, hiveCount: catalog.hiveCount, hiveIds, redIds: catalog.redIds };
   }
   const shell: Record<string, unknown> = { ...state, hives: [] };
-  ["activity", "backupLog", "i18nOverrides", "inspectionDrafts", "aiSuggestions", "syncQueue"].forEach((key) => {
+  ["activity", "backupLog", "i18nOverrides", "inspectionDrafts", "aiSuggestions", "syncQueue", "syncOps"].forEach((key) => {
     delete shell[key];
   });
   return {
@@ -628,8 +680,9 @@ function pullPayload(snap: { state: Record<string, unknown>; times: Record<strin
     state: asState(shell),
     times: snap.times,
     serverNow,
-    hiveCount: hives.length,
+    hiveCount: catalog.hiveCount,
     hiveIds,
+    redIds: catalog.redIds,
     hivePages: Math.max(1, Math.ceil(hives.length / HIVE_PAGE)),
   };
 }
@@ -650,6 +703,19 @@ async function getMediaDb(id: string, serverNow: number): Promise<CloudResult> {
   if (!dataUrl) return { ok: false, configured: true, error: "missing", serverNow };
   if (!(dataUrl.startsWith("data:image/") || dataUrl.startsWith("data:audio/"))) return { ok: false, configured: true, error: "bad_media", serverNow };
   return { ok: true, configured: true, dataUrl, serverNow };
+}
+
+function asManifest(value: unknown): { hiveIds: string[]; redIds: string[] } | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const row = value as Record<string, unknown>;
+  const take = (key: string) => (Array.isArray(row[key]) ? (row[key] as unknown[]) : [])
+    .slice(0, 20000)
+    .map((id) => String(id || "").slice(0, 80))
+    .filter(Boolean);
+  const hiveIds = take("hiveIds");
+  const redIds = take("redIds");
+  if (!hiveIds.length && !redIds.length) return undefined;
+  return { hiveIds, redIds };
 }
 
 function asOp(input: unknown): CloudOp {
@@ -682,6 +748,7 @@ function asOp(input: unknown): CloudOp {
     ops: Array.isArray(raw.ops)
       ? (raw.ops as unknown[]).slice(0, 80).filter((item) => item && typeof item === "object").map((item) => item as Record<string, unknown>)
       : undefined,
+    manifest: asManifest(raw.manifest),
   };
 }
 
