@@ -338,24 +338,31 @@
   }
 
   async function journal(state) {
+    if (root.APP && root.APP._booting) return { wrote: 0, booting: true };
+    if (!headsReady) sealHeads(state);
     const hash = await ensureRuleset();
     const rows = rowsFromState(state || {});
     const ops = [];
+    const live = {};
     for (let i = 0; i < rows.length; i += 1) {
       const row = rows[i];
-      const bodyText = canonical(row.body);
-      const contentHash = await sha256Hex(bodyText);
       const key = row.entity + ":" + row.id;
+      live[key] = 1;
+      const sig = opSig(row.body);
       const previous = heads.get(key);
-      if (previous && previous.contentHash === contentHash) continue;
+      if (previous && previous.contentHash === sig) continue;
+      const bodyText = canonical(row.body);
+      const contentHash = sig;
       const link = chainLink(previous, contentHash, previous ? previous.baseRevision : 0);
-      const clientOpId = root.crypto && root.crypto.randomUUID ? root.crypto.randomUUID() : "00000000-0000-4000-8000-" + contentHash.slice(0, 12);
+      const clientOpId = root.crypto && root.crypto.randomUUID ? root.crypto.randomUUID() : "00000000-0000-4000-8000-" + String(contentHash).slice(0, 12);
       const op = {
         key: clientOpId,
         clientOpId,
+        at: Date.now(),
         type: "upsert",
         entity: row.entity,
         entityId: row.id,
+        hiveId: (row.body && row.body.hiveId) || "",
         baseRevision: link.baseRevision,
         parentHash: link.parentHash,
         payload: row.body,
@@ -369,8 +376,63 @@
       };
       op.fingerprint = await fingerprintOf(op);
       ops.push(op);
-      heads.set(key, { ...link, contentHash, clientOpId, baseRevision: link.baseRevision });
+      heads.set(key, { contentHash, clientOpId, baseRevision: link.baseRevision, localRevision: link.localRevision, entity: row.entity, entityId: row.id });
     }
+    const settings = (state && state.settings) || {};
+    const red = {};
+    (settings.redKilledV58 || []).forEach((id) => { red[String(id)] = 1; });
+    const records = {};
+    (settings.deletedRecords || []).forEach((id) => { records[String(id)] = 1; });
+    Array.from(heads.keys()).forEach((key) => {
+      if (!key || live[key] || key.indexOf("del:") === 0) return;
+      const splitAt = key.indexOf(":");
+      if (splitAt < 0) return;
+      const entity = key.slice(0, splitAt);
+      const entityId = key.slice(splitAt + 1);
+      let hiveId = "";
+      let tomb = false;
+      if (entity === "hive") {
+        if (!red[entityId]) return;
+        tomb = true;
+      } else {
+        const plural = entity.endsWith("s") ? entity : entity + "s";
+        Object.keys(records).forEach((record) => {
+          if (tomb) return;
+          if (record === plural + ":" + entityId || record === entity + ":" + entityId || record.endsWith(":" + entityId)) {
+            tomb = true;
+            const parts = record.split(":");
+            if (parts.length === 3) hiveId = parts[1];
+          }
+        });
+        if (!tomb) return;
+      }
+      const delKey = "del:" + key;
+      if (heads.get(delKey)) return;
+      const clientOpId = root.crypto && root.crypto.randomUUID ? root.crypto.randomUUID() : "00000000-0000-4000-8000-" + entityId.slice(0, 12);
+      const op = {
+        key: clientOpId,
+        clientOpId,
+        at: Date.now(),
+        type: "delete",
+        entity: entity,
+        entityId: entityId,
+        hiveId: hiveId,
+        red: entity === "hive",
+        baseRevision: 0,
+        parentHash: "",
+        payload: {},
+        canonicalBody: "{}",
+        contentHash: "1",
+        localRevision: 0,
+        rulesetVersion: RULESET_VERSION,
+        rulesetHash: hash,
+        status: "pending",
+        sent: false,
+      };
+      ops.push(op);
+      heads.set(delKey, { contentHash: "1" });
+      heads.delete(key);
+    });
     if (ops.length) touchChanged(ops);
     if (!ops.length) return { wrote: 0 };
     scheduleCloud();
@@ -1082,6 +1144,10 @@
   function applyCloudState(app, merged) {
     app.state = merged;
     app._listsSorted = false;
+    if (app.state) {
+      app.state.settings = app.state.settings || {};
+      app.state.settings.localSavedAt = Date.now();
+    }
     if (typeof root.murabbiNormalizeState === "function") root.murabbiNormalizeState(app.state);
     const save = app.saveState;
     app._cloudWrite = true;
@@ -1461,13 +1527,12 @@
     if (ops.length > 80) state.syncOps = ops.slice(-80);
   }
 
-  async function cloudCycle() {
-    if (cloudBusy || !root.murabbiCloud || !root.APP || !root.APP.state) return;
+  async function baselineCycle() {
+    if (!root.murabbiCloud || !root.APP || !root.APP.state) return;
     if (root.navigator && root.navigator.onLine === false) {
       setBadge(false, "بلا شبكة");
       return;
     }
-    cloudBusy = true;
     let changed = false;
     try {
       if (slimOps(root.APP.state)) {
@@ -1527,6 +1592,7 @@
       }
       if (!mustPush) {
         if (pulled && pulled.partial) scheduleCloud();
+        noteBaseline(pulled);
         setBadge(true, syncLabel(state, pulled));
       } else {
         let pushed = null;
@@ -1559,6 +1625,7 @@
             const finalGap = apiaryGap(root.APP.state, again);
             const finalReds = ((root.APP.state.settings || {}).redKilledV58 || []).map(String);
             if ((finalGap.known && (finalGap.missing || finalGap.extra)) || !sameIdSet(finalReds, again.redIds || []) || again.partial) scheduleCloud();
+            else noteBaseline(again);
             setBadge(true, syncLabel(root.APP.state, again));
           } else {
             setBadge(false, "أعيد الربط…");
@@ -1577,7 +1644,6 @@
       setBadge(false, "بلا شبكة");
     } finally {
       if (root.APP) root.APP._cloudWrite = false;
-      cloudBusy = false;
       if (root.APP) hydrateAudio(root.APP).catch(() => noteLag("audio-local"));
     }
     if (changed && root.APP && typeof root.APP.refreshSmartNotices === "function") {
@@ -1776,6 +1842,300 @@
     } finally {
       audioSyncing = false;
     }
+  }
+
+  const CURSOR_KEY = "murabbi_sync_cursor_v61";
+  let headsReady = false;
+  let tabChannel = null;
+
+  function readCursor() {
+    try {
+      const raw = root.localStorage && root.localStorage.getItem(CURSOR_KEY);
+      if (raw == null || raw === "") return null;
+      const value = Number(raw);
+      return Number.isFinite(value) && value >= 0 ? value : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function writeCursor(value) {
+    try {
+      if (root.localStorage) root.localStorage.setItem(CURSOR_KEY, String(value || 0));
+    } catch (error) {
+      noteLag("cursor");
+    }
+  }
+
+  function clearCursor() {
+    try {
+      if (root.localStorage) root.localStorage.removeItem(CURSOR_KEY);
+    } catch (error) {
+      noteLag("cursor");
+    }
+  }
+
+  function noteBaseline(pulled) {
+    if (!pulled || !pulled.ok || !root.APP || !root.APP.state) return;
+    const gap = apiaryGap(root.APP.state, pulled);
+    if (gap.known && (gap.missing || gap.extra)) return;
+    const head = typeof pulled.head === "number" ? pulled.head : 0;
+    writeCursor(head);
+    sealHeads(root.APP.state);
+  }
+
+  function sealHeads(state) {
+    rowsFromState(state || {}).forEach((row) => {
+      const key = row.entity + ":" + row.id;
+      heads.set(key, { contentHash: opSig(row.body), baseRevision: 0, localRevision: 0, entity: row.entity, entityId: row.id });
+    });
+    headsReady = true;
+  }
+
+  function deviceId() {
+    const app = root.APP;
+    if (!app || !app.state) return "dev";
+    app.state.settings = app.state.settings || {};
+    if (!app.state.settings.deviceId) app.state.settings.deviceId = "dev_" + Math.random().toString(36).slice(2, 10);
+    return String(app.state.settings.deviceId);
+  }
+
+  function wireOp(op) {
+    const app = root.APP;
+    return {
+      id: op.clientOpId,
+      at: op.at || Date.now(),
+      kind: op.type === "delete" ? "del" : "put",
+      entity: op.entity,
+      entityId: String(op.entityId || ""),
+      hiveId: op.hiveId || "",
+      red: op.red === true,
+      deviceId: deviceId(),
+      userId: app && app.state ? app.state.currentUserId || "" : "",
+      body: op.payload || {},
+    };
+  }
+
+  function normalizeLogged(op) {
+    if (!op) return null;
+    return {
+      id: op.id || op.clientOpId,
+      at: op.at || 0,
+      kind: op.kind === "del" || op.type === "delete" ? "del" : "put",
+      entity: op.entity,
+      entityId: op.entityId,
+      hiveId: op.hiveId || "",
+      red: op.red === true,
+      body: op.body || op.payload || {},
+    };
+  }
+
+  async function flushJournalOps() {
+    let db = null;
+    try {
+      db = await openDb();
+    } catch (error) {
+      return { ok: true, sent: 0 };
+    }
+    const all = await getAll(db, "local_ops");
+    const pending = (all || []).filter((op) => op && op.clientOpId && !op.acked);
+    if (!pending.length) return { ok: true, sent: 0, head: null };
+    const batch = pending.slice(0, 40);
+    const settings = tombSettings((root.APP.state && root.APP.state.settings) || {});
+    const result = await pushCall({ action: "push", ops: batch.map(wireOp), ack: true, state: { settings: settings } });
+    if (!result || !result.ok) return result || { ok: false };
+    for (let i = 0; i < batch.length; i += 1) {
+      batch[i].acked = true;
+      await putStore(db, "local_ops", batch[i]);
+    }
+    return { ok: true, sent: batch.length, pending: pending.length - batch.length, head: result.head };
+  }
+
+  function applyLoggedOps(ops) {
+    const app = root.APP;
+    if (!app || !app.state || !ops || !ops.length) return false;
+    let changed = false;
+    ops.forEach((raw) => {
+      const op = normalizeLogged(raw);
+      if (!op || !op.entity || !op.entityId) return;
+      applyOneOp(app.state, op);
+      changed = true;
+    });
+    if (changed) {
+      sealHeads(app.state);
+      applyCloudState(app, app.state);
+      tellTabs({ type: "applied", cursor: readCursor(), hiveCount: hiveCountOf(app.state) });
+    }
+    return changed;
+  }
+
+  function applyRemoteReds(redIds) {
+    const app = root.APP;
+    if (!app || !app.state || !redIds || !redIds.length) return false;
+    const have = {};
+    ((app.state.settings && app.state.settings.redKilledV58) || []).forEach((id) => { have[String(id)] = 1; });
+    let changed = false;
+    redIds.forEach((id) => {
+      const key = String(id || "");
+      if (!key || have[key]) return;
+      applyOneOp(app.state, { id: "red_" + key, at: Date.now(), kind: "del", entity: "hive", entityId: key, red: true });
+      have[key] = 1;
+      changed = true;
+    });
+    if (changed) {
+      sealHeads(app.state);
+      applyCloudState(app, app.state);
+    }
+    return changed;
+  }
+
+  async function incrementalCycle() {
+    if (!root.murabbiCloud || !root.APP || !root.APP.state) return;
+    absorbSharedState();
+    setBadge(true, "أحدّث العمليات…");
+    let cursor = readCursor();
+    if (cursor == null) cursor = 0;
+    let pushed = null;
+    try {
+      pushed = await flushJournalOps();
+    } catch (error) {
+      pushed = { ok: false };
+    }
+    if (pushed && pushed.error === "sync_auth") {
+      setBadge(false, "اضغط للمزامنة");
+      offerSyncPassword(false);
+      return;
+    }
+    if (pushed && pushed.ok === false) {
+      setBadge(false, "أعيد الرفع…");
+      scheduleCloud();
+      return;
+    }
+    let pulled = null;
+    try {
+      pulled = await withTimeout(cloudCall({ action: "pull", since: cursor }), 20000);
+    } catch (error) {
+      pulled = null;
+    }
+    if (pulled && pulled.error === "sync_auth") {
+      setBadge(false, "اضغط للمزامنة");
+      offerSyncPassword(false);
+      return;
+    }
+    if (!pulled || !pulled.ok) {
+      setBadge(false, "تعذر السحابة");
+      scheduleCloud();
+      return;
+    }
+    if (typeof pulled.serverNow === "number") root.__murabbiServerNow = Math.max(root.__murabbiServerNow || 0, pulled.serverNow);
+    if (pulled.gap) {
+      clearCursor();
+      await baselineCycle();
+      return;
+    }
+    const changed = applyLoggedOps(pulled.ops || []);
+    applyRemoteReds(pulled.redIds || []);
+    const next = typeof pulled.cursor === "number" ? pulled.cursor : cursor;
+    writeCursor(next);
+    const behind = typeof pulled.head === "number" && next < pulled.head;
+    const countDrift = typeof pulled.hiveCount === "number" && pulled.hiveCount !== hiveCountOf(root.APP.state) && !(pulled.ops || []).length && !behind;
+    if (behind || (pushed && pushed.pending > 0)) scheduleCloud();
+    else if (countDrift) {
+      clearCursor();
+      scheduleCloud();
+    }
+    setBadge(true, syncLabel(root.APP.state, { hiveIds: null, hiveCount: pulled.hiveCount }));
+    if (changed) showCloudChanges();
+  }
+
+  function tellTabs(message) {
+    try {
+      if (!tabChannel && root.BroadcastChannel) tabChannel = new root.BroadcastChannel("murabbi-sync-v61");
+      if (tabChannel) tabChannel.postMessage(message);
+    } catch (error) {
+      noteLag("tabs");
+    }
+  }
+
+  function absorbSharedState() {
+    const app = root.APP;
+    if (!app || !app.state || editingForm() || userHolding()) return;
+    let saved = null;
+    try {
+      saved = JSON.parse((root.localStorage && root.localStorage.getItem(LEGACY_KEY)) || "null");
+    } catch (error) {
+      saved = null;
+    }
+    if (!saved || !saved.settings) return;
+    const savedAt = Number(saved.settings.localSavedAt) || 0;
+    const mine = Number((app.state.settings && app.state.settings.localSavedAt) || 0);
+    if (savedAt <= mine) return;
+    app.state = saved;
+    sealHeads(app.state);
+    app._listsSorted = false;
+    app._userNav = true;
+    if (typeof app.render === "function") {
+      try { app.render(); } catch (error) { noteLag("tabs"); }
+    }
+  }
+
+  function leaderLeaseFree() {
+    try {
+      const raw = (root.localStorage && root.localStorage.getItem("murabbi_sync_leader")) || "";
+      const parts = raw.split(":");
+      const at = Number(parts[0]) || 0;
+      const id = parts[1] || "";
+      if (!at || Date.now() - at > 20000 || id === deviceId()) return true;
+      return false;
+    } catch (error) {
+      return true;
+    }
+  }
+
+  function holdLeaderLease() {
+    try {
+      if (root.localStorage) root.localStorage.setItem("murabbi_sync_leader", Date.now() + ":" + deviceId());
+    } catch (error) {
+      noteLag("tabs");
+    }
+  }
+
+  async function cloudCycle() {
+    if (cloudBusy || !root.murabbiCloud || !root.APP || !root.APP.state) return;
+    if (root.navigator && root.navigator.onLine === false) {
+      setBadge(false, "بلا شبكة");
+      return;
+    }
+    const run = async () => {
+      cloudBusy = true;
+      root.__murabbiSyncLeader = true;
+      try {
+        if (readCursor() == null) await baselineCycle();
+        else await incrementalCycle();
+      } finally {
+        root.__murabbiSyncLeader = false;
+        cloudBusy = false;
+      }
+    };
+    const locks = root.navigator && root.navigator.locks;
+    if (locks && typeof locks.request === "function") {
+      let followed = false;
+      await locks.request("murabbi-sync-v61", { ifAvailable: true }, async (lock) => {
+        if (!lock) {
+          followed = true;
+          return;
+        }
+        await run();
+      });
+      if (followed) setBadge(true, "تبويب آخر يزامن");
+      return;
+    }
+    if (!leaderLeaseFree()) {
+      setBadge(true, "تبويب آخر يزامن");
+      return;
+    }
+    holdLeaderLease();
+    await run();
   }
 
   function scheduleCloud() {
@@ -1981,6 +2341,10 @@
     app.__murabbiSyncInstalled = true;
     const previousSave = app.saveState;
     app.saveState = function () {
+      if (!this._cloudWrite && this.state) {
+        this.state.settings = this.state.settings || {};
+        this.state.settings.localSavedAt = Date.now();
+      }
       if (!this._cloudWrite && this._idSnap) diffTombstones(this, this._idSnap);
       if (!this._cloudWrite) recordOps(this);
       const parked = parkAudio(this);
@@ -2030,7 +2394,10 @@
     const previousInit = app.init;
     if (typeof previousInit === "function") {
       app.init = function () {
+        this._booting = true;
         const result = previousInit.apply(this, arguments);
+        this._booting = false;
+        sealHeads(this.state);
         if (this._localRev == null) this._localRev = 1;
         if (this._pushedRev == null) this._pushedRev = 0;
         try {
@@ -2074,6 +2441,22 @@
           }
         } catch (error) { noteLag("seal"); }
         hydrateAudio(this).catch(() => noteLag("audio-local"));
+        sealHeads(this.state);
+        if (root.BroadcastChannel && !root.__murabbiTabChannel) {
+          try {
+            root.__murabbiTabChannel = new root.BroadcastChannel("murabbi-sync-v61");
+            root.__murabbiTabChannel.onmessage = () => {
+              if (!root.__murabbiSyncLeader) absorbSharedState();
+            };
+          } catch (error) { noteLag("tabs"); }
+        }
+        if (root.addEventListener && !root.__murabbiStorageSync) {
+          root.__murabbiStorageSync = true;
+          root.addEventListener("storage", (event) => {
+            if (!event || event.key !== LEGACY_KEY || root.__murabbiSyncLeader) return;
+            absorbSharedState();
+          });
+        }
         Promise.resolve().then(() => recoverMirror()).then(() => scheduleCloud()).catch(() => noteLag("recover"));
         if (root.setInterval) root.setInterval(() => scheduleCloud(), 8000);
         if (root.addEventListener) root.addEventListener("online", () => scheduleCloud());
