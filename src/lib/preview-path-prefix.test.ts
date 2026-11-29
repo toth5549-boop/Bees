@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { prefixRewrite, previewPathPrefix } from "./preview-path-prefix.ts";
+import { prefixRewrite, prefixServerFnUrl, previewPathPrefix } from "./preview-path-prefix.ts";
 
 const PORT = "/hds-up68yqz8egcm-6014-7b575";
 
@@ -20,6 +20,18 @@ describe("previewPathPrefix", () => {
   });
 });
 
+describe("prefixServerFnUrl", () => {
+  it("puts the preview prefix on server function paths only", () => {
+    assert.equal(prefixServerFnUrl("/_serverFn/abc", PORT), `${PORT}/_serverFn/abc`);
+    assert.equal(prefixServerFnUrl(`${PORT}/_serverFn/abc`, PORT), `${PORT}/_serverFn/abc`);
+    assert.equal(prefixServerFnUrl("/src/main.tsx", PORT), "/src/main.tsx");
+    assert.equal(prefixServerFnUrl("/_serverFn/abc?x=1", ""), "/_serverFn/abc?x=1");
+    assert.equal(
+      prefixServerFnUrl("https://preview.grok.mil/_serverFn/abc", PORT),
+      `https://preview.grok.mil${PORT}/_serverFn/abc`,
+    );
+  });
+});
 describe("prefixRewrite", () => {
   const rewrite = prefixRewrite(PORT);
   const run = (fn: typeof rewrite.input, href: string) =>

@@ -2001,23 +2001,17 @@
       if (button) button.disabled = false;
       say(text);
     };
-    const timer = setTimeout(() => { if (!settled) say("ما زال التحقق جارياً، انتظر قليلاً"); }, 4000);
-    const attempt = auth.login(name.trim(), password, profile);
-    const timeout = new Promise((resolve) => setTimeout(() => resolve({ ok: false, error: "timeout" }), 20000));
-    Promise.race([attempt, timeout]).then((result) => {
-      clearTimeout(timer);
-      if (settled) return;
-      if (!result || !result.ok || !result.actor) {
-        finish(result && result.error === "timeout" ? "تأخر التحقق. أعد الضغط على دخول" : "اسم المستخدم أو كلمة المرور غير صحيحة");
-        return;
-      }
-      this._loginBusy = false;
+    const localOk = !!(local && local.id && local.passwordHash && local.passwordHash !== "server-held" && passHash(password) === local.passwordHash);
+    const enter = (actorId, cloudNote) => {
       settled = true;
-      say("تم الدخول");
-      if (local && result.actor.id === local.id && passHash(password) !== local.passwordHash) local.passwordHash = "server-held";
-      try { sessionStorage.setItem("murabbi_session", result.actor.id); } catch (error) {}
-      this.state.currentUserId = result.actor.id;
-      const user = (this.state.users || []).find((item) => item.id === result.actor.id);
+      this._loginBusy = false;
+      clearTimeout(timer);
+      if (button) button.disabled = false;
+      say(cloudNote || "تم الدخول");
+      if (local && actorId === local.id && passHash(password) !== local.passwordHash) local.passwordHash = "server-held";
+      try { sessionStorage.setItem("murabbi_session", actorId); } catch (error) {}
+      this.state.currentUserId = actorId;
+      const user = (this.state.users || []).find((item) => item.id === actorId);
       if (user && user.lang) this.state.lang = user.lang;
       const cover = document.getElementById("loginGate");
       if (cover) cover.remove();
@@ -2027,9 +2021,41 @@
       this._userNav = true;
       try { this.render(); } catch (error) {}
       this.showDeviceLock();
-    }).catch(() => {
+    };
+    const timer = setTimeout(() => { if (!settled) say("ما زال التحقق جارياً، انتظر قليلاً"); }, 4000);
+    const attempt = auth.login(name.trim(), password, profile);
+    const timeout = new Promise((resolve) => setTimeout(() => resolve({ ok: false, error: "timeout" }), 20000));
+    Promise.race([attempt, timeout]).then((result) => {
       clearTimeout(timer);
-      finish("تعذر الاتصال. تحقق من الشبكة ثم أعد المحاولة");
+      if (settled) return;
+      if (!result || !result.ok || !result.actor) {
+        if (result && result.error === "timeout" && localOk) {
+          enter(local.id, "تم الدخول على هذا الجهاز");
+          if (this.toast) this.toast("سيعاد الربط بالسحابة عند رجوع الاتصال");
+          setTimeout(() => { auth.login(name.trim(), password, profile).catch(() => {}); }, 5000);
+          return;
+        }
+        if (result && result.error && result.error !== "sync_auth" && result.error !== "timeout") {
+          finish("تعذر الدخول: " + String(result.error).slice(0, 80));
+          return;
+        }
+        finish(result && result.error === "timeout" ? "تأخر التحقق. أعد الضغط على دخول" : "اسم المستخدم أو كلمة المرور غير صحيحة");
+        return;
+      }
+      enter(result.actor.id, "تم الدخول");
+    }).catch((error) => {
+      clearTimeout(timer);
+      if (settled) return;
+      if (localOk) {
+        enter(local.id, "تم الدخول على هذا الجهاز");
+        if (this.toast) this.toast("تعذر الربط السحابي الآن. بيانات هذا الجهاز بقيت كما هي");
+        setTimeout(() => { auth.login(name.trim(), password, profile).catch(() => {}); }, 5000);
+        return;
+      }
+      const raw = error && error.message ? String(error.message) : "";
+      if (!raw || /failed to fetch|networkerror|load failed|network/i.test(raw)) finish("تعذر الاتصال. تحقق من الشبكة ثم أعد المحاولة");
+      else if (/forbidden/i.test(raw)) finish("رُفض الاتصال من هذه الصفحة. أعد تحميلها ثم حاول");
+      else finish("تعذر الاتصال: " + raw.replace(/\s+/g, " ").slice(0, 80));
     });
   };
 

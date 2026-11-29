@@ -11,9 +11,14 @@ export const murabbiSession = createMiddleware({ type: "function" })
     return next({ sendContext: { bearerToken: getBearerToken() ?? undefined } });
   })
   .server(async ({ next, context }) => {
-    const { assertSameSiteRequest } = await import("@/lib/auth/isolation.server");
+    const { assertSameSiteRequest, CrossSiteRequestError } = await import("@/lib/auth/isolation.server");
     const { requireUserId, UnauthorizedError } = await import("@/lib/auth/verify.server");
-    assertSameSiteRequest();
+    try {
+      assertSameSiteRequest();
+    } catch (error) {
+      if (error instanceof CrossSiteRequestError) return next({ context: { userId: "" } });
+      throw error;
+    }
     try {
       const userId = await requireUserId(context.bearerToken);
       return next({ context: { userId } });
