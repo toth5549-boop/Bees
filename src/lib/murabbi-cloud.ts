@@ -10,6 +10,7 @@ type CloudOp = {
   ops?: Record<string, unknown>[];
   manifest?: { hiveIds: string[]; redIds: string[] };
   since?: number;
+  want?: string[];
   id?: string;
   dataUrl?: string;
   error?: string;
@@ -38,6 +39,7 @@ type CloudResult = {
   incremental?: boolean;
   gap?: boolean;
   ops?: JsonValue[];
+  hives?: JsonValue[];
 };
 
 function asState(value: Record<string, unknown> | undefined): { [key: string]: JsonValue } | undefined {
@@ -251,9 +253,17 @@ function trustedHiveKills(settings: Record<string, unknown>): string[] {
   return Array.from(new Set(explicit));
 }
 
+function loggedHiveDels(state: Record<string, unknown>): Set<string> {
+  const ids = new Set<string>();
+  changeLogOf(state).forEach((op) => {
+    if (op.kind === "del" && op.entity === "hive" && op.red === true && op.entityId) ids.add(String(op.entityId));
+  });
+  return ids;
+}
+
 function keepExplicitHiveKills(state: Record<string, unknown>) {
   const settings = (state.settings && typeof state.settings === "object" ? { ...(state.settings as Record<string, unknown>) } : {}) as Record<string, unknown>;
-  const kills = scrubProbeIds(trustedHiveKills(settings));
+  const kills = scrubProbeIds(Array.from(loggedHiveDels(state)));
   settings.explicitKilledHiveIds = kills;
   settings.deletedHiveIds = kills.slice();
   settings.redKilledV58 = kills.slice();
@@ -261,6 +271,7 @@ function keepExplicitHiveKills(state: Record<string, unknown>) {
   settings.deletedRecords = records.filter((key) => !key.startsWith("hives:") || kills.includes(key.slice(6)));
   settings.hiveListHealedV56 = true;
   settings.hiveAmnestyV58 = true;
+  settings.hiveAmnestyV62 = true;
   state.settings = settings;
 }
 
@@ -434,7 +445,8 @@ function applyIncomingOps(state: Record<string, unknown>, ops: Record<string, un
   state.settings = settings;
   const current = Array.isArray(state.syncOps) ? (state.syncOps as Record<string, unknown>[]) : [];
   const seen = new Set(current.map((op) => String(op.id || "")));
-  const red = new Set(Array.isArray(settings.redKilledV58) ? (settings.redKilledV58 as unknown[]).map(String) : []);
+  const loggedRed = loggedHiveDels(state);
+  const red = new Set(loggedRed);
   ops.forEach((op) => {
     const id = String(op.id || "");
     if (!id || seen.has(id)) return;
@@ -467,7 +479,8 @@ function applyIncomingOps(state: Record<string, unknown>, ops: Record<string, un
     }
     const body = op.body && typeof op.body === "object" ? (op.body as Record<string, unknown>) : {};
     if (entity === "hive") {
-      if (red.has(entityId)) return;
+      if (loggedRed.has(entityId) || red.has(entityId)) return;
+      red.delete(entityId);
       const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
       let hive = hives.find((item) => item && String(item.id || "") === entityId);
       if (!hive) {
@@ -526,6 +539,7 @@ function acceptLoggedOps(state: Record<string, unknown>, ops: Record<string, unk
   ops.forEach((op) => {
     const id = String(op.id || "");
     if (!id || seen.has(id)) return;
+    if (op.kind !== "del" && String(op.entity || "") === "hive" && loggedHiveDels(state).has(String(op.entityId || ""))) return;
     seen.add(id);
     fresh.push(op);
   });
@@ -562,9 +576,9 @@ function pullChanges(snap: { state: Record<string, unknown> }, since: number, se
   const head = Number(state.changeSeq) || (log.length ? Number(log[log.length - 1]?.seq) || 0 : 0);
   const oldest = log.length ? Number(log[0]?.seq) || 1 : 0;
   if (since > 0 && log.length > 0 && oldest > since + 1) {
-    return { ok: true, configured: true, incremental: true, gap: true, head, cursor: since, serverNow, hiveCount: catalog.hiveCount, redIds: catalog.redIds };
+    return { ok: true, configured: true, incremental: true, gap: true, head, cursor: since, serverNow, hiveCount: catalog.hiveCount, hiveIds: catalog.hiveIds, redIds: catalog.redIds };
   }
-  const batch = log.filter((op) => Number(op.seq) > since).slice(0, 40);
+  const batch = log.filter((op) => Number(op.seq) > since).slice(0, 80);
   const cursor = batch.length ? Number(batch[batch.length - 1]?.seq) || since : since;
   return {
     ok: true,
@@ -576,6 +590,30 @@ function pullChanges(snap: { state: Record<string, unknown> }, since: number, se
     cursor,
     serverNow,
     hiveCount: catalog.hiveCount,
+    hiveIds: catalog.hiveIds,
+    redIds: catalog.redIds,
+  };
+}
+
+function pullWanted(snap: { state: Record<string, unknown> }, ids: string[], serverNow: number): CloudResult {
+  const state = { ...(snap.state || {}) };
+  keepExplicitHiveKills(state);
+  const catalog = catalogOf(state);
+  const want = new Set(ids.map(String));
+  const hives = (Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [])
+    .filter((hive) => hive && want.has(String(hive.id || "")))
+    .slice(0, 80)
+    .map((hive) => stripStored(hive) as JsonValue);
+  const head = Number(state.changeSeq) || 0;
+  return {
+    ok: true,
+    configured: true,
+    incremental: true,
+    hives,
+    head,
+    serverNow,
+    hiveCount: catalog.hiveCount,
+    hiveIds: catalog.hiveIds,
     redIds: catalog.redIds,
   };
 }
@@ -821,6 +859,7 @@ function asOp(input: unknown): CloudOp {
     ack: raw.ack === true,
     page: typeof raw.page === "number" && Number.isFinite(raw.page) && raw.page >= 0 && raw.page < 10000 ? Math.floor(raw.page) : undefined,
     since: typeof raw.since === "number" && Number.isFinite(raw.since) && raw.since >= 0 && raw.since < 1e15 ? Math.floor(raw.since) : undefined,
+    want: Array.isArray(raw.want) ? raw.want.map((id) => String(id || "")).filter(Boolean).slice(0, 80) : undefined,
     ops: Array.isArray(raw.ops)
       ? (raw.ops as unknown[]).slice(0, 80).filter((item) => item && typeof item === "object").map((item) => item as Record<string, unknown>)
       : undefined,
@@ -861,6 +900,7 @@ async function run(op: CloudOp, trusted: boolean): Promise<CloudResult> {
     if (useR2) {
       const current = await readCloud();
       if (op.action === "pull" || !op.state) {
+        if (op.want && op.want.length) return pullWanted(current, op.want, serverNow);
         if (typeof op.since === "number") return pullChanges(current, op.since, serverNow);
         return pullPayload(current, op.page, serverNow);
       }
@@ -870,10 +910,9 @@ async function run(op: CloudOp, trusted: boolean): Promise<CloudResult> {
       return pushMerged(op, serverNow);
     }
     if (op.action === "pull" || !op.state) {
-      if (typeof op.since === "number") {
-        const current = await readDb();
-        return pullChanges(current, op.since, serverNow);
-      }
+      const current = await readDb();
+      if (op.want && op.want.length) return pullWanted(current, op.want, serverNow);
+      if (typeof op.since === "number") return pullChanges(current, op.since, serverNow);
       return pullDb(op, serverNow, trusted);
     }
     return pushDb(op, serverNow, trusted);

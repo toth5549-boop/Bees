@@ -273,9 +273,10 @@ test("sync keeps running while the screen is in use and remembers its badge", ()
 
 test("live sync is incremental after the cursor and tabs share one lock", () => {
   const engine = readFileSync(new URL("../public/murabbi/sync-engine.js", import.meta.url), "utf8");
-  assert.match(engine, /murabbi_sync_cursor_v61/);
+  assert.match(engine, /murabbi_sync_cursor_v62/);
   assert.match(engine, /action: "pull", since: cursor/);
-  assert.match(engine, /murabbi-sync-v61/);
+  assert.match(engine, /murabbi-sync-v62/);
+  assert.match(engine, /ensureHiveOps/);
   assert.match(engine, /ifAvailable: true/);
   assert.match(engine, /BroadcastChannel/);
   assert.match(engine, /type: "delete"/);
