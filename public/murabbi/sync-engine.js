@@ -1038,41 +1038,31 @@
     return shell;
   }
 
-  async function pushChunks(state, times, onlyHives) {
-    const slim = stripState(state);
-    if (Array.isArray(slim.activity) && slim.activity.length > 400) slim.activity = slim.activity.slice(0, 400);
-    if (Array.isArray(slim.messages) && slim.messages.length > 300) slim.messages = slim.messages.slice(0, 300);
-    const hives = Array.isArray(onlyHives) ? onlyHives : (Array.isArray(slim.hives) ? slim.hives : []);
-    const settings = slim.settings || {};
-    const tombs = tombSettings(settings);
-    const usersPush = await pushCall({
-      action: "push",
-      state: { users: Array.isArray(slim.users) ? slim.users : [], settings: tombs },
-      times: timesForLists(slim, times || {}, ["users"]),
-      ack: true,
-    });
-    if (usersPush && usersPush.error === "sync_auth") return usersPush;
-    let hiveFailed = 0;
-    for (let i = 0; i < hives.length; i += 8) {
-      const part = await pushHiveSlice(hives.slice(i, i + 8), settings);
-      if (part && part.error === "sync_auth") return part;
-      if (!part || !part.ok) hiveFailed += 1;
+  async function pushChunks(state) {
+    const ops = (Array.isArray(state && state.syncOps) ? state.syncOps : []).filter((op) => op && !op.acked);
+    const settings = tombSettings((state && state.settings) || {});
+    if (!ops.length) {
+      const rest = await pushCall({ action: "push", state: { settings: settings }, ack: true });
+      if (rest && rest.error === "sync_auth") return rest;
+      return { ok: Boolean(rest && rest.ok), pending: 0, hiveCount: rest && rest.hiveCount };
     }
-    const lists = ["tasks", "messages", "expenses", "payments", "notices"];
-    for (let n = 0; n < lists.length; n += 1) {
-      const name = lists[n];
-      const rows = Array.isArray(slim[name]) ? slim[name] : [];
-      if (!rows.length) continue;
-      const rowState = { settings: tombs };
-      rowState[name] = rows;
-      const part = await pushCall({ action: "push", state: rowState, times: timesForLists(slim, times || {}, [name]), ack: true });
-      if (part && part.error === "sync_auth") return part;
+    let failed = 0;
+    for (let i = 0; i < ops.length; i += 25) {
+      const part = ops.slice(i, i + 25);
+      const result = await pushCall({ action: "push", ops: part, state: { settings: settings }, ack: true });
+      if (result && result.error === "sync_auth") return result;
+      if (!result || !result.ok) {
+        failed += 1;
+        break;
+      }
+      part.forEach((op) => { op.acked = true; });
     }
-    const rest = await pushCall({ action: "push", state: lightShell(slim), times: {}, ack: true });
-    if (rest && rest.error === "sync_auth") return rest;
-    const hiveCount = (rest && rest.hiveCount) || (usersPush && usersPush.hiveCount) || 0;
-    if (!hives.length && (!usersPush || !usersPush.ok) && (!rest || !rest.ok)) return usersPush || rest || { ok: false, error: "timeout" };
-    return { ok: true, pending: hiveFailed, hiveCount: hiveCount };
+    if (root.APP && root.APP.state === state) {
+      root.APP._cloudWrite = true;
+      try { root.APP.saveState(); } catch (error) { noteLag("ops"); }
+      root.APP._cloudWrite = false;
+    }
+    return { ok: failed === 0, pending: (state.syncOps || []).filter((op) => op && !op.acked).length };
   }
 
   function applyCloudState(app, merged) {
@@ -1220,6 +1210,219 @@
     return "نفس المنحل · " + count;
   }
 
+  const OP_LISTS = ["tasks", "messages", "expenses", "payments", "notices", "users", "queens", "harvests", "extractions", "inventoryMoves", "sales", "relocationEvents", "careLogs", "partners"];
+  const DEMO_HIVE = { h1: 1, h2: 1, h3: 1, h4: 1, h5: 1, h6: 1 };
+
+  function freshOpId() {
+    return "op_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  }
+
+  function opSig(value) {
+    try { return JSON.stringify(stripMedia(value)); } catch (error) { return ""; }
+  }
+
+  function hiveShell(hive) {
+    const copy = {};
+    Object.keys(hive || {}).forEach((key) => {
+      if (key === "inspections" || key === "photos" || key === "transfers") return;
+      copy[key] = hive[key];
+    });
+    return stripMedia(copy);
+  }
+
+  function latestOpAt(state, key) {
+    const ops = (state && state.syncOps) || [];
+    let at = 0;
+    for (let i = 0; i < ops.length; i += 1) {
+      if (ops[i] && ops[i].key === key && (ops[i].at || 0) > at) at = ops[i].at;
+    }
+    return at;
+  }
+
+  function applyOneOp(state, op) {
+    if (!state || !op) return;
+    state.settings = state.settings || {};
+    const entity = String(op.entity || "");
+    const entityId = String(op.entityId || "");
+    if (!entity || !entityId) return;
+    const prior = latestOpAt(state, op.key || entity + ":" + entityId);
+    const older = (op.at || 0) && prior && op.at < prior;
+    if (op.kind === "del") {
+      if (older) return;
+      if (entity === "hive") {
+        if (op.red !== true) return;
+        const red = Array.isArray(state.settings.redKilledV58) ? state.settings.redKilledV58.slice() : [];
+        if (red.indexOf(entityId) < 0) red.push(entityId);
+        state.settings.redKilledV58 = red;
+        state.settings.deletedHiveIds = red.slice();
+        state.settings.explicitKilledHiveIds = red.slice();
+        state.hives = (state.hives || []).filter((hive) => !hive || String(hive.id) !== entityId);
+        return;
+      }
+      const bucket = entity === "inspection" ? "inspections" : entity === "photo" ? "photos" : entity === "transfer" ? "transfers" : "";
+      if (bucket) {
+        const hive = (state.hives || []).find((item) => item && String(item.id) === String(op.hiveId || ""));
+        if (hive && Array.isArray(hive[bucket])) hive[bucket] = hive[bucket].filter((item) => !item || String(item.id) !== entityId);
+        return;
+      }
+      if (LISTS.indexOf(entity) >= 0 && Array.isArray(state[entity])) {
+        state[entity] = state[entity].filter((item) => !item || String(item.id) !== entityId);
+      }
+      return;
+    }
+    if (older) return;
+    const body = op.body && typeof op.body === "object" ? op.body : {};
+    if (entity === "hive") {
+      const red = (state.settings.redKilledV58 || []).map(String);
+      if (red.indexOf(entityId) >= 0) return;
+      state.hives = state.hives || [];
+      let hive = state.hives.find((item) => item && String(item.id) === entityId);
+      if (!hive) {
+        hive = Object.assign({ inspections: [], photos: [], transfers: [] }, body, { id: entityId });
+        state.hives.push(hive);
+        return;
+      }
+      Object.keys(body).forEach((key) => {
+        if (key === "inspections" || key === "photos" || key === "transfers") return;
+        hive[key] = body[key];
+      });
+      return;
+    }
+    const bucket = entity === "inspection" ? "inspections" : entity === "photo" ? "photos" : entity === "transfer" ? "transfers" : "";
+    if (bucket) {
+      const hiveId = String(op.hiveId || "");
+      if ((state.settings.redKilledV58 || []).map(String).indexOf(hiveId) >= 0) return;
+      state.hives = state.hives || [];
+      let hive = state.hives.find((item) => item && String(item.id) === hiveId);
+      if (!hive) {
+        hive = { id: hiveId, inspections: [], photos: [], transfers: [] };
+        state.hives.push(hive);
+      }
+      hive[bucket] = Array.isArray(hive[bucket]) ? hive[bucket] : [];
+      const index = hive[bucket].findIndex((item) => item && String(item.id) === entityId);
+      const next = Object.assign({}, body, { id: entityId });
+      if (index < 0) hive[bucket].push(next);
+      else hive[bucket][index] = Object.assign({}, hive[bucket][index], next);
+      return;
+    }
+    if (LISTS.indexOf(entity) < 0) return;
+    state[entity] = Array.isArray(state[entity]) ? state[entity] : [];
+    const index = state[entity].findIndex((item) => item && String(item.id) === entityId);
+    const next = Object.assign({}, body, { id: entityId });
+    if (index < 0) state[entity].push(next);
+    else if (entity === "users") state[entity][index] = mergeUserRecords(state[entity][index], next);
+    else state[entity][index] = Object.assign({}, state[entity][index], next);
+  }
+
+  function applySyncOps(state, incoming) {
+    if (!state) return false;
+    const seen = {};
+    (state.syncOps || []).forEach((op) => { if (op && op.id) seen[op.id] = 1; });
+    let changed = false;
+    (incoming || []).forEach((op) => {
+      if (!op || !op.id || seen[op.id]) return;
+      seen[op.id] = 1;
+      state.syncOps = state.syncOps || [];
+      state.syncOps.push(Object.assign({}, op, { acked: true }));
+      applyOneOp(state, op);
+      changed = true;
+    });
+    if (state.syncOps && state.syncOps.length > 4000) state.syncOps = state.syncOps.slice(state.syncOps.length - 4000);
+    return changed;
+  }
+
+  function adoptRemoteCatalog(local, remote) {
+    if (!local || !remote) return false;
+    let changed = applySyncOps(local, remote.syncOps || []);
+    local.settings = local.settings || {};
+    const remoteSettings = remote.settings || {};
+    const localRed = (local.settings.redKilledV58 || []).map(String);
+    const remoteRed = (remoteSettings.redKilledV58 || []).map(String);
+    remoteRed.forEach((id) => {
+      if (localRed.indexOf(id) >= 0) return;
+      applyOneOp(local, { id: "red_" + id, key: "del:hive:" + id, at: Date.now(), kind: "del", entity: "hive", entityId: id, red: true });
+      changed = true;
+    });
+    const blocked = {};
+    (local.settings.redKilledV58 || []).forEach((id) => { blocked[String(id)] = 1; });
+    const demo = local.settings.purgedDemoV1 === true || remoteSettings.purgedDemoV1 === true;
+    if (remoteSettings.purgedDemoV1 === true) local.settings.purgedDemoV1 = true;
+    const have = {};
+    (local.hives || []).forEach((hive) => { if (hive && hive.id) have[String(hive.id)] = 1; });
+    (remote.hives || []).forEach((hive) => {
+      if (!hive || !hive.id) return;
+      const id = String(hive.id);
+      if (have[id] || blocked[id]) return;
+      if (demo && DEMO_HIVE[id]) return;
+      local.hives = local.hives || [];
+      local.hives.push(hive);
+      have[id] = 1;
+      changed = true;
+    });
+    OP_LISTS.forEach((name) => {
+      const seen = {};
+      (local[name] || []).forEach((item) => { if (item && item.id) seen[String(item.id)] = 1; });
+      (remote[name] || []).forEach((item) => {
+        if (!item || !item.id || seen[String(item.id)]) return;
+        local[name] = local[name] || [];
+        local[name].push(item);
+        seen[String(item.id)] = 1;
+        changed = true;
+      });
+    });
+    return changed;
+  }
+
+  function recordOps(app) {
+    if (!app || !app.state || app._cloudWrite) return;
+    const state = app.state;
+    state.settings = state.settings || {};
+    const demo = state.settings.purgedDemoV1 === true;
+    const ops = Array.isArray(state.syncOps) ? state.syncOps : [];
+    state.syncOps = ops;
+    if (demo) {
+      state.syncOps = ops.filter((op) => !(op && op.kind !== "del" && op.entity === "hive" && DEMO_HIVE[op.entityId]));
+    }
+    const known = {};
+    state.syncOps.forEach((op) => { if (op && op.key) known[op.key] = op.sig || known[op.key]; });
+    const put = (entity, entityId, body, hiveId) => {
+      if (!entityId) return;
+      if (demo && entity === "hive" && DEMO_HIVE[entityId]) return;
+      const key = hiveId ? entity + ":" + hiveId + ":" + entityId : entity + ":" + entityId;
+      const sig = opSig(body);
+      if (known[key] === sig) return;
+      state.syncOps.push({ id: freshOpId(), at: Date.now(), kind: "put", entity: entity, entityId: String(entityId), hiveId: hiveId || "", key: key, sig: sig, body: body });
+      known[key] = sig;
+    };
+    const del = (entity, entityId, hiveId, red) => {
+      const key = "del:" + (hiveId ? entity + ":" + hiveId + ":" + entityId : entity + ":" + entityId);
+      if (known[key]) return;
+      state.syncOps.push({ id: freshOpId(), at: Date.now(), kind: "del", entity: entity, entityId: String(entityId), hiveId: hiveId || "", key: key, sig: "1", red: red === true });
+      known[key] = "1";
+    };
+    (state.hives || []).forEach((hive) => {
+      if (!hive || !hive.id) return;
+      put("hive", hive.id, hiveShell(hive));
+      (hive.inspections || []).forEach((item) => { if (item && item.id) put("inspection", item.id, stripMedia(item), hive.id); });
+      (hive.photos || []).forEach((item) => { if (item && item.id) put("photo", item.id, stripMedia(item), hive.id); });
+      (hive.transfers || []).forEach((item) => { if (item && item.id) put("transfer", item.id, stripMedia(item), hive.id); });
+    });
+    const alive = {};
+    (state.hives || []).forEach((hive) => { if (hive && hive.id) alive[String(hive.id)] = 1; });
+    (state.settings.redKilledV58 || []).forEach((id) => { if (!alive[String(id)]) del("hive", id, "", true); });
+    OP_LISTS.forEach((name) => {
+      (state[name] || []).forEach((item) => { if (item && item.id) put(name, item.id, stripMedia(item)); });
+    });
+    (state.settings.deletedRecords || []).forEach((raw) => {
+      const text = String(raw || "");
+      if (text.indexOf("hives:") === 0) return;
+      const bits = text.split(":");
+      if (bits.length === 2) del(bits[0], bits[1], "", false);
+      else if (bits.length === 3) del(bits[0], bits[2], bits[1], false);
+    });
+    if (state.syncOps.length > 4000) state.syncOps = state.syncOps.slice(state.syncOps.length - 4000);
+  }
+
   async function cloudCycle() {
     if (cloudBusy || !root.murabbiCloud || !root.APP || !root.APP.state) return;
     if (root.navigator && root.navigator.onLine === false) {
@@ -1255,9 +1458,9 @@
         remoteHives = pulled.state.hives || [];
         root.__murabbiKnownHiveIds = remoteHives;
         if (!editingForm()) {
-          const merged = mergeApiary(root.APP.state, remoteForMerge(pulled.state), times);
-          if (stateSig(merged) !== stateSig(root.APP.state)) {
-            applyCloudState(root.APP, merged);
+          const before = stateSig(root.APP.state);
+          if (adoptRemoteCatalog(root.APP.state, remoteForMerge(pulled.state)) || stateSig(root.APP.state) !== before) {
+            applyCloudState(root.APP, root.APP.state);
             changed = true;
           }
         } else remoteForMerge(pulled.state);
@@ -1265,7 +1468,8 @@
       const revAtPush = root.APP._localRev;
       const gapNow = !pullFailed ? apiaryGap(root.APP.state, pulled) : null;
       if (gapNow && gapNow.known && (gapNow.missing || gapNow.extra)) root.__murabbiForcePush = true;
-      const localDirty = revAtPush !== root.APP._pushedRev || root.__murabbiForcePush;
+      const unackedOps = ((root.APP.state && root.APP.state.syncOps) || []).some((op) => op && !op.acked);
+      const localDirty = revAtPush !== root.APP._pushedRev || root.__murabbiForcePush || unackedOps;
       if (!localDirty && pullFailed) {
         root.__murabbiHoldPull = 0;
         choosePushHives(root.APP.state, root.__murabbiKnownHiveIds || null);
@@ -1318,9 +1522,9 @@
             const finalTimes = Object.assign({}, times, again.times || {});
             writeTimes(finalTimes);
             if (!editingForm()) {
-              const finalState = mergeApiary(root.APP.state, remoteForMerge(again.state), finalTimes);
-              if (stateSig(finalState) !== stateSig(root.APP.state)) {
-                applyCloudState(root.APP, finalState);
+              const beforeFinal = stateSig(root.APP.state);
+              if (adoptRemoteCatalog(root.APP.state, remoteForMerge(again.state)) || stateSig(root.APP.state) !== beforeFinal) {
+                applyCloudState(root.APP, root.APP.state);
                 changed = true;
               }
             } else remoteForMerge(again.state);
@@ -1758,6 +1962,7 @@
     const previousSave = app.saveState;
     app.saveState = function () {
       if (!this._cloudWrite && this._idSnap) diffTombstones(this, this._idSnap);
+      if (!this._cloudWrite) recordOps(this);
       const parked = parkAudio(this);
       try { if (this.state) persistHiveChunks(this.state); } catch (error) { noteLag("chunks"); }
       const result = previousSave.apply(this, arguments);
@@ -1781,10 +1986,11 @@
     if (typeof previousRender === "function" && !app.__murabbiRenderLocked) {
       app.__murabbiRenderLocked = true;
       app.render = function () {
-        if (this._userNav || this._allowCloudPaint) {
+        if (this._userNav) {
           this._userNav = false;
           return previousRender.apply(this, arguments);
         }
+        if (this._allowCloudPaint) return previousRender.apply(this, arguments);
         if (this._fromCloud) return;
         const doc = root.document;
         const el = doc && doc.activeElement;
@@ -1794,6 +2000,12 @@
         if (this._lastInput && !gesture && (editing || dirty || userHolding())) return;
         return previousRender.apply(this, arguments);
       };
+    }
+    if (root.document && !root.__murabbiClickArm) {
+      root.__murabbiClickArm = true;
+      const armClick = () => { if (root.APP) root.APP._userNav = true; };
+      root.document.addEventListener("pointerdown", armClick, true);
+      root.document.addEventListener("click", armClick, true);
     }
     if (app.state && !app._idSnap) app._idSnap = snapshotIds(app.state);
     const previousInit = app.init;

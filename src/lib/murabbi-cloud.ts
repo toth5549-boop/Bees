@@ -7,6 +7,7 @@ type CloudOp = {
   action: "pull" | "push" | "putMedia" | "getMedia";
   state?: Record<string, unknown>;
   times?: Record<string, number>;
+  ops?: Record<string, unknown>[];
   id?: string;
   dataUrl?: string;
   error?: string;
@@ -374,6 +375,92 @@ function stripStored(value: unknown): unknown {
   return copy;
 }
 
+function applyIncomingOps(state: Record<string, unknown>, ops: Record<string, unknown>[]) {
+  const settings = (state.settings && typeof state.settings === "object" ? state.settings : {}) as Record<string, unknown>;
+  state.settings = settings;
+  const current = Array.isArray(state.syncOps) ? (state.syncOps as Record<string, unknown>[]) : [];
+  const seen = new Set(current.map((op) => String(op.id || "")));
+  const red = new Set(Array.isArray(settings.redKilledV58) ? (settings.redKilledV58 as unknown[]).map(String) : []);
+  ops.forEach((op) => {
+    const id = String(op.id || "");
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    current.push(op);
+    const kind = op.kind === "del" ? "del" : "put";
+    const entity = String(op.entity || "");
+    const entityId = String(op.entityId || "");
+    if (!entity || !entityId) return;
+    if (kind === "del") {
+      if (entity === "hive") {
+        if (op.red !== true) return;
+        red.add(entityId);
+        const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
+        state.hives = hives.filter((hive) => !hive || String(hive.id || "") !== entityId);
+        return;
+      }
+      const bucket = entity === "inspection" ? "inspections" : entity === "photo" ? "photos" : entity === "transfer" ? "transfers" : "";
+      if (bucket) {
+        const hiveId = String(op.hiveId || "");
+        const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
+        const hive = hives.find((item) => item && String(item.id || "") === hiveId);
+        if (hive && Array.isArray(hive[bucket])) hive[bucket] = (hive[bucket] as Record<string, unknown>[]).filter((item) => !item || String(item.id || "") !== entityId);
+        return;
+      }
+      if (LISTS.includes(entity) && Array.isArray(state[entity])) {
+        state[entity] = (state[entity] as Record<string, unknown>[]).filter((item) => !item || String(item.id || "") !== entityId);
+      }
+      return;
+    }
+    const body = op.body && typeof op.body === "object" ? (op.body as Record<string, unknown>) : {};
+    if (entity === "hive") {
+      if (red.has(entityId)) return;
+      const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
+      let hive = hives.find((item) => item && String(item.id || "") === entityId);
+      if (!hive) {
+        hive = { ...body, id: entityId, inspections: [], photos: [], transfers: [] };
+        hives.push(hive);
+        state.hives = hives;
+        return;
+      }
+      Object.keys(body).forEach((key) => {
+        if (key === "inspections" || key === "photos" || key === "transfers") return;
+        hive![key] = body[key];
+      });
+      return;
+    }
+    const bucket = entity === "inspection" ? "inspections" : entity === "photo" ? "photos" : entity === "transfer" ? "transfers" : "";
+    if (bucket) {
+      if (red.has(String(op.hiveId || ""))) return;
+      const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
+      let hive = hives.find((item) => item && String(item.id || "") === String(op.hiveId || ""));
+      if (!hive) {
+        hive = { id: String(op.hiveId || ""), inspections: [], photos: [], transfers: [] };
+        hives.push(hive);
+        state.hives = hives;
+      }
+      const rows = Array.isArray(hive[bucket]) ? (hive[bucket] as Record<string, unknown>[]) : [];
+      const index = rows.findIndex((item) => item && String(item.id || "") === entityId);
+      const next = { ...body, id: entityId };
+      if (index < 0) rows.push(next);
+      else rows[index] = { ...rows[index], ...next };
+      hive[bucket] = rows;
+      return;
+    }
+    if (!LISTS.includes(entity)) return;
+    const rows = Array.isArray(state[entity]) ? (state[entity] as Record<string, unknown>[]) : [];
+    const index = rows.findIndex((item) => item && String(item.id || "") === entityId);
+    const next = { ...body, id: entityId };
+    if (index < 0) rows.push(next);
+    else if (entity === "users") rows[index] = mergeUserRecords(rows[index], next);
+    else rows[index] = { ...rows[index], ...next };
+    state[entity] = rows;
+  });
+  settings.redKilledV58 = Array.from(red);
+  settings.deletedHiveIds = Array.from(red);
+  settings.explicitKilledHiveIds = Array.from(red);
+  state.syncOps = current.slice(-4000);
+}
+
 function hiveRecency(hive: Record<string, unknown>): number {
   const match = /^h_(\d{10,16})$/.exec(String(hive.id || ""));
   return match ? Number(match[1]) : 0;
@@ -383,6 +470,7 @@ async function pushMerged(op: CloudOp, serverNow: number): Promise<CloudResult> 
   let current = await readCloud();
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const times = withServerClock(current.times, op.times || {}, serverNow);
+    if (op.ops && op.ops.length) applyIncomingOps(current.state, op.ops);
     const merged = stripStored(mergeApiary(op.state || {}, current.state, times)) as Record<string, unknown>;
     const body = JSON.stringify({ state: merged, times, savedAt: new Date(serverNow).toISOString() });
     if (body.length > 48_000_000) return { ok: false, configured: true, error: "state_too_large", serverNow };
@@ -476,6 +564,7 @@ async function pushDb(op: CloudOp, serverNow: number, trusted: boolean): Promise
       return { ok: false, configured: true, error: "sync_auth", serverNow };
     }
     const times = withServerClock(current.times, op.times || {}, serverNow);
+    if (op.ops && op.ops.length) applyIncomingOps(current.state, op.ops);
     const merged = stripStored(mergeApiary(op.state || {}, current.state, times)) as Record<string, unknown>;
     const body = JSON.stringify({ state: merged, times, savedAt: new Date(serverNow).toISOString() });
     if (body.length > 48_000_000) return { ok: false, configured: true, error: "state_too_large", serverNow };
@@ -590,6 +679,9 @@ function asOp(input: unknown): CloudOp {
     proof: proofOf(raw.proof),
     ack: raw.ack === true,
     page: typeof raw.page === "number" && Number.isFinite(raw.page) && raw.page >= 0 && raw.page < 10000 ? Math.floor(raw.page) : undefined,
+    ops: Array.isArray(raw.ops)
+      ? (raw.ops as unknown[]).slice(0, 80).filter((item) => item && typeof item === "object").map((item) => item as Record<string, unknown>)
+      : undefined,
   };
 }
 
