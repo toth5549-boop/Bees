@@ -271,18 +271,22 @@ test("sync keeps running while the screen is in use and remembers its badge", ()
   assert.match(settings, /view_trad_kind/);
 });
 
-test("live sync is incremental after the cursor and tabs share one lock", () => {
+test("live sync is incremental after the cursor and one tab holds the lock", () => {
   const engine = readFileSync(new URL("../public/murabbi/sync-engine.js", import.meta.url), "utf8");
   assert.match(engine, /murabbi_sync_cursor_v62/);
   assert.match(engine, /action: "pull", since: cursor/);
-  assert.match(engine, /murabbi-sync-v62/);
+  assert.match(engine, /murabbi-sync-v63/);
   assert.match(engine, /ensureHiveOps/);
-  assert.match(engine, /ifAvailable: true/);
+  assert.doesNotMatch(engine, /ifAvailable: true/);
+  assert.doesNotMatch(engine, /id === deviceId\(\)/);
+  assert.doesNotMatch(engine, /clearCursor\(\)/);
   assert.match(engine, /BroadcastChannel/);
   assert.match(engine, /type: "delete"/);
+  assert.match(engine, /توقف التحقق من التسلسل/);
   const cloud = readFileSync(new URL("../src/lib/murabbi-cloud.ts", import.meta.url), "utf8");
   assert.match(cloud, /function acceptLoggedOps/);
   assert.match(cloud, /function pullChanges/);
+  assert.match(cloud, /confirmedHiveDels/);
   assert.match(cloud, /incremental: true/);
   assert.doesNotMatch(cloud, /grant insert on murabbi_sync\.change_log/i);
 });

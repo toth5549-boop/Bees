@@ -254,16 +254,38 @@ function trustedHiveKills(settings: Record<string, unknown>): string[] {
 }
 
 function loggedHiveDels(state: Record<string, unknown>): Set<string> {
-  const ids = new Set<string>();
-  changeLogOf(state).forEach((op) => {
-    if (op.kind === "del" && op.entity === "hive" && op.red === true && op.entityId) ids.add(String(op.entityId));
+  return new Set(Object.keys(redSeqs(state)));
+}
+
+function readConfirmed(state: Record<string, unknown>): Record<string, number> {
+  const raw = state.confirmedHiveDels;
+  const out: Record<string, number> = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  Object.entries(raw as Record<string, unknown>).forEach(([id, seq]) => {
+    const key = String(id || "");
+    const n = Number(seq) || 0;
+    if (key && n > 0) out[key] = n;
   });
-  return ids;
+  return out;
+}
+
+function redSeqs(state: Record<string, unknown>): Record<string, number> {
+  const map = readConfirmed(state);
+  changeLogOf(state).forEach((op) => {
+    if (op.kind !== "del" || op.entity !== "hive" || op.red !== true || !op.entityId) return;
+    const id = String(op.entityId);
+    const seq = Number(op.seq) || 0;
+    if (seq > (map[id] || 0)) map[id] = seq;
+    else if (!map[id]) map[id] = 1;
+  });
+  return map;
 }
 
 function keepExplicitHiveKills(state: Record<string, unknown>) {
   const settings = (state.settings && typeof state.settings === "object" ? { ...(state.settings as Record<string, unknown>) } : {}) as Record<string, unknown>;
-  const kills = scrubProbeIds(Array.from(loggedHiveDels(state)));
+  const seqs = redSeqs(state);
+  state.confirmedHiveDels = seqs;
+  const kills = scrubProbeIds(Object.keys(seqs));
   settings.explicitKilledHiveIds = kills;
   settings.deletedHiveIds = kills.slice();
   settings.redKilledV58 = kills.slice();
@@ -308,8 +330,7 @@ function applyMembership(state: Record<string, unknown>, manifest?: { hiveIds: s
 }
 
 function catalogOf(state: Record<string, unknown>): { hiveIds: string[]; redIds: string[]; hiveCount: number } {
-  const settings = (state.settings && typeof state.settings === "object" ? state.settings : {}) as Record<string, unknown>;
-  const redIds = scrubProbeIds(trustedHiveKills(settings));
+  const redIds = scrubProbeIds(Object.keys(redSeqs(state)));
   const gone = new Set(redIds);
   const hiveIds: string[] = [];
   const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
@@ -321,16 +342,22 @@ function catalogOf(state: Record<string, unknown>): { hiveIds: string[]; redIds:
 }
 
 export function mergeApiary(local: Record<string, unknown>, remote: Record<string, unknown>, times: Record<string, number>) {
+  const remoteLog = Array.isArray(remote.changeLog) ? remote.changeLog : [];
+  const remoteSeq = Number(remote.changeSeq) || 0;
+  const remoteConfirmed = redSeqs(remote);
   keepExplicitHiveKills(local);
   keepExplicitHiveKills(remote);
   const out: Record<string, unknown> = { ...remote, ...local };
+  out.changeLog = remoteLog;
+  out.changeSeq = remoteSeq;
+  out.confirmedHiveDels = remoteConfirmed;
   LISTS.forEach((name) => {
     if (local[name] || remote[name]) out[name] = mergeList(remote[name], local[name], times);
   });
   const localSettings = (local.settings && typeof local.settings === "object" ? local.settings : {}) as Record<string, unknown>;
   const remoteSettings = (remote.settings && typeof remote.settings === "object" ? remote.settings : {}) as Record<string, unknown>;
   const deletedUserIds = unionIds(remoteSettings.deletedUserIds, localSettings.deletedUserIds);
-  const explicitKilled = scrubProbeIds(unionIds(remoteSettings.explicitKilledHiveIds, localSettings.explicitKilledHiveIds));
+  const explicitKilled = scrubProbeIds(Object.keys(redSeqs(out)));
   const deletedHiveIds = explicitKilled;
   const deletedRecords = scrubProbeRecords(unionIds(remoteSettings.deletedRecords, localSettings.deletedRecords)).filter((key) => !key.startsWith("hives:") || explicitKilled.includes(key.slice(6)));
   harvestDeleted(out, deletedRecords);
@@ -346,6 +373,7 @@ export function mergeApiary(local: Record<string, unknown>, remote: Record<strin
     hiveAmnestyV58: true,
     deletedRecords,
   };
+  out.confirmedHiveDels = redSeqs(out);
   applyTombstones(out, deletedRecords, deletedHiveIds);
   out.users = stabilizeUsers(out.users, out.settings as Record<string, unknown>);
   return out;
@@ -479,8 +507,7 @@ function applyIncomingOps(state: Record<string, unknown>, ops: Record<string, un
     }
     const body = op.body && typeof op.body === "object" ? (op.body as Record<string, unknown>) : {};
     if (entity === "hive") {
-      if (loggedRed.has(entityId) || red.has(entityId)) return;
-      red.delete(entityId);
+      if (loggedRed.has(entityId) || red.has(entityId) || readConfirmed(state)[entityId]) return;
       const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
       let hive = hives.find((item) => item && String(item.id || "") === entityId);
       if (!hive) {
@@ -539,7 +566,7 @@ function acceptLoggedOps(state: Record<string, unknown>, ops: Record<string, unk
   ops.forEach((op) => {
     const id = String(op.id || "");
     if (!id || seen.has(id)) return;
-    if (op.kind !== "del" && String(op.entity || "") === "hive" && loggedHiveDels(state).has(String(op.entityId || ""))) return;
+    if (op.kind !== "del" && String(op.entity || "") === "hive" && (loggedHiveDels(state).has(String(op.entityId || "")) || readConfirmed(state)[String(op.entityId || "")])) return;
     seen.add(id);
     fresh.push(op);
   });
@@ -562,9 +589,18 @@ function acceptLoggedOps(state: Record<string, unknown>, ops: Record<string, unk
       userId: String(op.userId || "").slice(0, 80),
       body,
     });
+    if (op.kind === "del" && String(op.entity || "") === "hive" && op.red === true) {
+      const seqs = readConfirmed(state);
+      const entityId = String(op.entityId || "");
+      if (entityId && seq > (seqs[entityId] || 0)) {
+        seqs[entityId] = seq;
+        state.confirmedHiveDels = seqs;
+      }
+    }
   });
   state.changeLog = log.length > 5000 ? log.slice(log.length - 5000) : log;
   state.changeSeq = seq;
+  keepExplicitHiveKills(state);
   return seq;
 }
 
@@ -579,6 +615,12 @@ function pullChanges(snap: { state: Record<string, unknown> }, since: number, se
     return { ok: true, configured: true, incremental: true, gap: true, head, cursor: since, serverNow, hiveCount: catalog.hiveCount, hiveIds: catalog.hiveIds, redIds: catalog.redIds };
   }
   const batch = log.filter((op) => Number(op.seq) > since).slice(0, 80);
+  if (batch.length) {
+    const first = Number(batch[0]?.seq) || 0;
+    if (first > since + 1) {
+      return { ok: true, configured: true, incremental: true, gap: true, head, cursor: since, serverNow, hiveCount: catalog.hiveCount, hiveIds: catalog.hiveIds, redIds: catalog.redIds };
+    }
+  }
   const cursor = batch.length ? Number(batch[batch.length - 1]?.seq) || since : since;
   return {
     ok: true,
@@ -673,26 +715,41 @@ type StoredSnap = { state: Record<string, unknown>; times: Record<string, number
 
 async function readDb(): Promise<StoredSnap> {
   const sql = await getSql();
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const rows = await sql.query<{ body: string; rev: number | string }>("select body, rev from murabbi_apiary where id = $1", ["main"]);
+    const row = rows[0];
+    if (!row) return { state: {}, times: {}, rev: 0 };
+    try {
+      const parsed = JSON.parse(row.body || "{}") as { state?: Record<string, unknown>; times?: Record<string, number> };
+      let state = parsed.state || {};
+      let times = parsed.times || {};
+      const raw = row.body || "";
+      const rev = Number(row.rev) || 0;
+      if ((raw.includes("data:image/") || raw.includes("data:audio/")) && rev) {
+        const slim = stripStored({ state, times }) as { state?: Record<string, unknown>; times?: Record<string, number> };
+        const nextState = slim.state || {};
+        const nextTimes = slim.times || {};
+        const body = JSON.stringify({ state: nextState, times: nextTimes, savedAt: new Date().toISOString() });
+        if (body.length < raw.length) {
+          const updated = await sql.query<{ rev: number }>(
+            "update murabbi_apiary set body = $1, rev = rev + 1, updated_at = now() where id = $2 and rev = $3 returning rev",
+            [body, "main", rev],
+          );
+          if (!updated.length) continue;
+          return { state: nextState, times: nextTimes, rev: Number(updated[0].rev) || rev + 1 };
+        }
+      }
+      return { state, times, rev };
+    } catch {
+      return { state: {}, times: {}, rev: Number(row.rev) || 0 };
+    }
+  }
   const rows = await sql.query<{ body: string; rev: number | string }>("select body, rev from murabbi_apiary where id = $1", ["main"]);
   const row = rows[0];
   if (!row) return { state: {}, times: {}, rev: 0 };
   try {
     const parsed = JSON.parse(row.body || "{}") as { state?: Record<string, unknown>; times?: Record<string, number> };
-    let state = parsed.state || {};
-    let times = parsed.times || {};
-    const raw = row.body || "";
-    if (raw.includes("data:image/") || raw.includes("data:audio/")) {
-      const slim = stripStored({ state, times }) as { state?: Record<string, unknown>; times?: Record<string, number> };
-      state = slim.state || {};
-      times = slim.times || {};
-      const body = JSON.stringify({ state, times, savedAt: new Date().toISOString() });
-      const rev = Number(row.rev) || 0;
-      if (body.length < raw.length && rev) {
-        await sql.query("update murabbi_apiary set body = $1, rev = rev + 1, updated_at = now() where id = $2 and rev = $3", [body, "main", rev]);
-        return { state, times, rev: rev + 1 };
-      }
-    }
-    return { state, times, rev: Number(row.rev) || 0 };
+    return { state: parsed.state || {}, times: parsed.times || {}, rev: Number(row.rev) || 0 };
   } catch {
     return { state: {}, times: {}, rev: Number(row.rev) || 0 };
   }

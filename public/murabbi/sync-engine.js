@@ -622,6 +622,15 @@
     let deletedRecords = unionStrings(remoteSettings.deletedRecords, localSettings.deletedRecords);
     if (amnesty) deletedRecords = deletedRecords.filter((key) => String(key).indexOf("hives:") !== 0 || deletedHiveIds.indexOf(String(key).slice(6)) >= 0);
     harvestDeleted(out, deletedRecords);
+    const confirmed = {};
+    [local && local.confirmedHiveDels, remote && remote.confirmedHiveDels].forEach((map) => {
+      if (!map) return;
+      Object.keys(map).forEach((id) => {
+        const seq = Number(map[id]) || 0;
+        if (id && seq > (confirmed[id] || 0)) confirmed[id] = seq;
+      });
+    });
+    if (Object.keys(confirmed).length) out.confirmedHiveDels = confirmed;
     out.settings = Object.assign({}, remoteSettings, localSettings, {
       deviceId: localSettings.deviceId || remoteSettings.deviceId || "",
       purgedDemoV1: localSettings.purgedDemoV1 === true || remoteSettings.purgedDemoV1 === true,
@@ -719,6 +728,9 @@
 
   let cloudTimer = 0;
   let cloudBusy = false;
+  let isLeader = false;
+  let electionStarted = false;
+  let syncHalt = "";
   let lastMediaSync = 0;
 
   function inspectionIdle(root) {
@@ -1152,8 +1164,10 @@
     if (typeof root.murabbiNormalizeState === "function") root.murabbiNormalizeState(app.state);
     const save = app.saveState;
     app._cloudWrite = true;
-    try { save.call(app); } catch (error) { noteLag("save"); }
+    let saved = true;
+    try { saved = save.call(app) !== false; } catch (error) { noteLag("save"); saved = false; }
     app._cloudWrite = false;
+    return saved;
   }
 
   function withTimeout(promise, ms) {
@@ -1355,6 +1369,19 @@
     return at;
   }
 
+  function confirmedDelSeq(state, entityId) {
+    const map = state && state.confirmedHiveDels;
+    return map ? Number(map[entityId]) || 0 : 0;
+  }
+
+  function noteConfirmedDel(state, entityId, seq) {
+    if (!state || !entityId) return;
+    if (!state.confirmedHiveDels || typeof state.confirmedHiveDels !== "object") state.confirmedHiveDels = {};
+    const prev = Number(state.confirmedHiveDels[entityId]) || 0;
+    const next = Number(seq) || 0;
+    if (!prev || next >= prev) state.confirmedHiveDels[entityId] = next || prev || 1;
+  }
+
   function applyOneOp(state, op) {
     if (!state || !op) return;
     state.settings = state.settings || {};
@@ -1367,6 +1394,7 @@
       if (older) return;
       if (entity === "hive") {
         if (op.red !== true) return;
+        noteConfirmedDel(state, entityId, op.seq || 0);
         const red = Array.isArray(state.settings.redKilledV58) ? state.settings.redKilledV58.slice() : [];
         if (red.indexOf(entityId) < 0) red.push(entityId);
         state.settings.redKilledV58 = red;
@@ -1389,10 +1417,7 @@
     if (older) return;
     const body = op.body && typeof op.body === "object" ? op.body : {};
     if (entity === "hive") {
-      const red = (state.settings.redKilledV58 || []).map(String).filter((id) => id !== entityId);
-      state.settings.redKilledV58 = red;
-      state.settings.deletedHiveIds = red.slice();
-      state.settings.explicitKilledHiveIds = red.slice();
+      if (confirmedDelSeq(state, entityId) || (state.settings.redKilledV58 || []).map(String).indexOf(entityId) >= 0) return;
       state.hives = state.hives || [];
       let hive = state.hives.find((item) => item && String(item.id) === entityId);
       if (!hive) {
@@ -1871,14 +1896,6 @@
     }
   }
 
-  function clearCursor() {
-    try {
-      if (root.localStorage) root.localStorage.removeItem(CURSOR_KEY);
-    } catch (error) {
-      noteLag("cursor");
-    }
-  }
-
   function noteBaseline(pulled) {
     if (!pulled || !pulled.ok || !root.APP || !root.APP.state) return;
     const gap = apiaryGap(root.APP.state, pulled);
@@ -1932,6 +1949,7 @@
       entityId: op.entityId,
       hiveId: op.hiveId || "",
       red: op.red === true,
+      seq: Number(op.seq) || 0,
       body: op.body || op.payload || {},
     };
   }
@@ -2007,10 +2025,16 @@
     state.settings = state.settings || {};
     const keep = {};
     (serverReds || []).forEach((id) => { if (id) keep[String(id)] = 1; });
+    const confirmed = state.confirmedHiveDels || {};
+    Object.keys(confirmed).forEach((id) => { if (confirmed[id]) keep[String(id)] = 1; });
+    const pending = {};
+    (state.syncOps || []).forEach((op) => {
+      if (op && op.kind === "del" && op.entity === "hive" && op.red === true && op.entityId) pending[String(op.entityId)] = 1;
+    });
     const next = [];
     (state.settings.redKilledV58 || []).forEach((id) => {
       const key = String(id || "");
-      if (key && keep[key]) next.push(key);
+      if (key && (keep[key] || pending[key])) next.push(key);
     });
     state.settings.redKilledV58 = next;
     state.settings.deletedHiveIds = next.slice();
@@ -2041,7 +2065,8 @@
 
   function applyLoggedOps(ops) {
     const app = root.APP;
-    if (!app || !app.state || !ops || !ops.length) return false;
+    if (!app || !app.state) return false;
+    if (!ops || !ops.length) return true;
     let changed = false;
     ops.forEach((raw) => {
       const op = normalizeLogged(raw);
@@ -2051,30 +2076,32 @@
     });
     if (changed) {
       sealHeads(app.state);
-      applyCloudState(app, app.state);
+      const saved = applyCloudState(app, app.state);
       tellTabs({ type: "applied", cursor: readCursor(), hiveCount: hiveCountOf(app.state) });
+      return saved !== false;
     }
-    return changed;
+    return true;
   }
 
-  function applyRemoteReds(redIds) {
+  function applyRemoteReds(redIds, head) {
     const app = root.APP;
-    if (!app || !app.state || !redIds || !redIds.length) return false;
+    if (!app || !app.state) return false;
+    if (!redIds || !redIds.length) return true;
     const have = {};
     ((app.state.settings && app.state.settings.redKilledV58) || []).forEach((id) => { have[String(id)] = 1; });
     let changed = false;
     redIds.forEach((id) => {
       const key = String(id || "");
       if (!key || have[key]) return;
-      applyOneOp(app.state, { id: "red_" + key, at: Date.now(), kind: "del", entity: "hive", entityId: key, red: true });
+      applyOneOp(app.state, { id: "red_" + key, at: Date.now(), kind: "del", entity: "hive", entityId: key, red: true, seq: head || 1 });
       have[key] = 1;
       changed = true;
     });
     if (changed) {
       sealHeads(app.state);
-      applyCloudState(app, app.state);
+      return applyCloudState(app, app.state) !== false;
     }
-    return changed;
+    return true;
   }
 
   async function incrementalCycle() {
@@ -2118,13 +2145,18 @@
     }
     if (typeof pulled.serverNow === "number") root.__murabbiServerNow = Math.max(root.__murabbiServerNow || 0, pulled.serverNow);
     if (pulled.gap) {
-      writeCursor(0);
-      scheduleCloud();
+      syncHalt = "gap";
+      setBadge(false, "توقف التحقق من التسلسل");
       return;
     }
     clearPoisonReds(root.APP.state, pulled.redIds || []);
-    const changed = applyLoggedOps(pulled.ops || []);
-    applyRemoteReds(pulled.redIds || []);
+    const savedOps = applyLoggedOps(pulled.ops || []);
+    const savedReds = applyRemoteReds(pulled.redIds || [], pulled.head);
+    if (savedOps === false || savedReds === false) {
+      setBadge(false, "تعذر حفظ العمليات");
+      scheduleCloud();
+      return;
+    }
     const have = {};
     (root.APP.state.hives || []).forEach((hive) => { if (hive && hive.id) have[String(hive.id)] = 1; });
     const need = (pulled.hiveIds || []).filter((id) => id && !have[String(id)]).slice(0, 80);
@@ -2137,26 +2169,25 @@
       });
       if (got && got.hives && got.hives.length) {
         sealHeads(root.APP.state);
-        applyCloudState(root.APP, root.APP.state);
+        if (applyCloudState(root.APP, root.APP.state) === false) {
+          setBadge(false, "تعذر حفظ العمليات");
+          scheduleCloud();
+          return;
+        }
       }
     }
     const next = typeof pulled.cursor === "number" ? pulled.cursor : cursor;
     writeCursor(next);
     const behind = typeof pulled.head === "number" && next < pulled.head;
     const stillMissing = (pulled.hiveIds || []).some((id) => id && !(root.APP.state.hives || []).some((hive) => hive && String(hive.id) === String(id)));
-    const countDrift = typeof pulled.hiveCount === "number" && pulled.hiveCount !== hiveCountOf(root.APP.state) && !(pulled.ops || []).length && !behind && !stillMissing;
     if (behind || stillMissing || (pushed && pushed.pending > 0)) scheduleCloud();
-    else if (countDrift) {
-      clearCursor();
-      scheduleCloud();
-    }
     setBadge(true, syncLabel(root.APP.state, { hiveIds: null, hiveCount: pulled.hiveCount }));
-    if (changed) showCloudChanges();
+    if ((pulled.ops || []).length) showCloudChanges();
   }
 
   function tellTabs(message) {
     try {
-      if (!tabChannel && root.BroadcastChannel) tabChannel = new root.BroadcastChannel("murabbi-sync-v62");
+      if (!tabChannel && root.BroadcastChannel) tabChannel = new root.BroadcastChannel("murabbi-sync-v63");
       if (tabChannel) tabChannel.postMessage(message);
     } catch (error) {
       noteLag("tabs");
@@ -2185,79 +2216,124 @@
     }
   }
 
+  function tabId() {
+    if (root.__murabbiTabId) return root.__murabbiTabId;
+    let id = "";
+    try { id = (root.sessionStorage && root.sessionStorage.getItem("murabbi_tab_id")) || ""; } catch (error) { id = ""; }
+    if (!id) id = "tab_" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+    try { if (root.sessionStorage) root.sessionStorage.setItem("murabbi_tab_id", id); } catch (error) { noteLag("tabs"); }
+    root.__murabbiTabId = id;
+    return id;
+  }
+
   function leaderLeaseFree() {
     try {
       const raw = (root.localStorage && root.localStorage.getItem("murabbi_sync_leader")) || "";
-      const parts = raw.split(":");
-      const at = Number(parts[0]) || 0;
-      const id = parts[1] || "";
-      if (!at || Date.now() - at > 20000 || id === deviceId()) return true;
-      return false;
+      const split = raw.indexOf(":");
+      const at = Number(split >= 0 ? raw.slice(0, split) : 0) || 0;
+      const id = split >= 0 ? raw.slice(split + 1) : "";
+      if (!at || Date.now() - at > 8000) return true;
+      return id === tabId();
     } catch (error) {
-      return true;
+      return false;
     }
   }
 
   function holdLeaderLease() {
     try {
-      if (root.localStorage) root.localStorage.setItem("murabbi_sync_leader", Date.now() + ":" + deviceId());
+      if (root.localStorage) root.localStorage.setItem("murabbi_sync_leader", Date.now() + ":" + tabId());
+    } catch (error) {
+      noteLag("tabs");
+    }
+  }
+
+  function releaseLeaderLease() {
+    try {
+      const raw = (root.localStorage && root.localStorage.getItem("murabbi_sync_leader")) || "";
+      const split = raw.indexOf(":");
+      if (split >= 0 && raw.slice(split + 1) === tabId() && root.localStorage) root.localStorage.removeItem("murabbi_sync_leader");
     } catch (error) {
       noteLag("tabs");
     }
   }
 
   async function cloudCycle() {
-    if (cloudBusy || !root.murabbiCloud || !root.APP || !root.APP.state) return;
+    if (syncHalt) {
+      setBadge(false, "توقف التحقق من التسلسل");
+      return;
+    }
+    if (!isLeader || cloudBusy || !root.murabbiCloud || !root.APP || !root.APP.state) return;
     if (root.navigator && root.navigator.onLine === false) {
       setBadge(false, "بلا شبكة");
       return;
     }
-    const run = async () => {
-      cloudBusy = true;
-      root.__murabbiSyncLeader = true;
-      try {
-        if (readCursor() == null) writeCursor(0);
-        await incrementalCycle();
-      } finally {
-        root.__murabbiSyncLeader = false;
-        cloudBusy = false;
-      }
-    };
+    cloudBusy = true;
+    try {
+      if (readCursor() == null) writeCursor(0);
+      await incrementalCycle();
+    } finally {
+      cloudBusy = false;
+    }
+  }
+
+  function beginElection() {
+    if (electionStarted) return;
+    electionStarted = true;
+    tabId();
     const locks = root.navigator && root.navigator.locks;
     if (locks && typeof locks.request === "function") {
-      let settled = false;
-      await new Promise((resolve) => {
-        const timer = root.setTimeout(() => {
-          if (settled) return;
-          settled = true;
-          run().then(resolve, resolve);
-        }, 1500);
-        locks.request("murabbi-sync-v62", { ifAvailable: true }, async (lock) => {
-          if (settled) return;
-          settled = true;
-          root.clearTimeout(timer);
-          if (!lock) {
-            setBadge(true, "تبويب آخر يزامن");
-            scheduleCloud();
-            resolve();
-            return;
-          }
-          try { await run(); } finally { resolve(); }
-        }).catch(() => {
-          if (settled) return;
-          settled = true;
-          root.clearTimeout(timer);
-          run().then(resolve, resolve);
-        });
-      });
+      locks.request("murabbi-sync-v63", async () => {
+        isLeader = true;
+        root.__murabbiSyncLeader = true;
+        holdLeaderLease();
+        const beat = root.setInterval(() => holdLeaderLease(), 2000);
+        try {
+          scheduleCloud();
+          await new Promise((resolve) => {
+            if (root.addEventListener) root.addEventListener("pagehide", () => resolve(), { once: true });
+          });
+        } finally {
+          root.clearInterval(beat);
+          isLeader = false;
+          root.__murabbiSyncLeader = false;
+          releaseLeaderLease();
+        }
+      }).catch(() => beginLeaseElection());
+      if (root.setInterval) {
+        root.setInterval(() => {
+          if (isLeader || syncHalt) return;
+          locks.query().then((query) => {
+            const held = query && (query.held || []).some((item) => item && item.name === "murabbi-sync-v63");
+            if (held) setBadge(true, "تبويب آخر يزامن");
+          }).catch(() => {});
+        }, 2000);
+      }
       return;
     }
-    if (!leaderLeaseFree()) {
-      setBadge(true, "تبويب آخر يزامن");
-      return;
-    }
-    holdLeaderLease();
-    await run();
+    beginLeaseElection();
+  }
+
+  function beginLeaseElection() {
+    if (root.__murabbiLeaseElection) return;
+    root.__murabbiLeaseElection = true;
+    const tick = () => {
+      if (syncHalt) return;
+      if (!leaderLeaseFree()) {
+        isLeader = false;
+        root.__murabbiSyncLeader = false;
+        setBadge(true, "تبويب آخر يزامن");
+        return;
+      }
+      holdLeaderLease();
+      const raw = (root.localStorage && root.localStorage.getItem("murabbi_sync_leader")) || "";
+      if (raw.slice(raw.indexOf(":") + 1) !== tabId()) return;
+      isLeader = true;
+      root.__murabbiSyncLeader = true;
+      scheduleCloud();
+    };
+    tick();
+    if (root.setInterval) root.setInterval(tick, 1500);
+    if (root.addEventListener) root.addEventListener("pagehide", () => { isLeader = false; root.__murabbiSyncLeader = false; releaseLeaderLease(); });
   }
 
   function scheduleCloud() {
@@ -2566,7 +2642,7 @@
         sealHeads(this.state);
         if (root.BroadcastChannel && !root.__murabbiTabChannel) {
           try {
-            root.__murabbiTabChannel = new root.BroadcastChannel("murabbi-sync-v62");
+            root.__murabbiTabChannel = new root.BroadcastChannel("murabbi-sync-v63");
             root.__murabbiTabChannel.onmessage = () => {
               if (!root.__murabbiSyncLeader) absorbSharedState();
             };
@@ -2579,7 +2655,7 @@
             absorbSharedState();
           });
         }
-        Promise.resolve().then(() => recoverMirror()).then(() => scheduleCloud()).catch(() => noteLag("recover"));
+        Promise.resolve().then(() => recoverMirror()).then(() => beginElection()).catch(() => noteLag("recover"));
         if (root.setInterval) root.setInterval(() => scheduleCloud(), 8000);
         if (root.addEventListener) root.addEventListener("online", () => scheduleCloud());
         if (root.document && !root.__murabbiVisSync) {
