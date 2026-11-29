@@ -2238,6 +2238,7 @@
     (pulled.hiveIds || []).forEach((id) => { if (id) live[String(id)] = 1; });
     (pulled.redIds || []).forEach((id) => { if (id) dead[String(id)] = 1; });
     const held = readQuarantine();
+    Object.keys(held).forEach((id) => { if (live[id]) delete held[id]; });
     (app.state.hives || []).forEach((hive) => {
       const id = hive && hive.id ? String(hive.id) : "";
       if (!id || live[id] || dead[id]) return;
@@ -2246,29 +2247,38 @@
     try { root.localStorage.setItem(quarantineKey(), JSON.stringify(held)); } catch (error) { noteLag("quarantine"); }
   }
 
+  function serverHasCatalog(pulled) {
+    if (!pulled) return false;
+    if ((pulled.hiveIds || []).length || (pulled.redIds || []).length) return true;
+    return Number(pulled.head) > 0;
+  }
+
+  async function fetchMissingHives(pulled) {
+    const app = root.APP;
+    if (!app || !app.state) return false;
+    const have = {};
+    (app.state.hives || []).forEach((hive) => { if (hive && hive.id) have[String(hive.id)] = 1; });
+    const need = (pulled.hiveIds || []).filter((id) => id && !have[String(id)]).slice(0, 80);
+    if (!need.length) return true;
+    let got = null;
+    try { got = await withTimeout(cloudCall({ action: "pull", want: need }), 20000); } catch (error) { got = null; }
+    ((got && got.hives) || []).forEach((hive) => {
+      if (!hive || !hive.id) return;
+      applyOneOp(app.state, { id: "body_" + hive.id, at: Date.now(), kind: "put", entity: "hive", entityId: String(hive.id), body: hive });
+    });
+    if (got && got.hives && got.hives.length) {
+      sealHeads(app.state);
+      return applyCloudState(app, app.state) !== false;
+    }
+    return true;
+  }
+
   async function incrementalCycle() {
     if (!root.murabbiCloud || !root.APP || !root.APP.state) return;
     absorbSharedState();
     setBadge(true, "أحدّث العمليات…");
     let cursor = readCursor();
     if (cursor == null) cursor = 0;
-    try { await ensureHiveOps(); } catch (error) { noteLag("journal"); }
-    let pushed = null;
-    try {
-      pushed = await flushJournalOps();
-    } catch (error) {
-      pushed = { ok: false };
-    }
-    if (pushed && pushed.error === "sync_auth") {
-      setBadge(false, "اضغط للمزامنة");
-      offerSyncPassword(false);
-      return;
-    }
-    if (pushed && pushed.ok === false) {
-      setBadge(false, "أعيد الرفع…");
-      scheduleCloud();
-      return;
-    }
     let pulled = null;
     try {
       pulled = await withTimeout(cloudCall({ action: "pull", since: cursor }), 20000);
@@ -2286,7 +2296,7 @@
       return;
     }
     if (typeof pulled.serverNow === "number") root.__murabbiServerNow = Math.max(root.__murabbiServerNow || 0, pulled.serverNow);
-    if (pulled.gap) {
+    if (serverHasCatalog(pulled)) {
       const savedReds = applyRemoteReds(pulled.redIds || [], pulled.head);
       if (savedReds === false) {
         setBadge(false, "تعذر حفظ العمليات");
@@ -2294,42 +2304,57 @@
         return;
       }
       noteQuarantine(pulled);
-      setBadge(false, "فجوة في التسلسل");
+    }
+    try { await ensureHiveOps(); } catch (error) { noteLag("journal"); }
+    let pushed = null;
+    try {
+      pushed = await flushJournalOps();
+    } catch (error) {
+      pushed = { ok: false };
+    }
+    if (pushed && pushed.error === "sync_auth") {
+      setBadge(false, "اضغط للمزامنة");
+      offerSyncPassword(false);
       return;
     }
-    clearPoisonReds(root.APP.state, pulled.redIds || []);
-    const savedOps = applyLoggedOps(pulled.ops || []);
+    if (pushed && pushed.ok === false) {
+      setBadge(false, "أعيد الرفع…");
+      scheduleCloud();
+      return;
+    }
+    try {
+      pulled = await withTimeout(cloudCall({ action: "pull", since: cursor }), 20000);
+    } catch (error) {
+      pulled = null;
+    }
+    if (!pulled || !pulled.ok) {
+      setBadge(false, "تعذر السحابة");
+      scheduleCloud();
+      return;
+    }
     const savedReds = applyRemoteReds(pulled.redIds || [], pulled.head);
-    if (savedOps === false || savedReds === false) {
+    const savedOps = pulled.gap ? true : applyLoggedOps(pulled.ops || []);
+    const savedBodies = await fetchMissingHives(pulled);
+    if (savedReds === false || savedOps === false || savedBodies === false) {
       setBadge(false, "تعذر حفظ العمليات");
       scheduleCloud();
       return;
     }
-    const have = {};
-    (root.APP.state.hives || []).forEach((hive) => { if (hive && hive.id) have[String(hive.id)] = 1; });
-    const need = (pulled.hiveIds || []).filter((id) => id && !have[String(id)]).slice(0, 80);
-    if (need.length) {
-      let got = null;
-      try { got = await withTimeout(cloudCall({ action: "pull", want: need }), 20000); } catch (error) { got = null; }
-      ((got && got.hives) || []).forEach((hive) => {
-        if (!hive || !hive.id) return;
-        applyOneOp(root.APP.state, { id: "body_" + hive.id, at: Date.now(), kind: "put", entity: "hive", entityId: String(hive.id), body: hive });
-      });
-      if (got && got.hives && got.hives.length) {
-        sealHeads(root.APP.state);
-        if (applyCloudState(root.APP, root.APP.state) === false) {
-          setBadge(false, "تعذر حفظ العمليات");
-          scheduleCloud();
-          return;
-        }
-      }
+    noteQuarantine(pulled);
+    const held = Object.keys(readQuarantine()).length;
+    if (pulled.gap) {
+      setBadge(false, held ? "فجوة في التسلسل · " + held + " محلية لم تُرفع" : "فجوة في التسلسل");
+      return;
     }
+    clearPoisonReds(root.APP.state, pulled.redIds || []);
+    clearPoisonReds(root.APP.state, pulled.redIds || []);
     const next = typeof pulled.cursor === "number" ? pulled.cursor : cursor;
     writeCursor(next);
     const behind = typeof pulled.head === "number" && next < pulled.head;
     const stillMissing = (pulled.hiveIds || []).some((id) => id && !(root.APP.state.hives || []).some((hive) => hive && String(hive.id) === String(id)));
     if (behind || stillMissing || (pushed && pushed.pending > 0)) scheduleCloud();
-    setBadge(true, syncLabel(root.APP.state, { hiveIds: null, hiveCount: pulled.hiveCount }));
+    const label = syncLabel(root.APP.state, { hiveIds: null, hiveCount: pulled.hiveCount });
+    setBadge(true, held ? label + " · " + held + " محلية لم تُرفع" : label);
     if ((pulled.ops || []).length) showCloudChanges();
   }
 
@@ -2509,9 +2534,11 @@
   }
   root.MurabbiSync = Object.assign(api, { journal, recoverMirror, noteLag, storageMode, pushPending, mergeApiary, photoNeedsUpload, photoNeedsDownload, lag, heads, stabilizeUsers, hiveFloodPlan, opSendable });
   root.murabbiAuth = {
-    login: function (loginName, password) {
+    login: function (loginName, password, profile) {
       freezeLegacy();
-      return cloudCall({ action: "login", loginName: loginName, password: password }).then((result) => {
+      const payload = { action: "login", loginName: loginName, password: password };
+      if (profile && profile.id) payload.profile = profile;
+      return cloudCall(payload).then((result) => {
         if (!result || !result.ok || !result.actor || !result.actor.id) return result;
         try { root.localStorage.setItem("murabbi_active_actor", result.actor.id); } catch (error) { noteLag("actor"); }
         writeTokens(result.actor.id, result);
@@ -2707,6 +2734,15 @@
     if (!app || typeof app.saveState !== "function" || app.__murabbiSyncInstalled) return;
     app.__murabbiSyncInstalled = true;
     freezeLegacy();
+    if (typeof app.getAccessibleHives === "function" && !app.__murabbiAccessWrapped) {
+      app.__murabbiAccessWrapped = true;
+      const previousAccess = app.getAccessibleHives;
+      app.getAccessibleHives = function () {
+        const hives = previousAccess.apply(this, arguments) || [];
+        const held = readQuarantine();
+        return hives.filter((hive) => hive && !held[String(hive.id)]);
+      };
+    }
     if (typeof app.logout === "function" && !app.__murabbiLogoutWrapped) {
       app.__murabbiLogoutWrapped = true;
       const previousLogout = app.logout;

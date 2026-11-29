@@ -1003,15 +1003,36 @@ function asIncoming(raw: Record<string, unknown>): IncomingOp {
 }
 
 async function loginAccount(op: CloudOp, serverNow: number): Promise<CloudResult> {
-  const { findUser, verifyPassword, passwordIsArgon2, hashPassword, actorFromUser, issueTokens } = await syncCore();
+  const { findUser, verifyPassword, passwordIsArgon2, hashPassword, actorFromUser, issueTokens, claimEmptyRealm } = await syncCore();
   if (!op.loginName || !op.password) return { ok: false, configured: true, error: "sync_auth", serverNow };
   return withDbTransaction(async (sql) => {
     const current = await loadMain(sql, true);
     const user = findUser(current.state, op.loginName || "", "login");
-    if (!user || user.disabled === true) return { ok: false, configured: true, error: "sync_auth", serverNow };
     const settings = (current.state.settings && typeof current.state.settings === "object" ? current.state.settings : {}) as Record<string, unknown>;
     const deleted = Array.isArray(settings.deletedUserIds) ? settings.deletedUserIds.map(String) : [];
-    if (deleted.includes(String(user.id || ""))) return { ok: false, configured: true, error: "sync_auth", serverNow };
+    if (user && (user.disabled === true || deleted.includes(String(user.id || "")))) return { ok: false, configured: true, error: "sync_auth", serverNow };
+    if (!user) {
+      const users = Array.isArray(current.state.users) ? current.state.users : [];
+      const profile = op.profile || {};
+      const id = String(profile.id || "").slice(0, 80);
+      if (users.length || !id) return { ok: false, configured: true, error: "sync_auth", serverNow };
+      const hashed = await hashPassword(op.password || "");
+      const claimed = claimEmptyRealm(current.state, {
+        id,
+        loginName: op.loginName || "",
+        name: String(profile.name || op.loginName || "").slice(0, 80),
+        role: String(profile.role || "admin"),
+        scopeType: String(profile.scopeType || "all"),
+        scopeValues: Array.isArray(profile.scopeValues) ? profile.scopeValues.map((item) => String(item)) : [],
+      }, hashed);
+      if (!claimed.ok) return { ok: false, configured: true, error: "sync_auth", serverNow };
+      const created = findUser(claimed.state, op.loginName || "", "login");
+      if (!created) return { ok: false, configured: true, error: "sync_auth", serverNow };
+      const rev = await saveMain(sql, claimed.state, current.rev, serverNow);
+      const actor = actorFromUser(created);
+      const tokens = issueTokens(actor, serverNow);
+      return { ok: true, configured: true, serverNow, rev, access: tokens.access, refresh: tokens.refresh, accessExp: tokens.accessExp, refreshExp: tokens.refreshExp, actor: publicActor(actor) };
+    }
     const stored = String(user.passwordHash || "");
     const matches = await verifyPassword(op.password || "", stored);
     if (!matches) return { ok: false, configured: true, error: "sync_auth", serverNow };

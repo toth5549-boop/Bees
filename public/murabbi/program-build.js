@@ -1964,15 +1964,33 @@
     const name = (document.getElementById("loginUser") || {}).value || "";
     const password = (document.getElementById("loginPass") || {}).value || "";
     const auth = window.murabbiAuth;
-    if (!auth) {
+    if (!auth || typeof auth.login !== "function") {
       this.toast("تعذر التحقق من الحساب");
       return;
     }
-    auth.login(name, password).then((result) => {
+    const needle = name.trim().toLowerCase();
+    const local = (this.state.users || []).find((item) => item && String(item.loginName || "").trim().toLowerCase() === needle);
+    let profile = null;
+    if (local && local.passwordHash && local.passwordHash !== "server-held") {
+      if (passHash(password) !== local.passwordHash) {
+        profile = null;
+      } else {
+        profile = {
+          id: local.id,
+          name: local.name || "",
+          role: local.role || "admin",
+          loginName: local.loginName || name.trim(),
+          scopeType: local.scopeType || "all",
+          scopeValues: Array.isArray(local.scopeValues) ? local.scopeValues : [],
+        };
+      }
+    }
+    auth.login(name.trim(), password, profile).then((result) => {
       if (!result || !result.ok || !result.actor) {
         this.toast("اسم المستخدم أو كلمة المرور غير صحيحة");
         return;
       }
+      if (local && result.actor.id === local.id) local.passwordHash = local.passwordHash && local.passwordHash !== "server-held" && passHash(password) === local.passwordHash ? local.passwordHash : "server-held";
       sessionStorage.setItem("murabbi_session", result.actor.id);
       this.state.currentUserId = result.actor.id;
       const user = (this.state.users || []).find((item) => item.id === result.actor.id);

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import {
   actorFromUser,
+  claimEmptyRealm,
   commitOps,
   confirmedOpsBytes,
   hashPassword,
@@ -204,4 +205,28 @@ test("two writers commit distinct sequences without losing either op", async () 
   assert.equal(parsed.state.changeSeq, 2);
   assert.equal(new Set(seqs).size, 2);
   await pg.close();
+});
+
+test("empty realm accepts the device password once, then the same password logs in again", async () => {
+  const password = "1234";
+  const claimed = claimEmptyRealm({ hives: [{ id: "h1" }] }, { id: "u_admin", loginName: "admin", name: "أبو هلا", role: "admin" }, await hashPassword(password));
+  assert.equal(claimed.ok, true);
+  if (!claimed.ok) return;
+  const user = (claimed.state.users as { passwordHash: string; credentialEpoch: number }[])[0];
+  assert.equal(await verifyPassword(password, user.passwordHash), true);
+  assert.equal(await verifyPassword("wrong", user.passwordHash), false);
+  const again = claimEmptyRealm(claimed.state, { id: "u_w1", loginName: "ibrahim", name: "إبراهيم", role: "worker" }, await hashPassword("1234"));
+  assert.equal(again.ok, false);
+});
+
+test("inspection is stored on the hive and a later delete keeps the tomb", () => {
+  const committed = commitOps(emptyState(), [
+    hiveOp("h1"),
+    { id: "op-i1", actorId: admin.id, deviceId: "dev_a", kind: "put", entity: "inspection", entityId: "i1", hiveId: "h1", body: { id: "i1", notes: "نحل" } },
+  ], admin, Date.now());
+  const hive = (committed.state.hives as { id: string; inspections: { notes: string }[] }[])[0];
+  assert.equal(hive.inspections[0].notes, "نحل");
+  const removed = commitOps(committed.state, [hiveOp("h1", { id: "op-del", kind: "del" })], admin, Date.now());
+  assert.equal((removed.state.hives as unknown[]).length, 0);
+  assert.equal((removed.state.confirmedHiveDels as Record<string, { scoped: boolean }>).h1.scoped, true);
 });

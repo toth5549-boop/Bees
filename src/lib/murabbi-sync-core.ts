@@ -266,8 +266,33 @@ function hiveById(state: Record<string, unknown>, id: string): Record<string, un
 }
 
 function listName(entity: string): string {
-  if (entity === "user") return "users";
-  return entity;
+  const names: Record<string, string> = {
+    user: "users",
+    task: "tasks",
+    message: "messages",
+    expense: "expenses",
+    payment: "payments",
+    queen: "queens",
+    harvest: "harvests",
+    extraction: "extractions",
+    inventoryMove: "inventoryMoves",
+    sale: "sales",
+    relocationEvent: "relocationEvents",
+    notice: "notices",
+    careLog: "careLogs",
+    season: "seasons",
+    partner: "partners",
+    messageTemplate: "messageTemplates",
+    taskTemplate: "taskTemplates",
+  };
+  return names[entity] || entity;
+}
+
+function nestBucket(entity: string): "inspections" | "photos" | "transfers" | "" {
+  if (entity === "inspection") return "inspections";
+  if (entity === "photo") return "photos";
+  if (entity === "transfer") return "transfers";
+  return "";
 }
 
 function stripSecretFields(body: Record<string, unknown>, actor: Actor, entity: string): Record<string, unknown> {
@@ -379,6 +404,62 @@ function applyRestore(state: Record<string, unknown>, op: IncomingOp): Record<st
   return body;
 }
 
+function applyNested(state: Record<string, unknown>, op: IncomingOp, actor: Actor): Record<string, unknown> | null {
+  const bucket = nestBucket(op.entity);
+  if (!bucket) return null;
+  const hiveId = parentHiveId(op);
+  if (!hiveId) return { skipped: true };
+  if (readTombs(state)[hiveId]) return { superseded: true };
+  const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
+  let hive = hives.find((item) => item && String(item.id || "") === hiveId);
+  if (!hive) {
+    if (!inScope(actor, { id: hiveId })) return { skipped: true };
+    hive = { id: hiveId, inspections: [], photos: [], transfers: [] };
+    hives.push(hive);
+    state.hives = hives;
+  }
+  const rows = Array.isArray(hive[bucket]) ? (hive[bucket] as Record<string, unknown>[]) : [];
+  const body = stripSecretFields(op.body || {}, actor, op.entity);
+  if (op.kind === "del") {
+    hive[bucket] = rows.filter((item) => !item || String(item.id || "") !== op.entityId);
+    return {};
+  }
+  const index = rows.findIndex((item) => item && String(item.id || "") === op.entityId);
+  if (index < 0) rows.push({ ...body, id: op.entityId });
+  else rows[index] = { ...rows[index], ...body, id: op.entityId };
+  hive[bucket] = rows;
+  return body;
+}
+
+export function claimEmptyRealm(
+  state: Record<string, unknown>,
+  profile: { id: string; loginName: string; name: string; role: string; scopeType?: string; scopeValues?: string[] },
+  passwordHash: string,
+): { ok: true; state: Record<string, unknown> } | { ok: false; error: "not_empty" | "bad_profile" } {
+  const users = Array.isArray(state.users) ? state.users : [];
+  if (users.length) return { ok: false, error: "not_empty" };
+  if (!profile.id || !profile.loginName || !passwordHash) return { ok: false, error: "bad_profile" };
+  const role = profile.role === "worker" || profile.role === "regional" ? profile.role : "admin";
+  const next: Record<string, unknown> = { ...state };
+  next.users = [
+    {
+      id: profile.id,
+      loginName: profile.loginName,
+      name: profile.name || profile.loginName,
+      role,
+      scopeType: profile.scopeType || "all",
+      scopeValues: Array.isArray(profile.scopeValues) ? profile.scopeValues.map((item) => String(item)).slice(0, 40) : [],
+      passwordHash,
+      credentialEpoch: 1,
+    },
+  ];
+  next.changeLog = Array.isArray(next.changeLog) ? next.changeLog : [];
+  next.changeSeq = Number(next.changeSeq) || 0;
+  next.confirmedOps = asRecord(next.confirmedOps);
+  next.confirmedHiveDels = asRecord(next.confirmedHiveDels);
+  return { ok: true, state: next };
+}
+
 function applyList(state: Record<string, unknown>, op: IncomingOp, actor: Actor): Record<string, unknown> {
   const name = listName(op.entity);
   const rows = Array.isArray(state[name]) ? (state[name] as Record<string, unknown>[]) : [];
@@ -432,10 +513,14 @@ export function commitOps(state: Record<string, unknown>, ops: IncomingOp[], act
       const applied = applyHivePut(next, op);
       superseded = applied.superseded;
       storedBody = applied.body;
-    } else if ((op.entity === "inspection" || op.entity === "photo" || op.entity === "transfer") && readTombs(next)[parentHiveId(op)] && op.kind === "put") {
-      superseded = true;
-      storedBody = { superseded: true };
-    } else storedBody = applyList(next, op, actor);
+    } else {
+      const nested = applyNested(next, op, actor);
+      if (nested && nested.superseded === true) {
+        superseded = true;
+        storedBody = { superseded: true };
+      } else if (nested) storedBody = nested;
+      else storedBody = applyList(next, op, actor);
+    }
     confirmed[op.id] = { actorId: op.actorId, deviceId: op.deviceId, seq, confirmedAt: now, opType: op.kind };
     log.push({
       seq,
