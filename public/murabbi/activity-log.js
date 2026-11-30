@@ -89,16 +89,15 @@
 
   function locate(kind, id, hiveId) {
     const state = APP.state;
-    if (kind === "inspection" || kind === "photo" || kind === "transfer") {
+    if (kind === "inspection") {
       const hives = hiveId ? (state.hives || []).filter((hive) => hive.id === hiveId) : state.hives || [];
-      const bucket = kind === "inspection" ? "inspections" : kind === "photo" ? "photos" : "transfers";
       for (const hive of hives) {
-        const record = (hive[bucket] || []).find((item) => item.id === id || (kind === "photo" && item.mediaId === id));
+        const record = (hive.inspections || []).find((item) => item.id === id);
         if (record) return { record, hive };
       }
       return {};
     }
-    const list = kind === "expense" ? state.expenses : kind === "payment" ? state.payments : kind === "message" ? state.messages : kind === "notice" ? state.notices : state.tasks;
+    const list = kind === "expense" ? state.expenses : kind === "payment" ? state.payments : kind === "message" ? state.messages : state.tasks;
     return { record: (list || []).find((item) => item.id === id) };
   }
 
@@ -331,18 +330,12 @@
           if (next[key] != null && next[key] !== "") found.hive[key] = next[key];
         });
       }
-    } else if (kind === "photo" && found.hive) {
-      found.hive.photos = (found.hive.photos || []).filter((item) => item.id !== id && item.mediaId !== id);
-    } else if (kind === "transfer" && found.hive) {
-      found.hive.transfers = (found.hive.transfers || []).filter((item) => item.id !== id);
     } else if (kind === "expense") {
       this.state.expenses = this.state.expenses.filter((item) => item.id !== id);
     } else if (kind === "payment") {
       this.state.payments = this.state.payments.filter((item) => item.id !== id);
     } else if (kind === "message") {
       this.state.messages = this.state.messages.filter((item) => item.id !== id);
-    } else if (kind === "notice") {
-      this.state.notices = (this.state.notices || []).filter((item) => item.id !== id);
     } else {
       this.state.tasks = (this.state.tasks || []).filter((item) => item.id !== id);
       this.state.notices = (this.state.notices || []).filter((item) => item.taskId !== id);
