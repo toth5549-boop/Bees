@@ -1,6 +1,6 @@
 /* مرجع التشغيل الوحيد للواجهة الحالية. لا يحمّل صفحة V3 القديمة. */
 (function () {
-  const VERSION = "20261122-sync";
+  const VERSION = "20261130-root-sync";
   const FILES = [
     "/murabbi/engine.js",
     "/murabbi/domain-core.js",

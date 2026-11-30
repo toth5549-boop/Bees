@@ -191,6 +191,18 @@ test("a hive deleted on one phone stays deleted on the other", () => {
   assert.equal(merged.settings.deletedRecords.includes("hives:h9"), true);
 });
 
+test("root sync preserves nested data and fixes plural entity names", () => {
+  const engine = readFileSync(new URL("../public/murabbi/sync-engine.js", import.meta.url), "utf8");
+  assert.match(engine, /const ENTITY_PLURAL/);
+  assert.match(engine, /task: "tasks"/);
+  assert.match(engine, /function slimPhoneCopy/);
+  assert.doesNotMatch(engine, /hive\.inspections = \(hive\.inspections/);
+  const core = readFileSync(new URL("../src/lib/murabbi-sync-core.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(core, /delete next\.inspections;/);
+  assert.match(core, /gap: false/);
+  assert.match(core, /op\.kind === "put" \|\| op\.kind === "del"/);
+});
+
 test("root delete journal accepts any deleted hive tombstone field", () => {
   const engine = readFileSync(new URL("../public/murabbi/sync-engine.js", import.meta.url), "utf8");
   assert.match(engine, /\[\]\.concat\(settings\.redKilledV58|\[\]\.concat\(state\.settings\.redKilledV58/);
@@ -382,8 +394,8 @@ test("phone keeps the new note, the light, and drops hives the server no longer 
   };
   sync.slimPhoneCopy(state, { "inspection:new": 1 });
   const h1 = state.hives.find((hive) => hive.id === "h1");
-  assert.deepEqual(h1.inspections.map((item) => item.id), ["new"]);
-  assert.equal(h1.photos.length, 0);
+  assert.deepEqual(h1.inspections.map((item) => item.id), ["new", "old"]);
+  assert.equal(h1.photos.length, 1);
   assert.equal(h1.evaluation.strength, "weak");
   sync.alignHivesToServer(state, ["h1"], [], { "hive:fresh": 1 });
   assert.deepEqual(state.hives.map((hive) => hive.id), ["h1", "fresh"]);

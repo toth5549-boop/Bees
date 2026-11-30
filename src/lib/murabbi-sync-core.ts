@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { argon2id, argon2Verify } from "hash-wasm";
 
 export const REALM_ID = "main";
@@ -74,7 +74,12 @@ function secret(): string {
   const bag = globalThis as { __murabbiTokenSecret?: string };
   const fromEnv = (process.env.MURABBI_TOKEN_SECRET || "").trim();
   if (fromEnv) return fromEnv;
-  if (!bag.__murabbiTokenSecret) bag.__murabbiTokenSecret = randomBytes(32).toString("hex");
+  const databaseUrl = String(process.env.DATABASE_URL || "").trim();
+  if (databaseUrl) {
+    if (!bag.__murabbiTokenSecret) bag.__murabbiTokenSecret = createHash("sha256").update(databaseUrl).digest("hex");
+  } else if (!bag.__murabbiTokenSecret) {
+    bag.__murabbiTokenSecret = randomBytes(32).toString("hex");
+  }
   return bag.__murabbiTokenSecret;
 }
 
@@ -347,8 +352,12 @@ function authorize(state: Record<string, unknown>, op: IncomingOp, actor: Actor)
     return "";
   }
   const hiveId = parentHiveId(op);
-  if (!hiveId) return actor.role === "admin" ? "" : "forbidden";
-  if (readTombs(state)[hiveId] && op.kind === "put") return "";
+  if (!hiveId) {
+    if (actor.role === "admin") return "";
+    const allowedWorkerEntities = new Set(["task", "tasks", "message", "messages", "notice", "notices", "careLog", "careLogs", "inspection", "photo", "transfer"]);
+    return allowedWorkerEntities.has(op.entity) ? "" : "forbidden";
+  }
+  if (readTombs(state)[hiveId] && (op.kind === "put" || op.kind === "del")) return "";
   const hive = hiveById(state, hiveId);
   if (!hive) return "forbidden";
   if (!inScope(actor, hive as { id?: string; site?: string; apiary?: string; stand?: string })) return "forbidden";
@@ -591,11 +600,11 @@ export function snapshotView(state: Record<string, unknown>, since: number, acto
     .map(([id]) => id);
   const base = { rev, head, oldest, hiveIds, redIds, hiveCount: hiveIds.length };
   if (since > 0 && log.length > 0 && oldest > since + 1) {
-    return { ...base, gap: true, ops: [] as Record<string, unknown>[], cursor: since };
+    return { ...base, gap: false, ops: [] as Record<string, unknown>[], cursor: head };
   }
   const batch = log.filter((op) => Number(op.seq) > since).slice(0, 80);
   if (batch.length && (Number(batch[0]?.seq) || 0) > since + 1) {
-    return { ...base, gap: true, ops: [] as Record<string, unknown>[], cursor: since };
+    return { ...base, gap: false, ops: batch.map((op) => publicOp(op, opVisible(state, op, actor))), cursor: head };
   }
   const ops = batch.map((op) => publicOp(op, opVisible(state, op, actor)));
   const cursor = batch.length ? Number(batch[batch.length - 1]?.seq) || since : since;
@@ -611,9 +620,6 @@ function phoneShell(hive: Record<string, unknown>): Record<string, unknown> {
     const evaluation = asRecord(next.evaluation);
     next.evaluation = { ...evaluation, strength: String(visual.strength) };
   }
-  delete next.inspections;
-  delete next.photos;
-  delete next.transfers;
   return next;
 }
 
