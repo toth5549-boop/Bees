@@ -191,6 +191,13 @@ test("a hive deleted on one phone stays deleted on the other", () => {
   assert.equal(merged.settings.deletedRecords.includes("hives:h9"), true);
 });
 
+test("root delete journal accepts any deleted hive tombstone field", () => {
+  const engine = readFileSync(new URL("../public/murabbi/sync-engine.js", import.meta.url), "utf8");
+  assert.match(engine, /\[\]\.concat\(settings\.redKilledV58|\[\]\.concat\(state\.settings\.redKilledV58/);
+  assert.match(engine, /settings\.deletedHiveIds/);
+  assert.match(engine, /settings\.explicitKilledHiveIds/);
+});
+
 test("UI hive deletion sets the red sync fields required to emit a delete operation", () => {
   const ui = readFileSync(new URL("../public/murabbi/program-build.js", import.meta.url), "utf8");
   assert.match(ui, /redKilledV58/);

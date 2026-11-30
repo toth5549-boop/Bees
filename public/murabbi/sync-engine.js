@@ -386,7 +386,10 @@
     }
     const settings = (state && state.settings) || {};
     const red = {};
-    (settings.redKilledV58 || []).forEach((id) => { red[String(id)] = 1; });
+    [].concat(settings.redKilledV58 || [], settings.deletedHiveIds || [], settings.explicitKilledHiveIds || []).forEach((id) => {
+      const key = String(id || "");
+      if (key) red[key] = 1;
+    });
     const records = {};
     (settings.deletedRecords || []).forEach((id) => { records[String(id)] = 1; });
     Array.from(heads.keys()).forEach((key) => {
@@ -1524,7 +1527,7 @@
     ops.forEach((op) => { if (op && op.key) known[op.key] = 1; });
     const alive = {};
     (state.hives || []).forEach((hive) => { if (hive && hive.id) alive[String(hive.id)] = 1; });
-    (state.settings.redKilledV58 || []).forEach((id) => {
+    [].concat(state.settings.redKilledV58 || [], state.settings.deletedHiveIds || [], state.settings.explicitKilledHiveIds || []).forEach((id) => {
       const keyId = String(id || "");
       if (!keyId || alive[keyId]) return;
       const key = "del:hive:" + keyId;
