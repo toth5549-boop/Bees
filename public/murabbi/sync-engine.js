@@ -719,7 +719,7 @@
     return stripMedia(state || {});
   }
 
-  function syncNow() {
+  function syncClock() {
     const server = root.__murabbiServerNow || 0;
     const local = Date.now();
     if (server && local + 1500 < server) return server + 1;
@@ -728,7 +728,7 @@
 
   function touchChanged(ops) {
     const times = readTimes();
-    const now = syncNow();
+    const now = syncClock();
     ops.forEach((op) => {
       times[recordKey(op.payload, 0)] = now;
     });
@@ -1563,7 +1563,7 @@
         return;
       }
       if (pulled && pulled.configured === false) {
-        setBadge(false, "تعذر ربط الأجهزة");
+        setBadge(false, "قاعدة مشتركة غير مضبوطة");
         return;
       }
       if (!pulled || !pulled.ok) pullFailed = true;
@@ -2607,6 +2607,18 @@
     cloudTimer = root.setTimeout(() => { cloudTimer = 0; cloudCycle(); }, 1500);
   }
 
+  async function reconcileNow() {
+    const app = root.APP;
+    if (!app || !app.state) return { ok: false, reason: "no_state" };
+    if (!activeActor()) {
+      if (typeof app.showLoginGate === "function") app.showLoginGate();
+      return { ok: false, reason: "sync_auth" };
+    }
+    try { await journal(app.state); } catch (error) { noteLag("journal"); }
+    scheduleCloud();
+    return { ok: true, reason: "scheduled" };
+  }
+
   function pushPending() {
     scheduleCloud();
     return Promise.resolve({ sent: 0, reason: "scheduled" });
@@ -2621,7 +2633,7 @@
       return result || state;
     };
   }
-  root.MurabbiSync = Object.assign(api, { journal, recoverMirror, noteLag, storageMode, pushPending, mergeApiary, photoNeedsUpload, photoNeedsDownload, lag, heads, stabilizeUsers, hiveFloodPlan, opSendable, slimPhoneCopy, alignHivesToServer, projectHiveLight });
+  root.MurabbiSync = Object.assign(api, { journal, recoverMirror, syncNow: reconcileNow, storageMode, pushPending, mergeApiary, photoNeedsUpload, photoNeedsDownload, lag, heads, stabilizeUsers, hiveFloodPlan, opSendable, slimPhoneCopy, alignHivesToServer, projectHiveLight });
   root.murabbiAuth = {
     login: function (loginName, password, profile) {
       freezeLegacy();

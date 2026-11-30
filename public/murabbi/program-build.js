@@ -2024,6 +2024,9 @@
       const cover = document.getElementById("loginGate");
       if (cover) cover.remove();
       try { this.saveState(); } catch (error) {}
+      if (window.MurabbiSync && typeof window.MurabbiSync.syncNow === "function") {
+        window.MurabbiSync.syncNow();
+      }
       if (typeof this.applyLanguage === "function") this.applyLanguage();
       if (typeof this.updateNavStyles === "function") this.updateNavStyles();
       this._userNav = true;
@@ -2097,6 +2100,9 @@
       if (changed) {
         try { this.saveState(); } catch (error) {}
         try { this.render(); } catch (error) {}
+      }
+      if (window.MurabbiSync && typeof window.MurabbiSync.syncNow === "function") {
+        window.MurabbiSync.syncNow();
       }
       return;
     }

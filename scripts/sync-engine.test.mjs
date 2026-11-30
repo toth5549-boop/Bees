@@ -139,7 +139,13 @@ test("media limits and current ledger rounding stay fixed", () => {
   assert.equal(sync.saleExcluded({ reversed: true }), true);
 });
 
-test("sql stays out of the auto-migration folder and locks change_log", () => {
+test("production cloud refuses local-only PGLite storage", () => {
+  const cloud = readFileSync(new URL("../src/lib/murabbi-cloud.server.ts", import.meta.url), "utf8");
+  assert.match(cloud, /dbSource === "pglite"/);
+  assert.match(cloud, /shared_database_missing/);
+});
+
+test("SQL stays out of the auto-migration folder and locks change_log", () => {
   const sql = readFileSync(new URL("../migrations/sync/001_sync_2_6_9.sql", import.meta.url), "utf8");
   assert.match(sql, /pg_advisory_xact_lock\(91422026\)/);
   assert.match(sql, /change_log accepts apply_op only/);
@@ -289,7 +295,15 @@ test("sync keeps running while the screen is in use and remembers its badge", ()
 test("sync authentication uses the normal login gate and no embedded credential bar", () => {
   const engine = readFileSync(new URL("../public/murabbi/sync-engine.js", import.meta.url), "utf8");
   assert.match(engine, /root\.APP\.showLoginGate/);
+  assert.match(engine, /async function reconcileNow/);
   assert.doesNotMatch(engine, /murabbiLinkUser|murabbiLinkPass|placeholder="كلمة مرور المدير"/);
+  assert.match(engine, /reconcileNow/);
+});
+
+test("successful login starts reconciliation immediately", () => {
+  const loginSource = readFileSync(new URL("../public/murabbi/program-build.js", import.meta.url), "utf8");
+  assert.match(loginSource, /MurabbiSync\.syncNow/);
+  assert.match(loginSource, /localStorage\.setItem\("murabbi_active_actor", actorId\)/);
 });
 
 test("live sync is incremental after the cursor and one tab holds the lock", () => {

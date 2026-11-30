@@ -1,5 +1,5 @@
 import { createHash, createHmac } from "node:crypto";
-import { getSql, withDbTransaction, type Sql } from "@/lib/db";
+import { getSql, withDbTransaction, dbSource, type Sql } from "@/lib/db";
 import type { Actor, IncomingOp } from "@/lib/murabbi-sync-core";
 
 function syncCore() {
@@ -1214,6 +1214,14 @@ async function pushAccount(op: CloudOp, serverNow: number): Promise<CloudResult>
 
 async function run(op: CloudOp, _trusted: boolean): Promise<CloudResult> {
   const serverNow = Date.now();
+  if (dbSource === "pglite") {
+    return {
+      ok: false,
+      configured: false,
+      error: "shared_database_missing",
+      serverNow,
+    };
+  }
   if (op.error) return { ok: false, configured: true, error: op.error, serverNow };
   try {
     if (op.action === "login") return loginAccount(op, serverNow);
