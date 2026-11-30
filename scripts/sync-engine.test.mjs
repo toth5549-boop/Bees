@@ -139,7 +139,13 @@ test("media limits and current ledger rounding stay fixed", () => {
   assert.equal(sync.saleExcluded({ reversed: true }), true);
 });
 
-test("sql stays out of the auto-migration folder and locks change_log", () => {
+test("production cloud refuses local-only PGLite storage", () => {
+  const cloud = readFileSync(new URL("../src/lib/murabbi-cloud.server.ts", import.meta.url), "utf8");
+  assert.match(cloud, /dbSource === "pglite"/);
+  assert.match(cloud, /shared_database_missing/);
+});
+
+test("SQL stays out of the auto-migration folder and locks change_log", () => {
   const sql = readFileSync(new URL("../migrations/sync/001_sync_2_6_9.sql", import.meta.url), "utf8");
   assert.match(sql, /pg_advisory_xact_lock\(91422026\)/);
   assert.match(sql, /change_log accepts apply_op only/);
@@ -183,6 +189,32 @@ test("a hive deleted on one phone stays deleted on the other", () => {
   assert.deepEqual(merged.hives.map((hive) => hive.id), ["h2"]);
   assert.equal(merged.settings.deletedHiveIds.includes("h9"), true);
   assert.equal(merged.settings.deletedRecords.includes("hives:h9"), true);
+});
+
+test("UI hive deletion sets the red sync fields required to emit a delete operation", () => {
+  const ui = readFileSync(new URL("../public/murabbi/program-build.js", import.meta.url), "utf8");
+  assert.match(ui, /redKilledV58/);
+  assert.match(ui, /hiveAmnestyV58/);
+  assert.match(ui, /deletedHiveIds/);
+  const engine = readFileSync(new URL("../public/murabbi/sync-engine.js", import.meta.url), "utf8");
+  assert.match(engine, /settings\.redKilledV58/);
+  assert.match(engine, /type: "delete"/);
+  assert.match(engine, /entity: entity/);
+});
+
+test("deleting a hive through a save snapshot also records hive and nested tombstones", () => {
+  const beforeState = {
+    hives: [{ id: "h9", inspections: [{ id: "i9" }], photos: [{ id: "p9" }], transfers: [{ id: "x9" }] }],
+  };
+  const prev = sync.snapshotIds(beforeState);
+  const app = { state: { hives: [], settings: {} } };
+  sync.diffTombstones(app, prev);
+  assert.equal(app.state.settings.deletedHiveIds.includes("h9"), true);
+  assert.equal(app.state.settings.redKilledV58.includes("h9"), true);
+  assert.equal(app.state.settings.deletedRecords.includes("hives:h9"), true);
+  assert.equal(app.state.settings.deletedRecords.includes("inspection:h9:i9"), true);
+  assert.equal(app.state.settings.deletedRecords.includes("photo:h9:p9"), true);
+  assert.equal(app.state.settings.deletedRecords.includes("transfer:h9:x9"), true);
 });
 
 test("a deleted task or message does not come back", () => {
@@ -271,30 +303,89 @@ test("sync keeps running while the screen is in use and remembers its badge", ()
   assert.match(settings, /view_trad_kind/);
 });
 
-test("catalog sync links phones with the admin password and does not broadcast a red kill list", () => {
+test("sync authentication uses the normal login gate and no embedded credential bar", () => {
   const engine = readFileSync(new URL("../public/murabbi/sync-engine.js", import.meta.url), "utf8");
-  assert.match(engine, /function cloudCycle\(/);
-  assert.match(engine, /function syncProof\(/);
-  assert.match(engine, /function showLinkBar\(/);
-  assert.match(engine, /اكتب كلمة مرور المدير/);
-  assert.match(engine, /action: "pull", proof: \{ login: login, hash: hash \}/);
-  assert.doesNotMatch(engine, /redKilledV58/);
-  assert.doesNotMatch(engine, /incrementalCycle/);
-  assert.doesNotMatch(engine, /murabbiAuth/);
-  assert.doesNotMatch(engine, /settlePhone/);
+  assert.match(engine, /root\.APP\.showLoginGate/);
+  assert.match(engine, /async function reconcileNow/);
+  assert.doesNotMatch(engine, /murabbiLinkUser|murabbiLinkPass|placeholder="كلمة مرور المدير"/);
+  assert.match(engine, /reconcileNow/);
+});
+
+test("local actor IDs do not count as an authenticated sync session", () => {
+  const engine = readFileSync(new URL("../public/murabbi/sync-engine.js", import.meta.url), "utf8");
+  assert.match(engine, /function hasSession/);
+  assert.match(engine, /يلزم الدخول للمزامنة/);
+  const login = readFileSync(new URL("../public/murabbi/program-build.js", import.meta.url), "utf8");
+  assert.match(login, /murabbiAuth\.login/);
+  assert.match(login, /MurabbiSync\.syncNow/);
+});
+
+test("successful login starts reconciliation immediately", () => {
+  const loginSource = readFileSync(new URL("../public/murabbi/program-build.js", import.meta.url), "utf8");
+  assert.match(loginSource, /MurabbiSync\.syncNow/);
+  assert.match(loginSource, /localStorage\.setItem\("murabbi_active_actor", actorId\)/);
+});
+
+test("live sync is incremental after the cursor and one tab holds the lock", () => {
+  const engine = readFileSync(new URL("../public/murabbi/sync-engine.js", import.meta.url), "utf8");
+  assert.match(engine, /murabbi_cursor:main:/);
+  assert.match(engine, /action: "pull", since: cursor/);
+  assert.match(engine, /function lockName\(\)/);
+  assert.match(engine, /فجوة في التسلسل/);
+  assert.match(engine, /ensureHiveOps/);
+  assert.doesNotMatch(engine, /ifAvailable: true/);
+  assert.doesNotMatch(engine, /id === deviceId\(\)/);
+  assert.doesNotMatch(engine, /clearCursor\(\)/);
+  assert.match(engine, /BroadcastChannel/);
+  assert.match(engine, /type: "delete"/);
+  assert.match(engine, /توقف التحقق من التسلسل/);
   const cloud = readFileSync(new URL("../src/lib/murabbi-cloud.server.ts", import.meta.url), "utf8");
-  assert.match(cloud, /export function apiaryProofAllows/);
-  assert.match(cloud, /export function mergeApiary/);
-  assert.match(cloud, /if \(login && login === lock\.login\) return true/);
-  assert.match(cloud, /return run\(asOp\(input\), false\)/);
-  assert.doesNotMatch(cloud, /createServerFn/);
-  assert.doesNotMatch(cloud, /redKilledV58/);
+  assert.match(cloud, /function acceptLoggedOps/);
+  assert.match(cloud, /withDbTransaction/);
+  assert.match(cloud, /commitOps/);
+  assert.match(cloud, /incremental: true/);
   const clientCloud = readFileSync(new URL("../src/lib/murabbi-cloud.ts", import.meta.url), "utf8");
   assert.match(clientCloud, /murabbi-cloud\.server/);
   assert.doesNotMatch(clientCloud, /node:crypto/);
   assert.doesNotMatch(clientCloud, /hash-wasm/);
-  const program = readFileSync(new URL("../public/murabbi/program-build.js", import.meta.url), "utf8");
-  assert.doesNotMatch(program, /murabbiAuth/);
-  assert.doesNotMatch(program, /redKilledV58/);
-  assert.match(program, /passHash\(password\)/);
+  const core = readFileSync(new URL("../src/lib/murabbi-sync-core.ts", import.meta.url), "utf8");
+  assert.match(core, /confirmedOps/);
+  assert.match(core, /confirmedHiveDels/);
+  assert.doesNotMatch(cloud, /grant insert on murabbi_sync\.change_log/i);
+});
+
+test("phone keeps the new note, the light, and drops hives the server no longer lists", () => {
+  const state = {
+    hives: [
+      {
+        id: "h1",
+        code: "1",
+        score: null,
+        evaluation: {},
+        inspections: [
+          { id: "new", visual: { strength: "weak" } },
+          { id: "old", visual: { strength: "strong" } },
+        ],
+        photos: [{ id: "p1" }],
+        transfers: [],
+      },
+      { id: "ghost", code: "x", inspections: [] },
+      { id: "fresh", code: "n", inspections: [] },
+    ],
+  };
+  sync.slimPhoneCopy(state, { "inspection:new": 1 });
+  const h1 = state.hives.find((hive) => hive.id === "h1");
+  assert.deepEqual(h1.inspections.map((item) => item.id), ["new"]);
+  assert.equal(h1.photos.length, 0);
+  assert.equal(h1.evaluation.strength, "weak");
+  sync.alignHivesToServer(state, ["h1"], [], { "hive:fresh": 1 });
+  assert.deepEqual(state.hives.map((hive) => hive.id), ["h1", "fresh"]);
+});
+
+test("pending op stays with its creator and a quarantined hive is not sent", () => {
+  const quarantine = { h9: { reason: "local-only" } };
+  assert.equal(sync.opSendable({ clientOpId: "a", actorId: "u_admin", entity: "hive", entityId: "h1" }, "u_admin", quarantine), true);
+  assert.equal(sync.opSendable({ clientOpId: "a", actorId: "u_admin", entity: "hive", entityId: "h1" }, "u_w1", quarantine), false);
+  assert.equal(sync.opSendable({ clientOpId: "b", actorId: "u_admin", entity: "hive", entityId: "h9" }, "u_admin", quarantine), false);
+  assert.equal(sync.opSendable({ clientOpId: "c", entity: "hive", entityId: "h1" }, "u_admin", {}), false);
 });
