@@ -781,8 +781,9 @@
     const bar = doc.createElement("div");
     bar.id = "murabbiLinkBar";
     bar.setAttribute("style", "background:#ecfdf5;color:#064e3b;padding:8px 12px;font-size:12px;line-height:1.5;border-bottom:1px solid #6ee7b7");
-    bar.innerHTML = '<div style="font-weight:800;margin-bottom:6px">اكتب كلمة مرور المدير نفسها التي على الجوال الآخر. بدونها تبقى الأجهزة منفصلة.</div>' +
-      '<div style="display:flex;gap:6px"><input id="murabbiLinkPass" type="password" autocomplete="current-password" placeholder="كلمة مرور المدير" style="flex:1;border:1px solid #6ee7b7;border-radius:10px;padding:8px;color:#064e3b;font-weight:800" />' +
+    bar.innerHTML = '<div style="font-weight:800;margin-bottom:6px">سجل الدخول بحسابك — المدير أو العامل — لربط هذا الجهاز بالمنحل المشترك.</div>' +
+      '<div style="display:flex;gap:6px"><input id="murabbiLinkUser" autocomplete="username" placeholder="اسم الدخول" style="width:35%;border:1px solid #6ee7b7;border-radius:10px;padding:8px;color:#064e3b;font-weight:800" />' +
+      '<input id="murabbiLinkPass" type="password" autocomplete="current-password" placeholder="كلمة المرور" style="flex:1;border:1px solid #6ee7b7;border-radius:10px;padding:8px;color:#064e3b;font-weight:800" />' +
       '<button type="button" id="murabbiLinkGo" style="padding:8px 12px;border-radius:10px;background:#065f46;color:#fff;font-weight:800">ربط</button></div>';
     const header = doc.querySelector("header");
     if (header && header.parentNode) header.parentNode.insertBefore(bar, header.nextSibling);
@@ -790,27 +791,47 @@
     const go = doc.getElementById("murabbiLinkGo");
     if (!go) return;
     go.onclick = function () {
+      const login = ((doc.getElementById("murabbiLinkUser") || {}).value || "").trim();
       const typed = (doc.getElementById("murabbiLinkPass") || {}).value || "";
-      if (!typed || !root.APP || typeof root.APP.hashLoginPassword !== "function" || typeof root.murabbiCloud !== "function") {
-        if (root.APP && root.APP.toast) root.APP.toast("اكتب كلمة المرور");
+      if (!login || !typed || !root.APP || typeof root.APP.hashLoginPassword !== "function") {
+        if (root.APP && root.APP.toast) root.APP.toast("اكتب اسم الدخول وكلمة المرور");
+        return;
+      }
+      if (!root.murabbiAuth || typeof root.murabbiAuth.login !== "function") {
+        if (root.APP && root.APP.toast) root.APP.toast("تعذر فتح جلسة المزامنة");
         return;
       }
       const users = (root.APP.state && root.APP.state.users) || [];
-      const admin = users.find((user) => user && user.role === "admin");
-      if (!admin) return;
-      const hash = root.APP.hashLoginPassword(typed);
-      const login = admin.loginName || "admin";
-      root.murabbiCloud({ action: "pull", proof: { login: login, hash: hash } }).then((probe) => {
-        if (probe && probe.error === "sync_auth") {
-          if (root.APP && root.APP.toast) root.APP.toast("كلمة المرور لا تطابق المنحل على الأجهزة الأخرى");
+      const account = users.find((user) => user && String(user.loginName || "").trim().toLowerCase() === login.toLowerCase());
+      const profile = account ? {
+        id: account.id,
+        name: account.name || "",
+        role: account.role || "worker",
+        loginName: account.loginName || login,
+        scopeType: account.scopeType || "all",
+        scopeValues: Array.isArray(account.scopeValues) ? account.scopeValues.slice() : [],
+      } : null;
+      root.murabbiAuth.login(login, typed, profile).then((probe) => {
+        if (!probe || probe.error === "sync_auth" || probe.ok === false) {
+          if (root.APP && root.APP.toast) root.APP.toast("اسم الدخول أو كلمة المرور غير صحيحة");
           return;
         }
-        admin.passwordHash = hash;
-        if (!admin.loginName) admin.loginName = "admin";
+        const actorId = probe.actor && probe.actor.id;
+        if (account) {
+          account.passwordHash = root.APP.hashLoginPassword(typed);
+        }
+        if (actorId) {
+          try {
+            root.localStorage.setItem("murabbi_active_actor", probe.actor.id);
+            root.localStorage.setItem("murabbi_session_actor", probe.actor.id);
+            root.sessionStorage.setItem("murabbi_session", probe.actor.id);
+          } catch (error) { noteLag("sync-auth"); }
+        }
         root.APP._cloudWrite = true;
         try { root.APP.saveState(); } catch (error) { noteLag("sync-auth"); }
         root.APP._cloudWrite = false;
         root.__murabbiSyncAsked = false;
+        root.__murabbiKnownAccount = login;
         bar.remove();
         scheduleCloud();
       }).catch(() => {

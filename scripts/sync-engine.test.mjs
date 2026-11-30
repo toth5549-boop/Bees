@@ -286,6 +286,13 @@ test("sync keeps running while the screen is in use and remembers its badge", ()
   assert.match(settings, /view_trad_kind/);
 });
 
+test("every worker can link a browser with their own login instead of the admin password", () => {
+  const engine = readFileSync(new URL("../public/murabbi/sync-engine.js", import.meta.url), "utf8");
+  assert.match(engine, /murabbiAuth\.login\(login, typed, profile\)/);
+  assert.match(engine, /murabbi_session_actor/);
+  assert.match(engine, /murabbi_active_actor/);
+});
+
 test("live sync is incremental after the cursor and one tab holds the lock", () => {
   const engine = readFileSync(new URL("../public/murabbi/sync-engine.js", import.meta.url), "utf8");
   assert.match(engine, /murabbi_cursor:main:/);
