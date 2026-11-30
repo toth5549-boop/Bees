@@ -1660,7 +1660,28 @@
       const user = (this.state.users || []).find((item) => item.id === id);
       if (user && user.passwordHash && user.id !== this.state.currentUserId) {
         const password = window.prompt("كلمة مرور " + (user.loginName || user.name), "");
-        if (password === null || passHash(password) !== user.passwordHash) {
+        if (!password) {
+          this.toast("كلمة المرور مطلوبة");
+          return;
+        }
+        if (window.murabbiAuth && typeof window.murabbiAuth.login === "function") {
+          window.murabbiAuth.login(user.loginName || user.name || id, password, user).then((result) => {
+            if (!result || !result.ok || !result.actor) {
+              this.toast("تعذر ربط هذا الحساب بالمزامنة");
+              return;
+            }
+            const actorId = result.actor.id;
+            sessionStorage.setItem("murabbi_session", actorId);
+            localStorage.setItem("murabbi_session_actor", actorId);
+            localStorage.setItem("murabbi_active_actor", actorId);
+            originalSwitch.call(this, actorId);
+            if (window.MurabbiSync && typeof window.MurabbiSync.syncNow === "function") {
+              window.MurabbiSync.syncNow();
+            }
+          }).catch(() => this.toast("تعذر ربط الحساب بالسحابة"));
+          return;
+        }
+        if (passHash(password) !== user.passwordHash) {
           this.toast("كلمة المرور غير صحيحة");
           return;
         }

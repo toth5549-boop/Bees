@@ -2607,11 +2607,23 @@
     cloudTimer = root.setTimeout(() => { cloudTimer = 0; cloudCycle(); }, 1500);
   }
 
+  function hasSession(actorId) {
+    const id = String(actorId || activeActor() || "");
+    if (!id) return false;
+    const tokens = readTokens(id);
+    return Boolean(tokens && tokens.access && Number(tokens.accessExp) > Date.now());
+  }
+
   async function reconcileNow() {
     const app = root.APP;
     if (!app || !app.state) return { ok: false, reason: "no_state" };
     if (!activeActor()) {
       if (typeof app.showLoginGate === "function") app.showLoginGate();
+      return { ok: false, reason: "sync_auth" };
+    }
+    if (!hasSession(activeActor())) {
+      if (typeof app.showLoginGate === "function") app.showLoginGate();
+      setBadge(false, "يلزم الدخول للمزامنة");
       return { ok: false, reason: "sync_auth" };
     }
     try { await journal(app.state); } catch (error) { noteLag("journal"); }
@@ -2633,7 +2645,7 @@
       return result || state;
     };
   }
-  root.MurabbiSync = Object.assign(api, { journal, recoverMirror, syncNow: reconcileNow, storageMode, pushPending, mergeApiary, photoNeedsUpload, photoNeedsDownload, lag, heads, stabilizeUsers, hiveFloodPlan, opSendable, slimPhoneCopy, alignHivesToServer, projectHiveLight });
+  root.MurabbiSync = Object.assign(api, { journal, recoverMirror, syncNow: reconcileNow, hasSession, storageMode, pushPending, mergeApiary, photoNeedsUpload, photoNeedsDownload, lag, heads, stabilizeUsers, hiveFloodPlan, opSendable, slimPhoneCopy, alignHivesToServer, projectHiveLight });
   root.murabbiAuth = {
     login: function (loginName, password, profile) {
       freezeLegacy();

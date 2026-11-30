@@ -300,6 +300,15 @@ test("sync authentication uses the normal login gate and no embedded credential 
   assert.match(engine, /reconcileNow/);
 });
 
+test("local actor IDs do not count as an authenticated sync session", () => {
+  const engine = readFileSync(new URL("../public/murabbi/sync-engine.js", import.meta.url), "utf8");
+  assert.match(engine, /function hasSession/);
+  assert.match(engine, /يلزم الدخول للمزامنة/);
+  const login = readFileSync(new URL("../public/murabbi/program-build.js", import.meta.url), "utf8");
+  assert.match(login, /murabbiAuth\.login/);
+  assert.match(login, /MurabbiSync\.syncNow/);
+});
+
 test("successful login starts reconciliation immediately", () => {
   const loginSource = readFileSync(new URL("../public/murabbi/program-build.js", import.meta.url), "utf8");
   assert.match(loginSource, /MurabbiSync\.syncNow/);
