@@ -339,6 +339,12 @@ test("local actor IDs do not count as an authenticated sync session", () => {
   assert.match(login, /MurabbiSync\.syncNow/);
 });
 
+test("missing shared database displays a clear Arabic login message", () => {
+  const login = readFileSync(new URL("../public/murabbi/program-build.js", import.meta.url), "utf8");
+  assert.match(login, /shared_database_missing/);
+  assert.match(login, /لم يتم ربط قاعدة بيانات مشتركة/);
+});
+
 test("successful login starts reconciliation immediately", () => {
   const loginSource = readFileSync(new URL("../public/murabbi/program-build.js", import.meta.url), "utf8");
   assert.match(loginSource, /MurabbiSync\.syncNow/);

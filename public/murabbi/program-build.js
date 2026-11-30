@@ -2067,6 +2067,10 @@
           setTimeout(() => { auth.login(name.trim(), password, profile).catch(() => {}); }, 5000);
           return;
         }
+        if (result && result.error === "shared_database_missing") {
+          finish("تعذر فتح المزامنة: لم يتم ربط قاعدة بيانات مشتركة بعد");
+          return;
+        }
         if (result && result.error && result.error !== "sync_auth" && result.error !== "timeout") {
           finish("تعذر الدخول: " + String(result.error).slice(0, 80));
           return;
