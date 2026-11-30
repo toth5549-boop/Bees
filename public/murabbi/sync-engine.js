@@ -376,6 +376,7 @@
         sent: false,
         actorId: activeActor() || ((root.APP && root.APP.state && root.APP.state.currentUserId) || ""),
         deviceId: deviceId(),
+        origin: "user",
       };
       op.fingerprint = await fingerprintOf(op);
       ops.push(op);
@@ -433,6 +434,7 @@
         sent: false,
         actorId: activeActor() || ((root.APP && root.APP.state && root.APP.state.currentUserId) || ""),
         deviceId: deviceId(),
+        origin: "user",
       };
       ops.push(op);
       heads.set(delKey, { contentHash: "1" });
@@ -1461,6 +1463,7 @@
       const next = Object.assign({}, body, { id: entityId });
       if (index < 0) hive[bucket].push(next);
       else hive[bucket][index] = Object.assign({}, hive[bucket][index], next);
+      if (bucket === "inspections") projectHiveLight(hive, next);
       return;
     }
     if (LISTS.indexOf(entity) < 0) return;
@@ -2089,47 +2092,169 @@
     if (head) head.queued = 0;
   }
 
-  async function ensureHiveOps() {
-    const app = root.APP;
-    if (!app || !app.state || app._booting) return 0;
-    const ack = readAck();
-    const red = {};
-    ((app.state.settings && app.state.settings.redKilledV58) || []).forEach((id) => { red[String(id)] = 1; });
-    const rows = rowsFromState(app.state);
-    const ops = [];
-    for (let i = 0; i < rows.length && ops.length < 80; i += 1) {
-      const row = rows[i];
-      const key = row.entity + ":" + row.id;
-      if (row.entity === "hive" && (red[String(row.id)] || readQuarantine()[String(row.id)])) continue;
-      const sig = opSig(row.body);
-      if (ack[key] === sig) continue;
-      const prev = heads.get(key);
-      if (prev && prev.queued && prev.contentHash === sig) continue;
-      const clientOpId = root.crypto && root.crypto.randomUUID ? root.crypto.randomUUID() : "00000000-0000-4000-8000-" + String(row.id).replace(/[^a-zA-Z0-9]/g, "").slice(0, 12);
-      ops.push({
-        key: clientOpId,
-        clientOpId,
-        at: Date.now(),
-        type: "upsert",
-        entity: row.entity,
-        entityId: row.id,
-        hiveId: (row.body && row.body.hiveId) || "",
-        payload: row.body,
-        contentHash: sig,
-        status: "pending",
-        actorId: activeActor() || ((root.APP && root.APP.state && root.APP.state.currentUserId) || ""),
-        deviceId: deviceId(),
-      });
-      heads.set(key, { contentHash: sig, queued: 1, baseRevision: 0, localRevision: 0, entity: row.entity, entityId: row.id });
+  function projectHiveLight(hive, inspection) {
+    if (!hive) return;
+    const latest = inspection || (hive.inspections || [])[0] || {};
+    const visual = latest.visual || {};
+    if (!inspection && hive.evaluation && hive.evaluation.strength) return;
+    if (visual.strength) {
+      hive.evaluation = Object.assign({}, hive.evaluation, { strength: visual.strength });
+      if (visual.strength === "strong") hive.score = 90;
+      else if (visual.strength === "mid") hive.score = 68;
+      else if (visual.strength === "weak") hive.score = 40;
+    } else if ((hive.score == null || hive.score === "") && latest.score != null && latest.score !== "") {
+      hive.score = latest.score;
     }
-    if (!ops.length) return 0;
+  }
+
+  function recordIsRecent(item) {
+    if (!item) return false;
+    const raw = item.createdAt || item.updatedAt || item.date || item.at || "";
+    const when = Date.parse(String(raw));
+    if (!Number.isFinite(when)) return false;
+    return Date.now() - when >= 0 && Date.now() - when < 14 * 86400000;
+  }
+
+  function hiveIdIsRecent(id) {
+    const match = /^h_(\d{10,16})$/.exec(String(id || ""));
+    if (!match) return false;
+    const stamp = Number(match[1]);
+    if (!stamp) return false;
+    const age = Date.now() - stamp;
+    return age >= 0 && age < 14 * 86400000;
+  }
+
+  function slimPhoneCopy(state, pending) {
+    if (!state) return false;
+    pending = pending || {};
+    let changed = false;
+    (state.hives || []).forEach((hive) => {
+      if (!hive) return;
+      const before = (hive.inspections || []).length + (hive.photos || []).length + (hive.transfers || []).length;
+      projectHiveLight(hive);
+      hive.inspections = (hive.inspections || []).filter((item) => item && pending["inspection:" + item.id]);
+      hive.photos = (hive.photos || []).filter((item) => item && pending["photo:" + (item.id || item.mediaId)]);
+      hive.transfers = (hive.transfers || []).filter((item) => item && pending["transfer:" + item.id]);
+      const after = hive.inspections.length + hive.photos.length + hive.transfers.length;
+      if (after !== before) changed = true;
+    });
+    return changed;
+  }
+
+  function alignHivesToServer(state, hiveIds, redIds, pending) {
+    if (!state || !Array.isArray(hiveIds)) return false;
+    pending = pending || {};
+    const live = {};
+    hiveIds.forEach((id) => { if (id) live[String(id)] = 1; });
+    const red = {};
+    (redIds || []).forEach((id) => { if (id) red[String(id)] = 1; });
+    const next = (state.hives || []).filter((hive) => {
+      if (!hive || !hive.id) return false;
+      const id = String(hive.id);
+      if (red[id]) return false;
+      if (live[id]) return true;
+      return !!pending["hive:" + id];
+    });
+    const changed = next.length !== (state.hives || []).length;
+    state.hives = next;
+    return changed;
+  }
+
+  async function pendingMap() {
+    const map = {};
+    try {
+      const rows = await getAll(await openDb(), "local_ops");
+      (rows || []).forEach((op) => {
+        if (!op || op.acked || op.status === "rejected" || op.status === "cutover" || !op.entity || !op.entityId) return;
+        map[op.entity + ":" + op.entityId] = 1;
+      });
+      return map;
+    } catch (error) {
+      noteLag("idb");
+      return null;
+    }
+  }
+
+  async function cutoverQueue() {
+    try {
+      if (!root.localStorage || root.localStorage.getItem("murabbi_queue_cutover_v2")) return;
+      const db = await openDb();
+      const rows = await getAll(db, "local_ops");
+      for (let i = 0; i < (rows || []).length; i += 1) {
+        const op = rows[i];
+        if (!op || op.acked) continue;
+        const exam = op.entity === "inspection" || op.entity === "photo" || op.entity === "transfer";
+        const keep = op.origin === "user" || op.type === "delete" || (exam && recordIsRecent(op.payload || {})) || (op.entity === "hive" && op.type !== "delete" && (hiveIdIsRecent(op.entityId) || recordIsRecent(op.payload || {})));
+        if (keep) continue;
+        op.acked = true;
+        op.status = "cutover";
+        await putStore(db, "local_ops", op);
+      }
+      root.localStorage.setItem("murabbi_queue_cutover_v2", "1");
+    } catch (error) {
+      noteLag("cutover");
+    }
+  }
+
+  function releaseQuarantine() {
+    try {
+      if (root.localStorage) root.localStorage.setItem(quarantineKey(), "{}");
+    } catch (error) {
+      noteLag("quarantine");
+    }
+  }
+
+  async function forgetDroppedOps(state) {
+    const live = {};
+    (state.hives || []).forEach((hive) => { if (hive && hive.id) live[String(hive.id)] = 1; });
+    const keepExam = {};
+    (state.hives || []).forEach((hive) => {
+      (hive.inspections || []).forEach((item) => { if (item && item.id) keepExam["inspection:" + item.id] = 1; });
+      (hive.photos || []).forEach((item) => { if (item && (item.id || item.mediaId)) keepExam["photo:" + (item.id || item.mediaId)] = 1; });
+      (hive.transfers || []).forEach((item) => { if (item && item.id) keepExam["transfer:" + item.id] = 1; });
+    });
     try {
       const db = await openDb();
-      for (let i = 0; i < ops.length; i += 1) await putStore(db, "local_ops", ops[i]);
+      const rows = await getAll(db, "local_ops");
+      for (let i = 0; i < (rows || []).length; i += 1) {
+        const op = rows[i];
+        if (!op || op.acked) continue;
+        const exam = op.entity === "inspection" || op.entity === "photo" || op.entity === "transfer";
+        const goneHive = op.entity === "hive" && op.type !== "delete" && !live[String(op.entityId)];
+        const goneExam = exam && !keepExam[op.entity + ":" + op.entityId];
+        if (!goneHive && !goneExam) continue;
+        op.acked = true;
+        op.status = "dropped";
+        await putStore(db, "local_ops", op);
+      }
     } catch (error) {
       noteLag("idb");
     }
-    return ops.length;
+  }
+
+  async function settlePhone(pulled) {
+    const app = root.APP;
+    if (!app || !app.state) return true;
+    await cutoverQueue();
+    releaseQuarantine();
+    const pending = await pendingMap();
+    const slimmed = pending ? slimPhoneCopy(app.state, pending) : false;
+    let aligned = false;
+    if (pulled && pending && serverHasCatalog(pulled)) aligned = alignHivesToServer(app.state, pulled.hiveIds || [], pulled.redIds || [], pending);
+    await forgetDroppedOps(app.state);
+    if (!slimmed && !aligned) return true;
+    app._cloudWrite = true;
+    let saved = true;
+    try { saved = app.saveState() !== false; } catch (error) { saved = false; }
+    app._cloudWrite = false;
+    if (saved !== false && typeof app.render === "function") {
+      try { app.render(); } catch (error) { noteLag("render"); }
+    }
+    return saved !== false;
+  }
+
+  async function ensureHiveOps() {
+    return 0;
   }
 
   function clearPoisonReds(state, serverReds) {
@@ -2241,8 +2366,8 @@
     Object.keys(held).forEach((id) => { if (live[id]) delete held[id]; });
     (app.state.hives || []).forEach((hive) => {
       const id = hive && hive.id ? String(hive.id) : "";
-      if (!id || live[id] || dead[id]) return;
-      if (!held[id]) held[id] = { at: Date.now(), reason: "local-only" };
+      if (!id || !live[id]) return;
+      if (held[id]) delete held[id];
     });
     try { root.localStorage.setItem(quarantineKey(), JSON.stringify(held)); } catch (error) { noteLag("quarantine"); }
   }
@@ -2343,11 +2468,13 @@
     noteQuarantine(pulled);
     const held = Object.keys(readQuarantine()).length;
     if (pulled.gap) {
+      await settlePhone(pulled);
       setBadge(false, held ? "فجوة في التسلسل · " + held + " محلية لم تُرفع" : "فجوة في التسلسل");
       return;
     }
     clearPoisonReds(root.APP.state, pulled.redIds || []);
     clearPoisonReds(root.APP.state, pulled.redIds || []);
+    await settlePhone(pulled);
     const next = typeof pulled.cursor === "number" ? pulled.cursor : cursor;
     writeCursor(next);
     const behind = typeof pulled.head === "number" && next < pulled.head;
@@ -2532,7 +2659,7 @@
       return result || state;
     };
   }
-  root.MurabbiSync = Object.assign(api, { journal, recoverMirror, noteLag, storageMode, pushPending, mergeApiary, photoNeedsUpload, photoNeedsDownload, lag, heads, stabilizeUsers, hiveFloodPlan, opSendable });
+  root.MurabbiSync = Object.assign(api, { journal, recoverMirror, noteLag, storageMode, pushPending, mergeApiary, photoNeedsUpload, photoNeedsDownload, lag, heads, stabilizeUsers, hiveFloodPlan, opSendable, slimPhoneCopy, alignHivesToServer, projectHiveLight });
   root.murabbiAuth = {
     login: function (loginName, password, profile) {
       freezeLegacy();
@@ -2734,6 +2861,7 @@
     if (!app || typeof app.saveState !== "function" || app.__murabbiSyncInstalled) return;
     app.__murabbiSyncInstalled = true;
     freezeLegacy();
+    setTimeout(() => { settlePhone(null).catch(() => noteLag("settle")); }, 800);
     if (typeof app.getAccessibleHives === "function" && !app.__murabbiAccessWrapped) {
       app.__murabbiAccessWrapped = true;
       const previousAccess = app.getAccessibleHives;

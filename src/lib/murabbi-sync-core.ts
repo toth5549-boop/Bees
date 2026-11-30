@@ -602,15 +602,32 @@ export function snapshotView(state: Record<string, unknown>, since: number, acto
   return { ...base, gap: false, ops, cursor };
 }
 
+function phoneShell(hive: Record<string, unknown>): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...hive };
+  const inspections = Array.isArray(hive.inspections) ? (hive.inspections as Record<string, unknown>[]) : [];
+  const latest = inspections[0] || null;
+  const visual = latest && typeof latest.visual === "object" && latest.visual ? (latest.visual as Record<string, unknown>) : {};
+  if (visual.strength) {
+    const evaluation = asRecord(next.evaluation);
+    next.evaluation = { ...evaluation, strength: String(visual.strength) };
+  }
+  delete next.inspections;
+  delete next.photos;
+  delete next.transfers;
+  return next;
+}
+
 export function wantedHives(state: Record<string, unknown>, ids: string[], actor: Actor): Record<string, unknown>[] {
   const tombs = readTombs(state);
   const want = new Set(ids);
   const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
-  return hives.filter((hive) => {
-    const id = String((hive && hive.id) || "");
-    if (!want.has(id) || tombs[id]) return false;
-    return inScope(actor, hive as { id?: string; site?: string; apiary?: string; stand?: string });
-  });
+  return hives
+    .filter((hive) => {
+      const id = String((hive && hive.id) || "");
+      if (!want.has(id) || tombs[id]) return false;
+      return inScope(actor, hive as { id?: string; site?: string; apiary?: string; stand?: string });
+    })
+    .map(phoneShell);
 }
 
 export function confirmedOpsBytes(count: number): number {

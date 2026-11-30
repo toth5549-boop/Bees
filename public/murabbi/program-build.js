@@ -1666,6 +1666,10 @@
         }
       }
       sessionStorage.setItem("murabbi_session", id);
+      try {
+        localStorage.setItem("murabbi_session_actor", id);
+        localStorage.setItem("murabbi_active_actor", id);
+      } catch (error) {}
       return originalSwitch.call(this, id);
     };
   }
@@ -2009,7 +2013,11 @@
       if (button) button.disabled = false;
       say(cloudNote || "تم الدخول");
       if (local && actorId === local.id && passHash(password) !== local.passwordHash) local.passwordHash = "server-held";
-      try { sessionStorage.setItem("murabbi_session", actorId); } catch (error) {}
+      try {
+        localStorage.setItem("murabbi_session_actor", actorId);
+        localStorage.setItem("murabbi_active_actor", actorId);
+        sessionStorage.setItem("murabbi_session", actorId);
+      } catch (error) {}
       this.state.currentUserId = actorId;
       const user = (this.state.users || []).find((item) => item.id === actorId);
       if (user && user.lang) this.state.lang = user.lang;
@@ -2060,21 +2068,38 @@
   };
 
   APP.logout = function () {
-    sessionStorage.removeItem("murabbi_session");
+    try {
+      localStorage.removeItem("murabbi_session_actor");
+      localStorage.removeItem("murabbi_active_actor");
+    } catch (error) {}
+    try { sessionStorage.removeItem("murabbi_session"); } catch (error) {}
     this.showLoginGate();
   };
 
   APP.showLoginGate = function () {
-    const sessionId = sessionStorage.getItem("murabbi_session");
-    let cloudReady = false;
+    let sessionId = "";
     try {
-      const actor = localStorage.getItem("murabbi_active_actor") || "";
-      const tokens = JSON.parse(localStorage.getItem("murabbi_tokens:main:" + actor) || "null");
-      cloudReady = !!(sessionId && actor === sessionId && tokens && tokens.refresh && Number(tokens.refreshExp) > Date.now() && (this.state.users || []).some((item) => item.id === sessionId));
+      sessionId = localStorage.getItem("murabbi_session_actor") || sessionStorage.getItem("murabbi_session") || localStorage.getItem("murabbi_active_actor") || "";
     } catch (error) {
-      cloudReady = false;
+      sessionId = "";
     }
-    if (cloudReady) return;
+    const known = sessionId && (this.state.users || []).some((item) => item && item.id === sessionId);
+    if (known) {
+      const changed = this.state.currentUserId !== sessionId;
+      this.state.currentUserId = sessionId;
+      try {
+        localStorage.setItem("murabbi_session_actor", sessionId);
+        localStorage.setItem("murabbi_active_actor", sessionId);
+        sessionStorage.setItem("murabbi_session", sessionId);
+      } catch (error) {}
+      const cover = document.getElementById("loginGate");
+      if (cover) cover.remove();
+      if (changed) {
+        try { this.saveState(); } catch (error) {}
+        try { this.render(); } catch (error) {}
+      }
+      return;
+    }
     if (document.getElementById("loginGate")) return;
     const cover = document.createElement("div");
     cover.id = "loginGate";

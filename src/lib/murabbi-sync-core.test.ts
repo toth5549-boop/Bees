@@ -122,6 +122,12 @@ test("worker cannot receive an out-of-scope hive body or red id", () => {
   assert.deepEqual(view.hiveIds, ["in"]);
   assert.equal(view.redIds.includes("out"), false);
   assert.equal(wantedHives(state, ["in", "out"], worker).map((hive) => hive.id).join(), "in");
+  const withExam = emptyState();
+  withExam.hives = [{ id: "in", site: "النماص", inspections: [{ id: "i1", visual: { strength: "strong" } }], photos: [{ id: "p1" }] }];
+  const shell = wantedHives(withExam, ["in"], worker)[0];
+  assert.equal(shell.inspections, undefined);
+  assert.equal(shell.photos, undefined);
+  assert.equal((shell.evaluation as { strength?: string }).strength, "strong");
   const denied = commitOps(state, [hiveOp("secret", { id: "w-put", actorId: worker.id, body: { id: "secret", site: "جدة" } })], worker, 12);
   assert.equal(denied.error, "forbidden");
 });

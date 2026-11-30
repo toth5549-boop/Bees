@@ -715,7 +715,7 @@
       restoreRoute() {
         const tabs = ['home', 'hives', 'tasks', 'messages', 'expenses', 'reports', 'settings'];
         let saved = {};
-        try { saved = JSON.parse(sessionStorage.getItem('murabbi_route') || '{}'); } catch (e) {}
+        try { saved = JSON.parse(localStorage.getItem("murabbi_route_keep") || sessionStorage.getItem("murabbi_route") || "{}"); } catch (e) {}
         const hash = (window.location.hash || '').replace('#', '').split('?')[0];
         const tab = tabs.includes(hash) ? hash : (tabs.includes(saved.tab) ? saved.tab : 'home');
         this.activeTab = tab;
@@ -751,13 +751,15 @@
           } else {
             sessionStorage.removeItem("murabbi_live_inspection");
           }
-          sessionStorage.setItem('murabbi_route', JSON.stringify({
+          const route = JSON.stringify({
             tab: this.activeTab,
             viewStack: stack,
             settingsStack: this.settingsStack || [],
             reportsSubTab: this.reportsSubTab || '',
             opsTab: this.opsTab || ''
-          }));
+          });
+          sessionStorage.setItem('murabbi_route', route);
+          localStorage.setItem('murabbi_route_keep', route);
           const hash = '#' + (this.activeTab || 'home');
           if (window.location.hash !== hash) window.history.replaceState({ appRoute: this.activeTab }, '', hash);
         } catch (e) {}
@@ -4561,7 +4563,7 @@
         }
         window.__murabbiDidBoot = true;
         const previewRoot = ((window.location.pathname || "").match(/^\/hds-[a-z0-9]+-\d+-[a-z0-9]+/i) || [""])[0];
-        if ('serviceWorker' in navigator) navigator.serviceWorker.register((previewRoot || "") + '/sw.js?build=v67', { scope: (previewRoot || "") + '/' }).catch(() => {});
+        if ('serviceWorker' in navigator) navigator.serviceWorker.register((previewRoot || "") + '/sw.js?build=v68', { scope: (previewRoot || "") + '/' }).catch(() => {});
         const manifests = document.querySelectorAll('link[rel="manifest"]');
         manifests.forEach((node, index) => {
           if (index === 0) node.setAttribute("href", "/manifest.webmanifest");

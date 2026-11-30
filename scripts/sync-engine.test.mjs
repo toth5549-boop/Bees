@@ -299,6 +299,34 @@ test("live sync is incremental after the cursor and one tab holds the lock", () 
   assert.doesNotMatch(cloud, /grant insert on murabbi_sync\.change_log/i);
 });
 
+test("phone keeps the new note, the light, and drops hives the server no longer lists", () => {
+  const state = {
+    hives: [
+      {
+        id: "h1",
+        code: "1",
+        score: null,
+        evaluation: {},
+        inspections: [
+          { id: "new", visual: { strength: "weak" } },
+          { id: "old", visual: { strength: "strong" } },
+        ],
+        photos: [{ id: "p1" }],
+        transfers: [],
+      },
+      { id: "ghost", code: "x", inspections: [] },
+      { id: "fresh", code: "n", inspections: [] },
+    ],
+  };
+  sync.slimPhoneCopy(state, { "inspection:new": 1 });
+  const h1 = state.hives.find((hive) => hive.id === "h1");
+  assert.deepEqual(h1.inspections.map((item) => item.id), ["new"]);
+  assert.equal(h1.photos.length, 0);
+  assert.equal(h1.evaluation.strength, "weak");
+  sync.alignHivesToServer(state, ["h1"], [], { "hive:fresh": 1 });
+  assert.deepEqual(state.hives.map((hive) => hive.id), ["h1", "fresh"]);
+});
+
 test("pending op stays with its creator and a quarantined hive is not sent", () => {
   const quarantine = { h9: { reason: "local-only" } };
   assert.equal(sync.opSendable({ clientOpId: "a", actorId: "u_admin", entity: "hive", entityId: "h1" }, "u_admin", quarantine), true);
