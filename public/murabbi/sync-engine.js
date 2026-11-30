@@ -252,6 +252,8 @@
     saleExcluded,
     dueForPartner,
     effectiveExpenseTotal,
+    snapshotIds,
+    diffTombstones,
   };
 
   function openDb() {
@@ -2782,16 +2784,26 @@
       });
     });
     prev.hives.forEach((hiveId) => {
-      if (!now.hives.has(hiveId)) return;
       const oldNested = prev.nested[hiveId] || {};
-      const neu = now.nested[hiveId] || {};
+      const hiveRemoved = !now.hives.has(hiveId);
+      const neu = hiveRemoved ? {} : (now.nested[hiveId] || {});
       ["inspection", "photo", "transfer"].forEach((bucket) => {
         const was = oldNested[bucket] || new Set();
         const still = neu[bucket] || new Set();
         was.forEach((id) => {
-          if (!still.has(id)) add(bucket + ":" + hiveId + ":" + id);
+          if (hiveRemoved || !still.has(id)) add(bucket + ":" + hiveId + ":" + id);
         });
       });
+      if (hiveRemoved) {
+        add("hives:" + hiveId);
+        const red = Array.isArray(settings.redKilledV58) ? settings.redKilledV58.map(String) : [];
+        if (!red.includes(String(hiveId))) red.push(String(hiveId));
+        settings.redKilledV58 = red;
+        settings.deletedHiveIds = red.slice();
+        settings.explicitKilledHiveIds = red.slice();
+        settings.hiveAmnestyV58 = true;
+        settings.hiveListHealedV56 = true;
+      }
     });
     if (added) settings.deletedRecords = tomb;
   }

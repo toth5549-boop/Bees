@@ -185,6 +185,21 @@ test("a hive deleted on one phone stays deleted on the other", () => {
   assert.equal(merged.settings.deletedRecords.includes("hives:h9"), true);
 });
 
+test("deleting a hive through a save snapshot also records hive and nested tombstones", () => {
+  const beforeState = {
+    hives: [{ id: "h9", inspections: [{ id: "i9" }], photos: [{ id: "p9" }], transfers: [{ id: "x9" }] }],
+  };
+  const prev = sync.snapshotIds(beforeState);
+  const app = { state: { hives: [], settings: {} } };
+  sync.diffTombstones(app, prev);
+  assert.equal(app.state.settings.deletedHiveIds.includes("h9"), true);
+  assert.equal(app.state.settings.redKilledV58.includes("h9"), true);
+  assert.equal(app.state.settings.deletedRecords.includes("hives:h9"), true);
+  assert.equal(app.state.settings.deletedRecords.includes("inspection:h9:i9"), true);
+  assert.equal(app.state.settings.deletedRecords.includes("photo:h9:p9"), true);
+  assert.equal(app.state.settings.deletedRecords.includes("transfer:h9:x9"), true);
+});
+
 test("a deleted task or message does not come back", () => {
   const phone = { tasks: [{ id: "t2", title: "تبقى" }], messages: [], settings: { deletedRecords: ["tasks:t1", "messages:m1"] } };
   const other = { tasks: [{ id: "t1", title: "محذوفة" }, { id: "t2", title: "تبقى" }], messages: [{ id: "m1", text: "احذف" }, { id: "m2", text: "تبقى" }] };
