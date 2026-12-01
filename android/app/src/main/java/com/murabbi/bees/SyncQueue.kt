@@ -12,7 +12,7 @@ class SyncQueue(private val context: Context) {
             .putString("login", login)
             .putString("hash", hash)
             .putString("actorId", actorId)
-            .apply()
+            .commit()
     }
 
     fun auth(): JSONObject? {
@@ -40,9 +40,9 @@ class SyncQueue(private val context: Context) {
         if (list.length() > 2000) {
             val trim = JSONArray()
             for (i in list.length() - 2000 until list.length()) trim.put(list.opt(i))
-            prefs.edit().putString("queue", trim.toString()).apply()
+            prefs.edit().putString("queue", trim.toString()).commit()
         } else {
-            prefs.edit().putString("queue", list.toString()).apply()
+            prefs.edit().putString("queue", list.toString()).commit()
         }
     }
 
@@ -60,7 +60,7 @@ class SyncQueue(private val context: Context) {
         val all = readArray()
         val remaining = JSONArray()
         for (i in count until all.length()) remaining.put(all.opt(i))
-        prefs.edit().putString("queue", remaining.toString()).apply()
+        prefs.edit().putString("queue", remaining.toString()).commit()
     }
 
     @Synchronized

@@ -641,8 +641,13 @@
     const localHealed = localSettings.hiveListHealedV56 === true;
     const remoteHealed = remoteSettings.hiveListHealedV56 === true;
     const amnesty = localSettings.hiveAmnestyV58 === true || remoteSettings.hiveAmnestyV58 === true || localHealed || remoteHealed;
-    const redKilled = unionStrings(localSettings.redKilledV58, remoteSettings.redKilledV58);
-    const deletedHiveIds = amnesty ? redKilled : unionStrings(remoteSettings.deletedHiveIds, localSettings.deletedHiveIds);
+    const confirmedHiveIds = [];
+    [local.confirmedHiveDels, remote.confirmedHiveDels].forEach((map) => {
+      if (!map || typeof map !== "object") return;
+      Object.keys(map).forEach((id) => { if (id && confirmedHiveIds.indexOf(String(id)) < 0) confirmedHiveIds.push(String(id)); });
+    });
+    const explicitKilled = unionStrings(localSettings.explicitKilledHiveIds, remoteSettings.explicitKilledHiveIds);
+    let deletedHiveIds = unionStrings([].concat(confirmedHiveIds), explicitKilled);
     let deletedRecords = unionStrings(remoteSettings.deletedRecords, localSettings.deletedRecords);
     if (amnesty) deletedRecords = deletedRecords.filter((key) => String(key).indexOf("hives:") !== 0 || deletedHiveIds.indexOf(String(key).slice(6)) >= 0);
     harvestDeleted(out, deletedRecords);
@@ -3074,14 +3079,7 @@
         });
       });
       if (hiveRemoved) {
-        add("hives:" + hiveId);
-        const red = Array.isArray(settings.redKilledV58) ? settings.redKilledV58.map(String) : [];
-        if (!red.includes(String(hiveId))) red.push(String(hiveId));
-        settings.redKilledV58 = red;
-        settings.deletedHiveIds = red.slice();
-        settings.explicitKilledHiveIds = red.slice();
-        settings.hiveAmnestyV58 = true;
-        settings.hiveListHealedV56 = true;
+        // لا يُنشأ tombstone هنا؛ اختفاء الخلية محلياً وحده لا يعني حذفاً صريحاً.
       }
     });
     if (added) settings.deletedRecords = tomb;

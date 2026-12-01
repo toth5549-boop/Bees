@@ -261,12 +261,7 @@
       if (inspect.pattern && workerAllows("inspect_brood")) bits.push(select("insPattern", "انتظام الحضنة", [["even", "منتظمة"], ["spotty", "متقطعة"], ["drone", "ذكرية"]], ""));
       if (inspect.feed && workerAllows("inspect_notes")) bits.push(select("insFeed", "التغذية", [["none", "لا توجد"], ["sugar", "محلول سكري"], ["protein", "تغذية بروتين"]], ""));
     } else if (workerAllows("hive_inspect")) {
-      if (inspect.entrance) bits.push(select("insEntrance", "فتحة المدخل", [["tight", "ضيقة"], ["normal", "طبيعية"], ["wide", "واسعة"]], ""));
-      if (inspect.length) bits.push(numField("insLogLength", "طول الجذع بالتقريب (سم)", ""));
-      if (inspect.cover) bits.push(select("insCover", "غطاء الجذع", [["sound", "سليم"], ["cracked", "متشقق"], ["open", "مفتوح"]], ""));
-      if (inspect.discs) bits.push(numField("insDiscCount", "عدد أقراص الشمراني", ""));
-      if (inspect.box) bits.push(select("insBoxSize", "حجم صندوق المحايل", [["small", "صغير"], ["medium", "وسط"], ["large", "كبير"]], ""));
-      if (inspect.mouth) bits.push(select("insMouth", "النحل على فوهة الجيزاني", [["low", "قليل"], ["mid", "متوسط"], ["high", "كثيف"]], ""));
+      // حقول وصف الخلية البلدية تدار من تصنيف الخلية وليست جزءاً من سجل الفحص الميداني.
     }
     if (!bits.length) return "";
     return '<div data-kind-panel="1" data-kind-key="' + esc(kindKey(hive)) + '" class="rounded-2xl border border-amber-200 bg-amber-50 p-3 space-y-1"><div class="text-xs font-extrabold text-amber-950">' + esc(KIND_LABELS[kindKey(hive)] || "") + "</div>" + bits.join("") + "</div><!--/kind-panel-->";

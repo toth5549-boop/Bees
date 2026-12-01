@@ -830,6 +830,7 @@
   }
 
   function traditionalDescription(hive) {
+    return "";
     if (!hive || hive.hiveCategory === "modern") return "";
     const see = (key) => (typeof APP.canSee === "function" ? APP.canSee(key) : true);
     const latest = latestInspection(hive);

@@ -37,7 +37,7 @@ class WebAppBridge(private val context: Context) {
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(
             "murabbi-immediate-sync",
-            ExistingWorkPolicy.REPLACE,
+            ExistingWorkPolicy.KEEP,
             request,
         )
     }

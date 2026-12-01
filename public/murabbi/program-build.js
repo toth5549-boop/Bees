@@ -649,7 +649,20 @@
     hive.apiary = apiary.trim();
     hive.stand = stand.trim();
     hive.transfers = hive.transfers || [];
-    hive.transfers.unshift({ date: today(), notes: before + " ← " + hive.site + " / " + hive.apiary + " / " + hive.stand, by: who().name });
+    const transfer = { id: rid("transfer"), date: today(), notes: before + " ← " + hive.site + " / " + hive.apiary + " / " + hive.stand, by: who().name, hiveId: hive.id };
+    hive.transfers.unshift(transfer);
+    this.state.tasks = this.state.tasks || [];
+    this.state.tasks.unshift({
+      id: rid("task"),
+      title: "نقل خلية " + hive.code,
+      hiveIds: [hive.id],
+      completedHiveIds: [hive.id],
+      assigneeId: who().id,
+      description: transfer.notes,
+      status: "completed",
+      transferId: transfer.id,
+      date: today(),
+    });
     note("edit", "inspection", "نقل موقع " + hive.code, hive.code);
     this.saveState();
     this.render();
@@ -921,13 +934,7 @@
       const marker = '<label class="py-3 px-3 rounded-xl bg-sky-50';
       const withPicker = html.indexOf(marker) >= 0 ? html.replace(marker, picker + marker) : html;
       const hive = (this.state.hives || []).find((item) => item.id === hiveId);
-      const showCare = !this.state.settings || this.state.settings.showHiveCare !== false;
-      const showMove = !this.state.settings || this.state.settings.showHiveMove !== false;
-      const move = showMove ? '<button type="button" onclick="APP.moveHivePlace(\'' + hiveId + '\')" class="w-full py-2 rounded-xl border border-slate-300 text-[11px] font-extrabold">نقل الموقع دون تغيير رمز الخلية</button>' : "";
-      const care = showCare && this.canAction("hive_inspect") ? '<button type="button" onclick="APP.pushView({name:\'care_form\',hiveId:\'' + hiveId + '\'})" class="w-full py-2 rounded-xl bg-emerald-50 text-emerald-900 text-[11px] font-extrabold">تغذية أو علاج لهذه الخلية</button>' : "";
-      const tools = this.isAdmin()
-        ? '<div class="grid grid-cols-2 gap-1"><button type="button" onclick="APP.toggleHiveTool(\'care\')" class="py-2 rounded-xl border text-[10px] font-extrabold ' + (showCare ? "bg-emerald-50" : "bg-slate-100 text-slate-500") + '">تغذية أو علاج: ' + (showCare ? "ظاهرة" : "مخفية") + '</button><button type="button" onclick="APP.toggleHiveTool(\'move\')" class="py-2 rounded-xl border text-[10px] font-extrabold ' + (showMove ? "bg-emerald-50" : "bg-slate-100 text-slate-500") + '">نقل الموقع: ' + (showMove ? "ظاهر" : "مخفي") + "</button></div>"
-        : "";
+      const tools = "";
       const wipe = this.isAdmin() ? '<button type="button" onclick="APP.deleteHiveForever(\'' + hiveId + '\')" class="w-full py-2 rounded-xl bg-rose-700 text-white text-[11px] font-extrabold">حذف الخلية نهائياً مع كل صورها</button>' : "";
       const openTasks = (this.state.tasks || []).filter((task) => !task.cancelledAt && (task.hiveIds || []).includes(hiveId) && !(task.completedHiveIds || []).includes(hiveId)).length;
       const lastCare = (this.state.careLogs || []).find((item) => item.hiveId === hiveId);
@@ -939,7 +946,7 @@
         : "";
       const tips = (this.state.aiSuggestions || []).filter((item) => item.hiveId === hiveId && item.status === "review").slice(0, 1);
       const tip = tips.length ? '<div class="bg-purple-50 border border-purple-200 rounded-2xl p-2 text-[11px]"><b>اقتراح للمراجعة</b><p>' + esc(tips[0].text).slice(0, 280) + '</p><button type="button" onclick="APP.dismissAiSuggestion(\'' + tips[0].id + '\')" class="text-[10px] font-extrabold text-purple-900">حفظته كمراجعة ولا يغيّر الخلية</button></div>' : "";
-      return identity + summary + tip + tools + care + move + wipe + withPicker;
+      return identity + wipe + summary + tip + tools + withPicker;
     };
   }
 
@@ -1743,8 +1750,9 @@
     event.preventDefault();
     if (this.canAction && !this.canAction("hive_inspect")) return false;
     const actor = who();
+    const careId = rid("care");
     this.state.careLogs.unshift({
-      id: rid("care"),
+      id: careId,
       hiveId,
       kind: event.target.kind.value,
       product: document.getElementById("quickProduct").value.trim(),
@@ -1756,7 +1764,20 @@
       byId: actor.id,
       byName: actor.name,
     });
-    note("create", "inspection", "رعاية " + hiveName(hiveId), event.target.kind.value);
+    const kindLabel = event.target.kind.value === "treat" ? "علاج" : event.target.kind.value === "feed" ? "تغذية" : "ملاحظة صحية";
+    this.state.tasks = this.state.tasks || [];
+    this.state.tasks.unshift({
+      id: rid("task"),
+      title: kindLabel + " — " + hiveName(hiveId),
+      hiveIds: [hiveId],
+      completedHiveIds: [hiveId],
+      assigneeId: actor.id,
+      description: (document.getElementById("quickProduct").value.trim() || kindLabel) + (document.getElementById("quickDose").value.trim() ? " — الجرعة: " + document.getElementById("quickDose").value.trim() : ""),
+      status: "completed",
+      careLogId: careId,
+      date: today(),
+    });
+    note("create", "inspection", "رعاية " + hiveName(hiveId), kindLabel);
     this.saveState();
     this.triggerBack();
     return false;

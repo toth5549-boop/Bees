@@ -170,6 +170,25 @@ test("a photo with bytes is uploaded and a cloud photo is downloaded", () => {
   assert.equal(sync.photoNeedsDownload({ cloud: true, mediaId: "media_1", dataUrl: "data:image/webp;base64,aaa" }), false);
 });
 
+test("explicit hive deletion remains separate from accidental hive disappearance", () => {
+  const engine = readFileSync(new URL("../public/murabbi/sync-engine.js", import.meta.url), "utf8");
+  assert.match(engine, /اختفاء الخلية محلياً وحده لا يعني حذفاً صريحاً/);
+  assert.match(engine, /confirmedHiveIds/);
+});
+
+test("hive card keeps delete at the top and removes duplicate move/care tools", () => {
+  const program = readFileSync(new URL("../public/murabbi/program-build.js", import.meta.url), "utf8");
+  assert.doesNotMatch(program, /نقل الموقع دون تغيير رمز الخلية/);
+  assert.match(program, /completedHiveIds: \[hiveId\]/);
+  assert.doesNotMatch(program, /تغذية أو علاج لهذه الخلية/);
+  assert.match(program, /return identity \+ wipe \+ summary/);
+});
+
+test("traditional hive fields are removed from the inspection form", () => {
+  const kind = readFileSync(new URL("../public/murabbi/kind-ops.js", import.meta.url), "utf8");
+  assert.doesNotMatch(kind, /فتحة المدخل|طول الجذع بالتقريب|غطاء الجذع|عدد أقراص الشمراني|حجم صندوق المحايل|النحل على فوهة الجيزاني/);
+});
+
 test("new hive save requires explicit confirmation", () => {
   const field = readFileSync(new URL("../public/murabbi/field-upgrades.js", import.meta.url), "utf8");
   assert.match(field, /تأكيد إضافة الخلية/);
