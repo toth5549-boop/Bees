@@ -24,6 +24,7 @@ class WebAppBridge(private val context: Context) {
     @JavascriptInterface
     fun enqueueOperation(json: String) {
         queue.enqueue(json)
+        registerPeriodic()
         syncNow()
     }
 
@@ -59,4 +60,7 @@ class WebAppBridge(private val context: Context) {
 
     @JavascriptInterface
     fun pendingCount(): Int = queue.count()
+
+    @JavascriptInterface
+    fun rejectReport(): String = queue.rejectReport()
 }

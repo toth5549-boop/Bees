@@ -846,6 +846,22 @@
     }
   }
 
+  async function deleteCloudMedia(id) {
+    if (!id) return { ok: false };
+    try {
+      const result = await cloudCall({ action: "deleteMedia", id });
+      if (result && result.ok) {
+        try { await mediaDelete(id); } catch (error) { noteLag("media-delete"); }
+      }
+      return result;
+    } catch (error) {
+      return { ok: false, error: "media_delete_failed" };
+    }
+  }
+
+  root.deleteMurabbiMedia = deleteCloudMedia;
+  root.rootMurabbiDeleteMedia = deleteCloudMedia;
+
   function cloudCall(payload) {
     if (payload && (payload.action === "login" || payload.action === "refresh")) return root.murabbiCloud(payload);
     return freshAccess().then((session) => {
@@ -960,6 +976,18 @@
     if (passEl) passEl.onkeydown = function (e) { if (e && e.key === "Enter") runLink(); };
   }
 
+  function showRejectedOps() {
+    const rows = root.__murabbiRejectedOps || [];
+    if (!rows.length) return scheduleCloud();
+    const escText = (value) => String(value || "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[char]);
+    const modal = root.document && root.document.getElementById("modalContainer");
+    if (!modal) return;
+    modal.innerHTML = '<div class="bg-white rounded-3xl p-5 max-w-md w-full space-y-3"><div class="flex items-center justify-between"><h3 class="font-black text-base text-rose-800">عمليات مرفوضة تحتاج انتباهك</h3><button type="button" onclick="APP.closeModal()" class="w-8 h-8 rounded-full bg-slate-100">✕</button></div>' +
+      rows.map((row) => '<div class="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-[11px] space-y-1"><div class="font-black">' + escText(row.label) + '</div><div>' + escText(row.detail) + '</div><div>الوقت: ' + new Date(row.at).toLocaleString("ar-SA") + '</div></div>').join("") +
+      '<button type="button" onclick="APP.copySyncRejectReport()" class="w-full py-3 rounded-xl bg-slate-900 text-white text-sm font-extrabold">نسخ التقرير وإرساله للمدير</button></div>';
+    modal.classList.remove("hidden");
+  }
+
   function setBadge(on, text) {
     root.__murabbiCloudOn = on;
     root.__murabbiCloudLabel = text;
@@ -972,6 +1000,7 @@
       badge.dataset.syncBound = "1";
       badge.onclick = function () {
         if (badge.dataset.needAuth === "1") offerSyncPassword(true);
+        else if (root.__murabbiRejectedOps && root.__murabbiRejectedOps.length) showRejectedOps();
         else scheduleCloud();
       };
     }
@@ -1915,6 +1944,15 @@
     })).catch(() => "");
   }
 
+  function mediaDelete(id) {
+    return mediaDb().then((db) => new Promise((resolve) => {
+      const tx = db.transaction("photos", "readwrite");
+      tx.objectStore("photos").delete(id);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    })).catch(() => false);
+  }
+
   function mediaWrite(id, dataUrl) {
     return mediaDb().then((db) => new Promise((resolve) => {
       const tx = db.transaction("photos", "readwrite");
@@ -2527,7 +2565,17 @@
         if (rejected) {
           rejected.acked = true;
           rejected.status = "rejected";
+          rejected.rejectError = result.error || "rejected";
+          rejected.rejectedAt = Date.now();
           await putStore(db, "local_ops", rejected);
+          const hiveId = String(rejected.hiveId || rejected.entityId || "");
+          const label = rejected.rejectError === "hive_deleted"
+            ? "تم رفض العملية: الخلية محذوفة من النظام"
+            : "تم رفض العملية: " + rejected.rejectError;
+          const detail = "معرف العملية: " + String(rejected.clientOpId || "") + " • الخلية: " + hiveId;
+          root.__murabbiRejectedOps = Array.isArray(root.__murabbiRejectedOps) ? root.__murabbiRejectedOps : [];
+          root.__murabbiRejectedOps.unshift({ at: Date.now(), opId: rejected.clientOpId, hiveId, error: rejected.rejectError, label, detail });
+          if (root.APP && typeof root.APP.toast === "function") root.APP.toast("⛔ " + label + " — اضغط شارة المزامنة للتفاصيل");
         }
       }
       return result || { ok: false };
@@ -2945,7 +2993,24 @@
       return result || state;
     };
   }
-  root.MurabbiSync = Object.assign(api, { journal, recoverMirror, syncNow: reconcileNow, hasSession, storageMode, pushPending, mergeApiary, photoNeedsUpload, photoNeedsDownload, lag, heads, stabilizeUsers, hiveFloodPlan, opSendable, slimPhoneCopy, alignHivesToServer, projectHiveLight });
+  root.MurabbiSync = Object.assign(api, { journal, recoverMirror, syncNow: reconcileNow, hasSession, storageMode, pushPending, mergeApiary, photoNeedsUpload, photoNeedsDownload, deleteMedia: deleteCloudMedia, lag, heads, stabilizeUsers, hiveFloodPlan, opSendable, slimPhoneCopy, alignHivesToServer, projectHiveLight });
+  if (root.AndroidSync && typeof root.AndroidSync.rejectReport === "function") {
+    try {
+      const nativeReject = JSON.parse(root.AndroidSync.rejectReport() || "{}");
+      if (nativeReject.opId) {
+        root.__murabbiRejectedOps = root.__murabbiRejectedOps || [];
+        root.__murabbiRejectedOps.unshift({ at: nativeReject.at || Date.now(), opId: nativeReject.opId, hiveId: "", error: nativeReject.reason || "rejected", label: "تم رفض عملية محفوظة في التطبيق", detail: "معرف العملية: " + nativeReject.opId });
+      }
+    } catch (error) { noteLag("native-reject"); }
+  }
+  root.APP = root.APP || {};
+  if (!root.APP.copySyncRejectReport) {
+    root.APP.copySyncRejectReport = function () {
+      const rows = root.__murabbiRejectedOps || [];
+      const text = "تقرير عمليات المزامنة المرفوضة\n" + rows.map((row) => row.at + " | " + row.label + " | " + row.detail).join("\n");
+      if (root.navigator && root.navigator.clipboard) root.navigator.clipboard.writeText(text).then(() => root.APP.toast("✅ تم نسخ التقرير")).catch(() => {});
+    };
+  }
   root.murabbiAuth = {
     login: function (loginName, password, profile) {
       freezeLegacy();

@@ -366,6 +366,7 @@ function authorize(state: Record<string, unknown>, op: IncomingOp, actor: Actor)
   }
   const parentTomb = readTombs(state)[hiveId];
   if (parentTomb) {
+    if (op.kind === "put" && op.entity !== "hive") return "hive_deleted";
     if (actor.role === "admin" || tombVisible(actor, parentTomb, hiveId)) return "";
     return "forbidden";
   }

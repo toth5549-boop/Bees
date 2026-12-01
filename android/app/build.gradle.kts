@@ -12,7 +12,7 @@ android {
         minSdk = 24
         targetSdk = 35
         versionCode = 1
-        versionName = "72-5"
+        versionName = "72-6"
         buildConfigField("String", "PWA_URL", "\"https://bees-tau.vercel.app\"")
     }
 

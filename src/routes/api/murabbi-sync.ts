@@ -12,6 +12,7 @@ export const Route = createFileRoute("/api/murabbi-sync")({
             ops: Array.isArray(body.ops) ? body.ops as Record<string, unknown>[] : [],
             proof: body.proof as { login: string; hash: string } | undefined,
             ack: true,
+            session: typeof body.session === "string" ? body.session : undefined,
           });
           return Response.json(result);
         } catch (error) {

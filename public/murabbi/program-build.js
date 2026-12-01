@@ -2138,6 +2138,10 @@
       if (photo && photo.mediaId) mediaIds.push(photo.mediaId);
       if (photo && photo.id) mediaIds.push(photo.id);
     });
+    (hive.inspections || []).forEach((inspection) => {
+      if (inspection && inspection.audioId) mediaIds.push(inspection.audioId);
+      if (inspection && inspection.id) mediaIds.push("aud_" + inspection.id);
+    });
     this.state.settings = this.state.settings || {};
     this.state.settings.hiveListHealedV56 = true;
     const killed = Array.isArray(this.state.settings.explicitKilledHiveIds) ? this.state.settings.explicitKilledHiveIds.slice() : [];
@@ -2184,6 +2188,9 @@
       const store = tx.objectStore("photos");
       mediaIds.forEach((id) => { try { store.delete(id); } catch (error) {} });
     }).catch(() => {});
+    if (window.MurabbiSync && typeof window.MurabbiSync.deleteMedia === "function") {
+      mediaIds.forEach((id) => window.MurabbiSync.deleteMedia(id));
+    }
     this._userNav = true;
     this.renderHeader();
     this.render();

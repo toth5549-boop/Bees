@@ -45,7 +45,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : Worker(context, p
             val text = BufferedReader(connection.inputStream.reader()).use { it.readText() }
             connection.disconnect()
             val result = JSONObject(text)
-            if (!result.optBoolean("ok", false)) return Result.retry()
+            if (!result.optBoolean("ok", false)) {
+                val rejectedId = result.optString("rejectedId")
+                if (rejectedId.isNotEmpty()) {
+                    queue.reject(rejectedId, result.optString("error", "rejected"))
+                }
+                return Result.success()
+            }
 
             queue.ack(pending.length())
             if (queue.count() > 0) return Result.retry()

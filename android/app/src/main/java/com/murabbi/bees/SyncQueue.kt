@@ -64,6 +64,30 @@ class SyncQueue(private val context: Context) {
     }
 
     @Synchronized
+    fun reject(opId: String, reason: String) {
+        val all = readArray()
+        val remaining = JSONArray()
+        for (i in 0 until all.length()) {
+            val row = all.optJSONObject(i) ?: continue
+            if (row.optString("id") == opId) {
+                row.put("status", "rejected")
+                row.put("rejectError", reason)
+                row.put("rejectedAt", System.currentTimeMillis())
+                continue
+            }
+            remaining.put(row)
+        }
+        prefs.edit().putString("queue", remaining.toString()).commit()
+        prefs.edit().putString("lastReject", JSONObject().apply {
+            put("opId", opId)
+            put("reason", reason)
+            put("at", System.currentTimeMillis())
+        }.toString()).commit()
+    }
+
+    fun rejectReport(): String = prefs.getString("lastReject", "") ?: ""
+
+    @Synchronized
     fun count(): Int = readArray().length()
 
     private fun readArray(): JSONArray {

@@ -7,7 +7,7 @@ function syncCore() {
 }
 
 type CloudOp = {
-  action: "pull" | "push" | "putMedia" | "getMedia" | "login" | "refresh" | "setPassword" | "createUser";
+  action: "pull" | "push" | "putMedia" | "getMedia" | "deleteMedia" | "login" | "refresh" | "setPassword" | "createUser";
   state?: Record<string, unknown>;
   times?: Record<string, number>;
   ops?: Record<string, unknown>[];
@@ -410,7 +410,7 @@ const MEDIA_LIMIT = 12_000_000;
 type R2Reply = { status: number; text: string; etag: string };
 type R2Match = { ifMatch?: string; ifNoneMatch?: string };
 
-async function r2(method: "GET" | "PUT", key: string, body?: string, match?: R2Match): Promise<R2Reply> {
+async function r2(method: "GET" | "PUT" | "DELETE", key: string, body?: string, match?: R2Match): Promise<R2Reply> {
   const access = env("R2_ACCESS_KEY_ID");
   const secret = env("R2_SECRET_ACCESS_KEY");
   const bucket = env("R2_BUCKET_NAME");
@@ -711,6 +711,27 @@ async function pushMerged(op: CloudOp, serverNow: number): Promise<CloudResult> 
   return finishPush(merged, times, serverNow, op.ack === true, need);
 }
 
+function mediaAllowed(state: Record<string, unknown>, actor: Actor, mediaId: string): boolean {
+  if (actor.role === "admin" || actor.scopeType === "all") return true;
+  const inScopeHive = (hive: Record<string, unknown>) => {
+    if (actor.scopeType === "hives") return (actor.scopeValues || []).includes(String(hive.id || ""));
+    if (actor.scopeType === "site") return (actor.scopeValues || []).includes(String(hive.site || ""));
+    if (actor.scopeType === "apiary") return (actor.scopeValues || []).includes(String(hive.apiary || ""));
+    if (actor.scopeType === "stand") return (actor.scopeValues || []).includes(String(hive.stand || ""));
+    return false;
+  };
+  const hives = Array.isArray(state.hives) ? state.hives as Record<string, unknown>[] : [];
+  for (const hive of hives) {
+    if (!inScopeHive(hive)) continue;
+    const photos = Array.isArray(hive.photos) ? hive.photos as Record<string, unknown>[] : [];
+    if (photos.some((photo) => String(photo.mediaId || photo.id || "") === mediaId || String(photo.mediaId || "") === mediaId)) return true;
+    const inspections = Array.isArray(hive.inspections) ? hive.inspections as Record<string, unknown>[] : [];
+    if (inspections.some((item) => String(item.audioId || "") === mediaId || "aud_" + String(item.id || "") === mediaId)) return true;
+  }
+  const messages = Array.isArray(state.messages) ? state.messages as Record<string, unknown>[] : [];
+  return messages.some((message) => String(message.audioId || "") === mediaId && (String(message.byId || "") === actor.id || actor.role === "admin"));
+}
+
 function mediaId(value: string | undefined): string {
   const id = String(value || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 80);
   return id.length >= 4 ? id : "";
@@ -905,6 +926,35 @@ async function getMediaDb(id: string, serverNow: number): Promise<CloudResult> {
   if (!dataUrl) return { ok: false, configured: true, error: "missing", serverNow };
   if (!(dataUrl.startsWith("data:image/") || dataUrl.startsWith("data:audio/"))) return { ok: false, configured: true, error: "bad_media", serverNow };
   return { ok: true, configured: true, dataUrl, serverNow };
+}
+
+async function putMediaCloud(id: string, dataUrl: string, serverNow: number): Promise<CloudResult> {
+  if (!configured()) return putMediaDb(id, dataUrl, serverNow);
+  const result = await r2("PUT", "media/" + id, dataUrl);
+  if (result.status >= 300) throw new Error("r2_media_" + result.status);
+  const sql = await getSql();
+  await sql.query("delete from murabbi_media where id = $1", [id]);
+  return { ok: true, configured: true, serverNow };
+}
+
+async function getMediaCloud(id: string, serverNow: number): Promise<CloudResult> {
+  if (!configured()) return getMediaDb(id, serverNow);
+  const result = await r2("GET", "media/" + id);
+  if (result.status === 404) return { ok: false, configured: true, error: "missing", serverNow };
+  if (result.status >= 300) throw new Error("r2_media_" + result.status);
+  const dataUrl = result.text;
+  if (!(dataUrl.startsWith("data:image/") || dataUrl.startsWith("data:audio/"))) return { ok: false, configured: true, error: "bad_media", serverNow };
+  return { ok: true, configured: true, dataUrl, serverNow };
+}
+
+async function deleteMediaCloud(id: string, serverNow: number): Promise<CloudResult> {
+  if (configured()) {
+    const result = await r2("DELETE", "media/" + id);
+    if (result.status >= 300 && result.status !== 404) throw new Error("r2_media_" + result.status);
+  }
+  const sql = await getSql();
+  await sql.query("delete from murabbi_media where id = $1", [id]);
+  return { ok: true, configured: true, serverNow };
 }
 
 function asManifest(value: unknown): { hiveIds: string[]; redIds: string[] } | undefined {
@@ -1276,15 +1326,17 @@ async function run(op: CloudOp, _trusted: boolean): Promise<CloudResult> {
     if (op.action === "refresh") return refreshAccount(op, serverNow);
     if (op.action === "setPassword") return setPassword(op, serverNow);
     if (op.action === "createUser") return createAccount(op, serverNow);
-    if (op.action === "putMedia" || op.action === "getMedia") {
+    if (op.action === "putMedia" || op.action === "getMedia" || op.action === "deleteMedia") {
       const gate = await actorOf(op, serverNow);
       if ("ok" in gate) return gate;
-      if (op.action === "putMedia") {
-        if (!op.id || !op.dataUrl) return { ok: false, configured: true, error: "bad_media", serverNow };
-        return putMediaDb(op.id, op.dataUrl, serverNow);
-      }
       if (!op.id) return { ok: false, configured: true, error: "bad_media", serverNow };
-      return getMediaDb(op.id, serverNow);
+      if (!mediaAllowed(gate.state, gate.actor, op.id)) return { ok: false, configured: true, error: "forbidden", serverNow };
+      if (op.action === "putMedia") {
+        if (!op.dataUrl) return { ok: false, configured: true, error: "bad_media", serverNow };
+        return putMediaCloud(op.id, op.dataUrl, serverNow);
+      }
+      if (op.action === "deleteMedia") return deleteMediaCloud(op.id, serverNow);
+      return getMediaCloud(op.id, serverNow);
     }
     if (op.action === "push") return pushAccount(op, serverNow);
     return pullAccount(op, serverNow);

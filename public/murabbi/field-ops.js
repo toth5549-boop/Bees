@@ -1169,6 +1169,7 @@
   APP.deleteInspectionPhoto = function (hiveId, photoId) {
     const hive = this.state.hives.find((item) => item.id === hiveId);
     if (!hive) return;
+    const removed = (hive.photos || []).find((photo) => photo.id === photoId);
     hive.photos = (hive.photos || []).filter((photo) => photo.id !== photoId);
     (hive.inspections || []).forEach((inspection) => {
       ["photoIds", "frontPhotoIds", "backPhotoIds"].forEach((key) => {
@@ -1176,6 +1177,8 @@
       });
     });
     this.saveState();
+    const mediaId = removed && (removed.mediaId || removed.id);
+    if (mediaId && window.MurabbiSync && typeof window.MurabbiSync.deleteMedia === "function") window.MurabbiSync.deleteMedia(mediaId);
     this._repaintInspection = true;
     this.render();
   };
