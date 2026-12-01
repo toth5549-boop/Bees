@@ -208,7 +208,6 @@
   }
 
   APP.renderHomeBoard = function () {
-    if (this.canSee && !this.canSee("view_home_follow")) return "";
     const hives = this.getAccessibleHives();
     const lights = { strong: 0, medium: 0, weak: 0, empty: 0 };
     const stale = [];
@@ -225,7 +224,7 @@
       const waiting = this.taskWaitingLabel ? this.taskWaitingLabel(task) : "";
       return task.dueDate && task.dueDate < today() && waiting !== "اكتملت";
     });
-    const sync = typeof window !== "undefined" && window.__murabbiCloudOn ? "نفس الخلايا على الجوال والكمبيوتر" : "تتم مزامنة الخلايا بين الأجهزة";
+    const sync = this.state.settings && this.state.settings.supabaseUrl ? "السحابة مربوطة — الرفع يدوي" : "الحفظ محلي على هذا الجهاز";
     const boxes = [
       ["الخلايا", hives.length],
       ["قوية", lights.strong || 0],
@@ -234,10 +233,10 @@
       ["مهام متأخرة", overdue.length],
     ];
     return (
-      '<!--view:home_follow--><section class="bg-white rounded-2xl border border-slate-200 p-3 space-y-2"><div class="flex items-center justify-between"><h3 class="font-extrabold text-sm">متابعة اليوم</h3><span class="text-[10px] text-slate-500">' + esc(sync) + '</span></div>' +
+      '<section class="bg-white rounded-2xl border border-slate-200 p-3 space-y-2"><div class="flex items-center justify-between"><h3 class="font-extrabold text-sm">متابعة اليوم</h3><span class="text-[10px] text-slate-500">' + esc(sync) + '</span></div>' +
       '<button type="button" onclick="APP.pushView({name:\'daily_follow\'})" class="w-full py-2.5 rounded-xl bg-emerald-800 text-white text-xs font-extrabold">فتح المتابعة اليومية</button>' +
       '<div class="grid grid-cols-5 gap-1">' + boxes.map((box) => '<div class="rounded-xl bg-slate-50 p-1.5 text-center"><div class="font-black text-sm">' + box[1] + '</div><div class="text-[9px] text-slate-500">' + box[0] + "</div></div>").join("") + "</div>" +
-      "</section><!--/view:home_follow-->"
+      "</section>"
     );
   };
 
@@ -245,9 +244,7 @@
   if (typeof originalHome === "function") {
     APP.renderHomeTab = function () {
       const html = originalHome.apply(this, arguments);
-      const board = this.renderHomeBoard();
-      if (html.indexOf("<!--slot:follow-->") >= 0) return html.replace("<!--slot:follow-->", board);
-      return board + html;
+      return this.renderHomeBoard() + html;
     };
   }
 
@@ -609,7 +606,7 @@
   };
 
   APP.startWeakInspection = function () {
-    const list = this.getAccessibleHives().filter((hive) => hive.status === "active" && hive.score != null && hive.score !== "" && Number(hive.score) < 60);
+    const list = this.getAccessibleHives().filter((hive) => hive.status === "active" && Number(hive.score) < 60);
     if (!list.length) {
       this.toast("لا توجد خلايا ضعيفة في نطاقك");
       return;
@@ -655,163 +652,6 @@
     this.render();
   };
 
-  function draftStore() {
-    return new Promise((resolve, reject) => {
-      if (typeof indexedDB === "undefined") {
-        reject(new Error("no-idb"));
-        return;
-      }
-      const request = indexedDB.open("murabbi-inspection-drafts", 1);
-      request.onupgradeneeded = () => {
-        if (!request.result.objectStoreNames.contains("drafts")) request.result.createObjectStore("drafts");
-      };
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-  }
-
-  function readInspectionSnap(hiveId) {
-    const form = document.querySelector("[data-guard-form='true']");
-    if (!form || !document.getElementById("insNotes") && !document.getElementById("visStrength")) return null;
-    const fields = [];
-    form.querySelectorAll("input, textarea, select").forEach((node) => {
-      if (!node.id) return;
-      fields.push({ id: node.id, value: node.value, checked: !!node.checked });
-    });
-    const photos = (APP._pendingInspectionPhotos || []).filter((item) => item.hiveId === hiveId);
-    const audio = APP._audioHiveId === hiveId ? APP.recordedAudioUrl || "" : "";
-    const filled = fields.some((item) => String(item.value || "").trim()) || photos.length || audio;
-    if (!filled) return null;
-    return { hiveId, fields, photos, audio, seconds: APP.recSeconds || 0, at: Date.now() };
-  }
-
-  function applyInspectionSnap(snap) {
-    if (!snap) return;
-    (snap.fields || []).forEach((item) => {
-      const node = document.getElementById(item.id);
-      if (node && "value" in node) node.value = item.value;
-      document.querySelectorAll("[data-pick='" + item.id + "']").forEach((button) => {
-        const list = APP._pickLists && APP._pickLists[item.id];
-        const choice = list && list[Number(button.getAttribute("data-index"))];
-        const on = !!(choice && item.value && choice.value === item.value);
-        button.style.borderColor = on ? "#065f46" : "#e2e8f0";
-        button.style.boxShadow = on ? "inset 0 -3px 0 #d4a017" : "none";
-      });
-    });
-    if (snap.audio) {
-      APP.recordedAudioUrl = snap.audio;
-      APP.recSeconds = snap.seconds || 0;
-      APP._audioHiveId = snap.hiveId;
-    }
-    if (Array.isArray(snap.photos)) {
-      APP._pendingInspectionPhotos = (APP._pendingInspectionPhotos || []).filter((item) => item.hiveId !== snap.hiveId).concat(snap.photos);
-    }
-    const hint = document.getElementById("inspectionPhotoHint");
-    if (hint && snap.photos && snap.photos.length) hint.textContent = "محفوظة على الجهاز حتى اعتماد الفحص: " + snap.photos.length + " صورة";
-    const strip = document.getElementById("pendingPhotoStrip");
-    if (strip) {
-      strip.innerHTML = (snap.photos || []).map((item) => {
-        const photo = item.photo || item;
-        if (!photo || !photo.dataUrl) return "";
-        return '<button type="button" class="w-16 h-16 shrink-0 rounded-lg overflow-hidden border border-white" onclick="APP.zoomPendingPhoto(\'' + snap.hiveId + '\')"><img src="' + photo.dataUrl + '" alt="" class="w-full h-full object-cover" /></button>';
-      }).join("");
-    }
-  }
-
-  APP.paintPendingInspectionPhotos = function (hiveId) {
-    const photos = (APP._pendingInspectionPhotos || []).filter((item) => item.hiveId === hiveId);
-    if (!photos.length) return;
-    const hint = document.getElementById("inspectionPhotoHint");
-    if (hint) hint.textContent = "محفوظة على الجهاز حتى اعتماد الفحص: " + photos.length + " صورة";
-    const strip = document.getElementById("pendingPhotoStrip");
-    if (!strip) return;
-    strip.innerHTML = photos.map((item) => {
-      const photo = item.photo || item;
-      if (!photo || !photo.dataUrl) return "";
-      return '<button type="button" class="w-16 h-16 shrink-0 rounded-lg overflow-hidden border border-white" onclick="APP.zoomPendingPhoto(\'' + hiveId + '\')"><img src="' + photo.dataUrl + '" alt="" class="w-full h-full object-cover" /></button>';
-    }).join("");
-  };
-
-  const OPEN_INSPECTION_KEY = "murabbi_open_inspection";
-
-  function writeSessionDraft(snap) {
-    try {
-      sessionStorage.setItem(OPEN_INSPECTION_KEY, JSON.stringify(snap));
-      return;
-    } catch (error) {}
-    try {
-      const slim = Object.assign({}, snap, { photos: [] });
-      sessionStorage.setItem(OPEN_INSPECTION_KEY, JSON.stringify(slim));
-    } catch (error) {}
-  }
-
-  function readSessionDraft() {
-    try {
-      const raw = sessionStorage.getItem(OPEN_INSPECTION_KEY);
-      return raw ? JSON.parse(raw) : null;
-    } catch (error) {
-      return null;
-    }
-  }
-
-  APP.persistInspectionDraft = function (hiveId) {
-    const snap = readInspectionSnap(hiveId);
-    if (!snap) return Promise.resolve();
-    this._inspectionSnap = snap;
-    writeSessionDraft(snap);
-    return draftStore()
-      .then((db) => new Promise((resolve) => {
-        const tx = db.transaction("drafts", "readwrite");
-        tx.objectStore("drafts").put(snap, hiveId);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
-      }))
-      .catch(() => undefined);
-  };
-
-  APP.clearInspectionDraft = function (hiveId) {
-    this._inspectionSnap = null;
-    try { sessionStorage.removeItem(OPEN_INSPECTION_KEY); } catch (error) {}
-    return draftStore()
-      .then((db) => new Promise((resolve) => {
-        const tx = db.transaction("drafts", "readwrite");
-        tx.objectStore("drafts").delete(hiveId);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
-      }))
-      .catch(() => undefined);
-  };
-
-  APP.loadInspectionDraft = function (hiveId) {
-    return draftStore()
-      .then((db) => new Promise((resolve) => {
-        const request = db.transaction("drafts", "readonly").objectStore("drafts").get(hiveId);
-        request.onsuccess = () => resolve(request.result || null);
-        request.onerror = () => resolve(null);
-      }))
-      .catch(() => null);
-  };
-
-  if (!APP._draftHideBound && typeof window !== "undefined") {
-    APP._draftHideBound = true;
-    const flushDraft = () => {
-      const top = (APP.viewStack || []).slice(-1)[0];
-      if (top && top.name === "inspection_form") APP.persistInspectionDraft(top.hiveId);
-    };
-    window.addEventListener("pagehide", flushDraft);
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") flushDraft();
-    });
-    document.addEventListener("pointerdown", (event) => {
-      const label = event.target && event.target.closest ? event.target.closest("label") : null;
-      if (!label || !label.querySelector("input[type='file']")) return;
-      flushDraft();
-    }, true);
-    document.addEventListener("input", flushDraft, true);
-    document.addEventListener("change", flushDraft, true);
-    setInterval(flushDraft, 2000);
-  }
-
   APP.rememberInspectionDraft = function (hiveId) {
     const read = (id) => (document.getElementById(id) ? document.getElementById(id).value : "");
     if (!document.getElementById("insFramesBees") && !document.getElementById("insNotes")) return;
@@ -822,9 +662,9 @@
       honey: read("insFramesHoney"),
       pollen: read("insFramesPollen"),
       notes: read("insNotes"),
-      userTouched: true,
       at: new Date().toISOString(),
     };
+    this.saveState();
   };
 
   const originalInspectionView = APP.renderInspectionFormView;
@@ -832,9 +672,10 @@
     APP.renderInspectionFormView = function (hiveId) {
       const html = originalInspectionView.apply(this, arguments);
       const hive = (this.state.hives || []).find((item) => item.id === hiveId);
-      const banner = hive
-        ? '<div class="rounded-xl bg-slate-50 border p-2 text-[11px]">تكوين الخلية ثابت: ' + esc(typeof APP.getHiveFrameCapacityLabel === "function" ? APP.getHiveFrameCapacityLabel(hive) : "") + ". الحضنة والقوة وباقي التقييم لا تُنسخ من الفحص السابق.</div>"
-        : "";
+      const last = hive && hive.inspections && hive.inspections[0];
+      const banner = last
+        ? '<div class="rounded-xl bg-slate-50 border p-2 text-[11px]">آخر فحص ' + esc(last.date || "") + " • نحل " + esc(last.framesBees) + " • حضنة " + esc(last.framesBrood) + " • عسل " + esc(last.framesHoney) + "</div>"
+        : '<div class="rounded-xl bg-amber-50 border p-2 text-[11px]">لا يوجد فحص سابق لهذه الخلية.</div>';
       const next = '<button type="button" onclick="APP.openNextInspection(\'' + hiveId + '\')" class="px-3 py-1.5 rounded-xl bg-emerald-800 text-white text-[11px] font-extrabold">الخلية التالية</button>';
       return html.replace(
         '<button type="button" onclick="APP.triggerBack()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">',
@@ -848,7 +689,6 @@
     APP.saveInspectionForm = function (hiveId) {
       const ok = originalSaveInspection.apply(this, arguments);
       if (ok !== false && this.state.inspectionDrafts) delete this.state.inspectionDrafts[hiveId];
-      if (ok !== false && typeof this.clearInspectionDraft === "function") this.clearInspectionDraft(hiveId);
       return ok;
     };
   }
@@ -859,7 +699,7 @@
     const top = (this.viewStack || [])[this.viewStack.length - 1];
     if (top && top.name === "inspection_form") {
       const draft = (this.state.inspectionDrafts || {})[top.hiveId];
-      if (draft && draft.userTouched && !document.getElementById("insEditId")?.value) {
+      if (draft) {
         const set = (id, value) => {
           const node = document.getElementById(id);
           if (node && value !== undefined && value !== "") node.value = value;
@@ -873,30 +713,8 @@
       const form = document.querySelector("[data-guard-form='true']");
       if (form && !form.dataset.draftBound) {
         form.dataset.draftBound = "1";
-        const keep = () => APP.persistInspectionDraft(top.hiveId);
-        form.addEventListener("input", keep);
-        form.addEventListener("change", () => {
-          APP.rememberInspectionDraft(top.hiveId);
-          keep();
-        });
-        form.addEventListener("click", () => setTimeout(keep, 0));
+        form.addEventListener("change", () => APP.rememberInspectionDraft(top.hiveId));
       }
-      const memory = this._inspectionSnap && this._inspectionSnap.hiveId === top.hiveId ? this._inspectionSnap : readSessionDraft();
-      if (!this._suppressDraftReplay && memory && memory.hiveId === top.hiveId) setTimeout(() => applyInspectionSnap(memory), 40);
-      if (!this._suppressDraftReplay) this.loadInspectionDraft(top.hiveId).then((snap) => {
-        if (!snap || snap.hiveId !== top.hiveId) return;
-        const current = (APP.viewStack || []).slice(-1)[0];
-        if (!current || current.name !== "inspection_form" || current.hiveId !== top.hiveId) return;
-        const newer = APP._inspectionSnap && APP._inspectionSnap.hiveId === top.hiveId ? APP._inspectionSnap : readSessionDraft();
-        if (newer && newer.hiveId === top.hiveId && (newer.at || 0) >= (snap.at || 0)) {
-          if ((!newer.photos || !newer.photos.length) && snap.photos && snap.photos.length) {
-            newer.photos = snap.photos;
-            applyInspectionSnap(newer);
-          }
-          return;
-        }
-        applyInspectionSnap(snap);
-      });
     }
     return result;
   };
@@ -914,32 +732,20 @@
   if (typeof originalHiveCard === "function") {
     APP.renderHiveDetailView = function (hiveId) {
       const html = originalHiveCard.apply(this, arguments);
-      const allowPhotoTools = typeof this.hivePhotoToolsOn === "function" ? this.hivePhotoToolsOn() : true;
-      const picker = allowPhotoTools
-        ? '<label class="block text-[11px] font-bold text-slate-500 mb-1 col-span-full">نوع الصورة قبل الالتقاط</label><select id="hivePhotoKind" class="w-full border rounded-xl p-2 text-xs font-bold mb-2 col-span-full"><option value="general">صورة عامة</option><option value="entrance">مدخل الخلية</option><option value="frames">البراويز</option><option value="queen">الملكة</option><option value="health">ملاحظة صحية</option></select>'
-        : "";
+      const picker = '<label class="block text-[11px] font-bold text-slate-500 mb-1 col-span-full">نوع الصورة قبل الالتقاط</label><select id="hivePhotoKind" class="w-full border rounded-xl p-2 text-xs font-bold mb-2 col-span-full"><option value="general">صورة عامة</option><option value="entrance">مدخل الخلية</option><option value="frames">البراويز</option><option value="queen">الملكة</option><option value="health">ملاحظة صحية</option></select>';
       const marker = '<label class="py-3 px-3 rounded-xl bg-sky-50';
       const withPicker = html.indexOf(marker) >= 0 ? html.replace(marker, picker + marker) : html;
+      const move = '<button type="button" onclick="APP.moveHivePlace(\'' + hiveId + '\')" class="w-full py-2 rounded-xl border border-slate-300 text-[11px] font-extrabold">نقل الموقع دون تغيير رمز الخلية</button>';
+      const care = this.canAction("hive_inspect") ? '<button type="button" onclick="APP.pushView({name:\'care_form\',hiveId:\'' + hiveId + '\'})" class="w-full py-2 rounded-xl bg-emerald-50 text-emerald-900 text-[11px] font-extrabold">تغذية أو علاج لهذه الخلية</button>' : "";
       const hive = (this.state.hives || []).find((item) => item.id === hiveId);
-      const showCare = !this.state.settings || this.state.settings.showHiveCare !== false;
-      const showMove = !this.state.settings || this.state.settings.showHiveMove !== false;
-      const move = showMove ? '<button type="button" onclick="APP.moveHivePlace(\'' + hiveId + '\')" class="w-full py-2 rounded-xl border border-slate-300 text-[11px] font-extrabold">نقل الموقع دون تغيير رمز الخلية</button>' : "";
-      const care = showCare && this.canAction("hive_inspect") ? '<button type="button" onclick="APP.pushView({name:\'care_form\',hiveId:\'' + hiveId + '\'})" class="w-full py-2 rounded-xl bg-emerald-50 text-emerald-900 text-[11px] font-extrabold">تغذية أو علاج لهذه الخلية</button>' : "";
-      const tools = this.isAdmin()
-        ? '<div class="grid grid-cols-2 gap-1"><button type="button" onclick="APP.toggleHiveTool(\'care\')" class="py-2 rounded-xl border text-[10px] font-extrabold ' + (showCare ? "bg-emerald-50" : "bg-slate-100 text-slate-500") + '">تغذية أو علاج: ' + (showCare ? "ظاهرة" : "مخفية") + '</button><button type="button" onclick="APP.toggleHiveTool(\'move\')" class="py-2 rounded-xl border text-[10px] font-extrabold ' + (showMove ? "bg-emerald-50" : "bg-slate-100 text-slate-500") + '">نقل الموقع: ' + (showMove ? "ظاهر" : "مخفي") + "</button></div>"
-        : "";
-      const wipe = this.isAdmin() ? '<button type="button" onclick="APP.deleteHiveForever(\'' + hiveId + '\')" class="w-full py-2 rounded-xl bg-rose-700 text-white text-[11px] font-extrabold">حذف الخلية نهائياً مع كل صورها</button>' : "";
       const openTasks = (this.state.tasks || []).filter((task) => !task.cancelledAt && (task.hiveIds || []).includes(hiveId) && !(task.completedHiveIds || []).includes(hiveId)).length;
       const lastCare = (this.state.careLogs || []).find((item) => item.hiveId === hiveId);
-      const identity = this.isAdmin() && hive
-        ? '<div class="bg-slate-900 text-white rounded-2xl p-2 text-[11px]">الرمز الظاهر <b>' + esc(hive.code) + "</b> • المعرف الداخلي <b>" + esc(hive.id) + "</b></div>"
-        : "";
       const summary = hive
-        ? '<div class="bg-slate-50 border rounded-2xl p-2 text-[11px] space-y-1"><div>مهام مفتوحة: ' + openTasks + (lastCare ? " • آخر رعاية " + esc(lastCare.date) + " " + esc(lastCare.product || "") : "") + "</div>" + (hive.lastVarroaDate && hive.lastVarroaDate !== "-" ? "<div>آخر فاروا " + esc(hive.lastVarroaDate) + "</div>" : "<div>لا تاريخ فاروا مسجل</div>") + "</div>"
+        ? '<div class="bg-slate-50 border rounded-2xl p-2 text-[11px] space-y-1"><div>الرمز الظاهر <b>' + esc(hive.code) + "</b> • المعرف الداخلي <b>" + esc(hive.id) + "</b></div><div>مهام مفتوحة: " + openTasks + (lastCare ? " • آخر رعاية " + esc(lastCare.date) + " " + esc(lastCare.product || "") : "") + "</div>" + (hive.lastVarroaDate && hive.lastVarroaDate !== "-" ? "<div>آخر فاروا " + esc(hive.lastVarroaDate) + "</div>" : "<div>لا تاريخ فاروا مسجل</div>") + "</div>"
         : "";
       const tips = (this.state.aiSuggestions || []).filter((item) => item.hiveId === hiveId && item.status === "review").slice(0, 1);
       const tip = tips.length ? '<div class="bg-purple-50 border border-purple-200 rounded-2xl p-2 text-[11px]"><b>اقتراح للمراجعة</b><p>' + esc(tips[0].text).slice(0, 280) + '</p><button type="button" onclick="APP.dismissAiSuggestion(\'' + tips[0].id + '\')" class="text-[10px] font-extrabold text-purple-900">حفظته كمراجعة ولا يغيّر الخلية</button></div>' : "";
-      return identity + summary + tip + tools + care + move + wipe + withPicker;
+      return summary + tip + care + move + withPicker;
     };
   }
 
@@ -1150,7 +956,7 @@
     const owners = Array.from(new Set(hives.map((hive) => hive.partner).filter(Boolean)));
     const filteredHives = hives.filter((hive) => (!apiary || hive.apiary === apiary) && (!owner || hive.partner === owner));
     const rows = Object.keys(byHive).filter((id) => filteredHives.some((hive) => hive.id === id)).map((id) => "<div class='flex justify-between text-[11px]'><span>" + esc(hiveName(id)) + "</span><b>" + byHive[id] + " غ</b></div>").join("") || "<p class='text-[11px] text-slate-500'>لا جني مطابق للتصفية.</p>";
-    const weak = filteredHives.filter((hive) => hive.status === "active" && hive.score != null && hive.score !== "" && Number(hive.score) < 60).length;
+    const weak = filteredHives.filter((hive) => hive.status === "active" && hive.score < 60).length;
     const workers = {};
     filteredHives.forEach((hive) => {
       (hive.inspections || []).forEach((item) => {
@@ -1214,22 +1020,7 @@
 
   const originalRender = APP.render;
   APP.render = function () {
-    const topLive = (this.viewStack || [])[this.viewStack.length - 1];
-    const liveForm = document.querySelector("[data-live-inspection]");
-    if (!this._repaintInspection && topLive && topLive.name === "inspection_form" && liveForm && liveForm.getAttribute("data-live-inspection") === topLive.hiveId) {
-      if (typeof this.paintSmartBell === "function") this.paintSmartBell();
-      if (typeof this.paintPendingInspectionPhotos === "function") this.paintPendingInspectionPhotos(topLive.hiveId);
-      return;
-    }
-    this._repaintInspection = false;
-    if (typeof this.refreshSmartNotices === "function") this.refreshSmartNotices();
     const top = (this.viewStack || [])[this.viewStack.length - 1];
-    if (top && top.name === "smart_notices" && typeof this.renderSmartNotices === "function") {
-      const main = document.getElementById("appMain");
-      if (main) main.innerHTML = this.renderSmartNotices();
-      if (typeof this.translateVisiblePage === "function") this.translateVisiblePage();
-      return;
-    }
     if (top && top.name === "hive_timeline") {
       const main = document.getElementById("appMain");
       if (main) main.innerHTML = this.renderHiveTimeline(top.hiveId);
@@ -1249,54 +1040,9 @@
       if (typeof this.translateVisiblePage === "function") this.translateVisiblePage();
       return;
     }
-    const topBefore = (this.viewStack || [])[this.viewStack.length - 1];
-    const snap = topBefore && topBefore.name === "inspection_form" ? readInspectionSnap(topBefore.hiveId) : null;
-    if (snap) this._suppressDraftReplay = true;
     const rendered = originalRender.apply(this, arguments);
-    this._suppressDraftReplay = false;
-    const topAfter = (this.viewStack || [])[this.viewStack.length - 1];
-    if (topAfter && topAfter.name === "inspection_form") {
-      if (snap && snap.hiveId === topAfter.hiveId) applyInspectionSnap(snap);
-      else this.loadInspectionDraft(topAfter.hiveId).then((saved) => {
-        const still = (this.viewStack || []).slice(-1)[0];
-        if (!saved || !still || still.hiveId !== topAfter.hiveId || readInspectionSnap(topAfter.hiveId)) return;
-        const newer = APP._inspectionSnap && APP._inspectionSnap.hiveId === topAfter.hiveId ? APP._inspectionSnap : readSessionDraft();
-        if (newer && (newer.at || 0) > (saved.at || 0)) return;
-        applyInspectionSnap(saved);
-      });
-    }
     this.armOpenForms();
     return rendered;
-  };
-
-  APP.renderSmartNotices = function () {
-    const me = this.state.currentUserId;
-    const tones = { task: "مهمة", late: "متأخر", message: "رسالة", inspect: "فحص", weak: "ضعيفة", care: "علاج" };
-    const rows = (this.state.notices || []).filter((notice) => typeof this.noticeStillOpen === "function" ? this.noticeStillOpen(notice, me) : (notice.userIds || []).includes(me));
-    const cards = rows.map((notice) => {
-      const taskOpen = notice.tone === "task" || notice.tone === "late" || notice.go === "task";
-      const seen = !taskOpen && notice.read && notice.read[me];
-      return '<button type="button" onclick="APP.openWorkNotice(\'' + notice.id + '\')" class="w-full text-right rounded-2xl border p-3 ' + (seen ? "bg-white border-slate-200" : "bg-sky-50 border-sky-300") + '"><div class="text-[10px] font-black text-emerald-800">' + esc(tones[notice.tone] || "تنبيه") + "</div><div class=\"text-sm font-extrabold\">" + esc(notice.title) + "</div></button>";
-    }).join("");
-    const device = typeof Notification === "undefined" ? "هذا المتصفح لا يدعم إشعار الجهاز" : Notification.permission === "granted" ? "إشعار الجهاز مفعّل" : "إشعار الجهاز غير مفعّل";
-    return '<div class="space-y-3 animate-fade-in"><div class="flex items-center gap-2"><button type="button" onclick="APP.triggerBack()" class="px-3 h-9 rounded-full bg-white border text-xs font-extrabold">رجوع</button><div><h2 class="font-black text-lg">الإشعارات الذكية</h2><p class="text-[11px] text-slate-500">' + esc(device) + "</p></div></div>" +
-      '<button type="button" onclick="APP.enableWorkNotices()" class="w-full py-2.5 rounded-xl bg-emerald-800 text-white text-xs font-extrabold">تفعيل إشعار الجهاز</button>' +
-      '<button type="button" onclick="APP.markAllNoticesRead()" class="w-full py-2 rounded-xl bg-white border text-xs font-extrabold">تعليم الكل كمقروء</button>' +
-      (cards || '<p class="text-xs text-slate-500">لا تنبيهات الآن. تظهر هنا المهام والرسائل والفحص المتأخر والخلايا الضعيفة.</p>') + "</div>";
-  };
-
-  APP.markAllNoticesRead = function () {
-    const me = this.state.currentUserId;
-    const now = new Date().toISOString();
-    (this.state.notices || []).forEach((notice) => {
-      if (notice.tone === "task" || notice.tone === "late" || notice.go === "task") return;
-      if (!(notice.userIds || []).includes(me)) return;
-      notice.read = notice.read || {};
-      notice.read[me] = now;
-    });
-    this.saveState();
-    if (typeof this.paintSmartBell === "function") this.paintSmartBell();
-    this.render();
   };
 
   function renderPins() {
@@ -1450,53 +1196,6 @@
     );
   }
 
-  APP.paintPhoto = function (id) {
-    let found = null;
-    (this.state.hives || []).some((hive) => (hive.photos || []).some((photo) => {
-      if (photo.id !== id) return false;
-      found = photo;
-      return true;
-    }));
-    if (!found || !found.dataUrl) return;
-    document.querySelectorAll('[data-photo="' + id + '"]').forEach((img) => {
-      if (img.getAttribute("src") !== found.dataUrl) img.setAttribute("src", found.dataUrl);
-    });
-    document.querySelectorAll('[data-photo-wait="' + id + '"]').forEach((node) => node.remove());
-  };
-
-  APP.paintPendingPhotos = function () {
-    (this.state.hives || []).forEach((hive) => (hive.photos || []).forEach((photo) => {
-      if (photo.dataUrl) this.paintPhoto(photo.id);
-    }));
-  };
-
-  APP.refreshHivePhotoGrid = function () {
-    const top = (this.viewStack || []).slice(-1)[0];
-    const grid = document.getElementById("hivePhotoGrid");
-    if (!top || top.name !== "hive_detail" || !grid) {
-      this.paintPendingPhotos();
-      return;
-    }
-    const hive = (this.state.hives || []).find((item) => item.id === top.hiveId);
-    if (!hive) return;
-    const filter = this.photoSideFilter || "all";
-    const photos = (hive.photos || []).filter((photo) => {
-      if (filter === "all") return true;
-      if (filter === "frame") return photo.side === "frame" || (!photo.side && photo.kind !== "entrance");
-      return photo.side === filter;
-    });
-    const count = document.getElementById("hivePhotoCount");
-    if (count) count.textContent = "🖼️ عارض الصور الزمني WebP (" + (hive.photos || []).length + ")";
-    const shown = photos;
-    grid.className = "grid grid-cols-4 gap-1.5";
-    grid.innerHTML = shown.map((photo) => (
-      '<button type="button" onclick="APP.openInspectionPhoto(\'' + hive.id + "','" + photo.id + '\')" class="relative rounded-lg overflow-hidden border border-slate-200 aspect-square bg-slate-100">' +
-      '<img data-photo="' + photo.id + '" src="' + (photo.dataUrl || "") + '" alt="" class="w-full h-full object-cover" />' +
-      (photo.dataUrl ? "" : '<span data-photo-wait="' + photo.id + '" class="absolute inset-0 flex items-center justify-center text-[9px] text-slate-500 px-1 text-center">تصل</span>') +
-      '<span class="absolute bottom-0 inset-x-0 bg-black/70 text-white text-[8px] truncate px-0.5">' + (photo.side === "front" ? "أمام" : photo.side === "back" ? "خلف" : photo.side === "hive" ? "الخلية" : "براويز") + "</span></button>"
-    )).join("");
-  };
-
   APP.hydratePhotos = async function () {
     const hives = this.state.hives || [];
     for (let i = 0; i < hives.length; i += 1) {
@@ -1505,10 +1204,8 @@
         const photo = photos[j];
         if (photo.dataUrl || !photo.mediaId) continue;
         photo.dataUrl = await mediaGet(photo.mediaId);
-        if (photo.dataUrl) this.paintPhoto(photo.id);
       }
     }
-    this.paintPendingPhotos();
   };
 
   APP.offloadHivePhotos = async function (hiveId) {
@@ -1537,8 +1234,7 @@
   if (typeof originalPhotoOffload === "function") {
     APP.handleHivePhotoWebpLocalSave = function (event, hiveId) {
       const result = originalPhotoOffload.apply(this, arguments);
-      const top = (this.viewStack || []).slice(-1)[0];
-      if (!(top && top.name === "inspection_form")) setTimeout(() => APP.offloadHivePhotos(hiveId), 700);
+      setTimeout(() => APP.offloadHivePhotos(hiveId), 700);
       return result;
     };
   }
@@ -1548,14 +1244,11 @@
     const kept = [];
     (this.state.hives || []).forEach((hive) => {
       (hive.photos || []).forEach((photo) => {
-        if (!photo || !photo.dataUrl) return;
-        if (!photo.mediaId) photo.mediaId = "media_" + (photo.id || ("p" + kept.length));
-        kept.push([photo, photo.dataUrl, photo.mediaId]);
-        photo.dataUrl = "";
+        if (photo.mediaId && photo.dataUrl) {
+          kept.push([photo, photo.dataUrl]);
+          photo.dataUrl = "";
+        }
       });
-    });
-    kept.forEach((pair) => {
-      mediaPut(pair[2], pair[1]).catch(() => {});
     });
     const result = originalSaveForMedia.apply(this, arguments);
     kept.forEach((pair) => {
@@ -1660,37 +1353,12 @@
       const user = (this.state.users || []).find((item) => item.id === id);
       if (user && user.passwordHash && user.id !== this.state.currentUserId) {
         const password = window.prompt("كلمة مرور " + (user.loginName || user.name), "");
-        if (!password) {
-          this.toast("كلمة المرور مطلوبة");
-          return;
-        }
-        if (window.murabbiAuth && typeof window.murabbiAuth.login === "function") {
-          window.murabbiAuth.login(user.loginName || user.name || id, password, user).then((result) => {
-            if (!result || !result.ok || !result.actor) {
-              this.toast("تعذر ربط هذا الحساب بالمزامنة");
-              return;
-            }
-            const actorId = result.actor.id;
-            sessionStorage.setItem("murabbi_session", actorId);
-            localStorage.setItem("murabbi_session_actor", actorId);
-            localStorage.setItem("murabbi_active_actor", actorId);
-            originalSwitch.call(this, actorId);
-            if (window.MurabbiSync && typeof window.MurabbiSync.syncNow === "function") {
-              window.MurabbiSync.syncNow();
-            }
-          }).catch(() => this.toast("تعذر ربط الحساب بالسحابة"));
-          return;
-        }
-        if (passHash(password) !== user.passwordHash) {
+        if (password === null || passHash(password) !== user.passwordHash) {
           this.toast("كلمة المرور غير صحيحة");
           return;
         }
       }
       sessionStorage.setItem("murabbi_session", id);
-      try {
-        localStorage.setItem("murabbi_session_actor", id);
-        localStorage.setItem("murabbi_active_actor", id);
-      } catch (error) {}
       return originalSwitch.call(this, id);
     };
   }
@@ -1957,10 +1625,6 @@
     return pinHash("pw:" + password);
   }
 
-  APP.hashLoginPassword = function (password) {
-    return passHash(password);
-  };
-
   const LOGIN_DEFAULTS = [
     ["u_admin", "admin", "1234"],
     ["u_w1", "ibrahim", "1234"],
@@ -1986,246 +1650,38 @@
   };
 
   APP.submitLogin = function () {
-    const nameEl = document.getElementById("loginUser");
-    const passEl = document.getElementById("loginPass");
-    const note = document.getElementById("loginNote");
-    const button = document.getElementById("loginGo");
-    const say = (text) => { if (note) note.textContent = text || ""; };
-    const name = (nameEl && nameEl.value) || "";
-    const password = (passEl && passEl.value) || "";
-    if (!name.trim() || !password) {
-      say("اكتب اسم المستخدم وكلمة المرور");
+    const name = (document.getElementById("loginUser") || {}).value || "";
+    const password = (document.getElementById("loginPass") || {}).value || "";
+    const user = (this.state.users || []).find((item) => String(item.loginName || "").toLowerCase() === name.trim().toLowerCase());
+    if (!user || passHash(password) !== user.passwordHash) {
+      this.toast("اسم المستخدم أو كلمة المرور غير صحيحة");
       return;
     }
-    const auth = window.murabbiAuth;
-    if (!auth || typeof auth.login !== "function") {
-      say("تعذر التحقق. أغلق الصفحة وافتحها من جديد");
-      return;
-    }
-    if (this._loginBusy) return;
-    this._loginBusy = true;
-    if (button) button.disabled = true;
-    say("جارٍ التحقق…");
-    const needle = name.trim().toLowerCase();
-    const local = (this.state.users || []).find((item) => item && String(item.loginName || "").trim().toLowerCase() === needle);
-    let profile = null;
-    if (local && local.passwordHash && local.passwordHash !== "server-held" && passHash(password) === local.passwordHash) {
-      profile = {
-        id: local.id,
-        name: local.name || "",
-        role: local.role || "admin",
-        loginName: local.loginName || name.trim(),
-        scopeType: local.scopeType || "all",
-        scopeValues: Array.isArray(local.scopeValues) ? local.scopeValues : [],
-      };
-    }
-    let settled = false;
-    const finish = (text) => {
-      settled = true;
-      this._loginBusy = false;
-      if (button) button.disabled = false;
-      say(text);
-    };
-    const localOk = !!(local && local.id && local.passwordHash && local.passwordHash !== "server-held" && passHash(password) === local.passwordHash);
-    const enter = (actorId, cloudNote) => {
-      settled = true;
-      this._loginBusy = false;
-      clearTimeout(timer);
-      if (button) button.disabled = false;
-      say(cloudNote || "تم الدخول");
-      if (local && actorId === local.id && passHash(password) !== local.passwordHash) local.passwordHash = "server-held";
-      try {
-        localStorage.setItem("murabbi_session_actor", actorId);
-        localStorage.setItem("murabbi_active_actor", actorId);
-        sessionStorage.setItem("murabbi_session", actorId);
-      } catch (error) {}
-      this.state.currentUserId = actorId;
-      const user = (this.state.users || []).find((item) => item.id === actorId);
-      if (user && user.lang) this.state.lang = user.lang;
-      const cover = document.getElementById("loginGate");
-      if (cover) cover.remove();
-      try { this.saveState(); } catch (error) {}
-      if (window.MurabbiSync && typeof window.MurabbiSync.syncNow === "function") {
-        window.MurabbiSync.syncNow();
-      }
-      if (typeof this.applyLanguage === "function") this.applyLanguage();
-      if (typeof this.updateNavStyles === "function") this.updateNavStyles();
-      this._userNav = true;
-      try { this.render(); } catch (error) {}
-      this.showDeviceLock();
-    };
-    const timer = setTimeout(() => { if (!settled) say("ما زال التحقق جارياً، انتظر قليلاً"); }, 4000);
-    const attempt = auth.login(name.trim(), password, profile);
-    const timeout = new Promise((resolve) => setTimeout(() => resolve({ ok: false, error: "timeout" }), 20000));
-    Promise.race([attempt, timeout]).then((result) => {
-      clearTimeout(timer);
-      if (settled) return;
-      if (!result || !result.ok || !result.actor) {
-        if (result && result.error === "timeout" && localOk) {
-          enter(local.id, "تم الدخول على هذا الجهاز");
-          if (this.toast) this.toast("سيعاد الربط بالسحابة عند رجوع الاتصال");
-          setTimeout(() => { auth.login(name.trim(), password, profile).catch(() => {}); }, 5000);
-          return;
-        }
-        if (result && result.error === "shared_database_missing") {
-          finish("تعذر فتح المزامنة: لم يتم ربط قاعدة بيانات مشتركة بعد");
-          return;
-        }
-        if (result && result.error && result.error !== "sync_auth" && result.error !== "timeout") {
-          finish("تعذر الدخول: " + String(result.error).slice(0, 80));
-          return;
-        }
-        finish(result && result.error === "timeout" ? "تأخر التحقق. أعد الضغط على دخول" : "اسم المستخدم أو كلمة المرور غير صحيحة");
-        return;
-      }
-      enter(result.actor.id, "تم الدخول");
-    }).catch((error) => {
-      clearTimeout(timer);
-      if (settled) return;
-      if (localOk) {
-        enter(local.id, "تم الدخول على هذا الجهاز");
-        if (this.toast) this.toast("تعذر الربط السحابي الآن. بيانات هذا الجهاز بقيت كما هي");
-        setTimeout(() => { auth.login(name.trim(), password, profile).catch(() => {}); }, 5000);
-        return;
-      }
-      const raw = error && error.message ? String(error.message) : "";
-      if (!raw || /failed to fetch|networkerror|load failed|network/i.test(raw)) finish("تعذر الاتصال. تحقق من الشبكة ثم أعد المحاولة");
-      else if (/forbidden/i.test(raw)) finish("رُفض الاتصال من هذه الصفحة. أعد تحميلها ثم حاول");
-      else finish("تعذر الاتصال: " + raw.replace(/\s+/g, " ").slice(0, 80));
-    });
+    sessionStorage.setItem("murabbi_session", user.id);
+    this.state.currentUserId = user.id;
+    this.saveState();
+    const cover = document.getElementById("loginGate");
+    if (cover) cover.remove();
+    this.render();
+    this.showDeviceLock();
   };
 
   APP.logout = function () {
-    try {
-      localStorage.removeItem("murabbi_session_actor");
-      localStorage.removeItem("murabbi_active_actor");
-    } catch (error) {}
-    try { sessionStorage.removeItem("murabbi_session"); } catch (error) {}
+    sessionStorage.removeItem("murabbi_session");
     this.showLoginGate();
   };
 
   APP.showLoginGate = function () {
-    let sessionId = "";
-    try {
-      sessionId = localStorage.getItem("murabbi_session_actor") || sessionStorage.getItem("murabbi_session") || localStorage.getItem("murabbi_active_actor") || "";
-    } catch (error) {
-      sessionId = "";
-    }
-    const known = sessionId && (this.state.users || []).some((item) => item && item.id === sessionId);
-    if (known) {
-      const changed = this.state.currentUserId !== sessionId;
-      this.state.currentUserId = sessionId;
-      try {
-        localStorage.setItem("murabbi_session_actor", sessionId);
-        localStorage.setItem("murabbi_active_actor", sessionId);
-        sessionStorage.setItem("murabbi_session", sessionId);
-      } catch (error) {}
-      const cover = document.getElementById("loginGate");
-      if (cover) cover.remove();
-      if (changed) {
-        try { this.saveState(); } catch (error) {}
-        try { this.render(); } catch (error) {}
-      }
-      if (window.MurabbiSync && typeof window.MurabbiSync.syncNow === "function") {
-        window.MurabbiSync.syncNow();
-      }
-      return;
+    if (sessionStorage.getItem("murabbi_session")) {
+      const id = sessionStorage.getItem("murabbi_session");
+      if ((this.state.users || []).some((item) => item.id === id)) return;
     }
     if (document.getElementById("loginGate")) return;
     const cover = document.createElement("div");
     cover.id = "loginGate";
     cover.className = "fixed inset-0 z-[10001] bg-emerald-950 text-white flex items-center justify-center p-6";
-    cover.innerHTML = '<style>#loginUser::placeholder,#loginPass::placeholder{color:#bbf7d0}</style><form onsubmit="APP.submitLogin(); return false" class="w-full max-w-xs space-y-3 text-center"><img src="/icon-192.png" alt="" width="88" height="88" style="width:88px;height:88px;margin:0 auto;border-radius:24px;background:#fff;object-fit:contain" /><h2 class="font-black text-xl">المربي الذكي</h2><p class="text-xs" style="color:#d1fae5">ادخل باسم المستخدم وكلمة المرور</p><input id="loginUser" autocomplete="username" placeholder="اسم المستخدم" style="width:100%;border-radius:12px;padding:12px;text-align:center;font-weight:800;background:#065f46;color:#f0fdf4;caret-color:#f0fdf4;border:1px solid #6ee7b7" /><input id="loginPass" type="password" autocomplete="current-password" placeholder="كلمة المرور" style="width:100%;border-radius:12px;padding:12px;text-align:center;font-weight:800;background:#065f46;color:#f0fdf4;caret-color:#f0fdf4;border:1px solid #6ee7b7" /><p id="loginNote" class="text-xs font-extrabold" style="color:#fde68a;min-height:1.25rem"></p><button id="loginGo" class="w-full py-3 rounded-xl bg-amber-400 text-emerald-950 font-extrabold">دخول</button></form>';
+    cover.innerHTML = '<form onsubmit="APP.submitLogin(); return false" class="w-full max-w-xs space-y-3 text-center"><h2 class="font-black text-xl">المُربّي الذكي</h2><p class="text-xs text-emerald-100">ادخل باسم المستخدم وكلمة المرور. التجريبي: admin / 1234</p><input id="loginUser" autocomplete="username" class="w-full rounded-xl p-3 text-center text-slate-900 font-bold" placeholder="اسم المستخدم" /><input id="loginPass" type="password" autocomplete="current-password" class="w-full rounded-xl p-3 text-center text-slate-900 font-bold" placeholder="كلمة المرور" /><button class="w-full py-3 rounded-xl bg-amber-400 text-emerald-950 font-extrabold">دخول</button></form>';
     document.body.appendChild(cover);
-  };
-
-  APP.toggleHiveTool = function (which) {
-    if (!this.isAdmin()) return;
-    this.state.settings = this.state.settings || {};
-    const key = which === "move" ? "showHiveMove" : "showHiveCare";
-    this.state.settings[key] = this.state.settings[key] === false;
-    this.saveState();
-    this.render();
-  };
-
-  APP.deleteHiveForever = function (hiveId) {
-    if (!this.isAdmin()) return;
-    const hive = (this.state.hives || []).find((item) => item.id === hiveId);
-    if (!hive) return;
-    if (!window.confirm("حذف الخلية " + hive.code + " نهائياً مع كل صورها وفحوصاتها؟ لا يرجع هذا الحذف.")) return;
-    const typed = window.prompt("اكتب رمز الخلية للتأكيد", "");
-    if (String(typed || "").trim() !== String(hive.code || "").trim()) {
-      this.toast("أُلغي الحذف");
-      return;
-    }
-    const backup = JSON.parse(JSON.stringify(hive));
-    const taskSnap = JSON.parse(JSON.stringify(this.state.tasks || []));
-    const listSnap = {
-      careLogs: this.state.careLogs,
-      notices: this.state.notices,
-      relocationEvents: this.state.relocationEvents,
-    };
-    const viewSnap = (this.viewStack || []).slice();
-    const mediaIds = [];
-    (hive.photos || []).forEach((photo) => {
-      if (photo && photo.mediaId) mediaIds.push(photo.mediaId);
-      if (photo && photo.id) mediaIds.push(photo.id);
-    });
-    this.state.settings = this.state.settings || {};
-    this.state.settings.hiveListHealedV56 = true;
-    this.state.settings.hiveAmnestyV58 = true;
-    const red = Array.isArray(this.state.settings.redKilledV58) ? this.state.settings.redKilledV58.slice() : [];
-    if (!red.includes(hiveId)) red.push(hiveId);
-    this.state.settings.redKilledV58 = red;
-    const killed = Array.isArray(this.state.settings.explicitKilledHiveIds) ? this.state.settings.explicitKilledHiveIds.slice() : [];
-    if (!killed.includes(hiveId)) killed.push(hiveId);
-    this.state.settings.explicitKilledHiveIds = killed;
-    const tomb = Array.isArray(this.state.settings.deletedHiveIds) ? this.state.settings.deletedHiveIds.slice() : [];
-    if (!tomb.includes(hiveId)) tomb.push(hiveId);
-    this.state.settings.deletedHiveIds = tomb;
-    const records = Array.isArray(this.state.settings.deletedRecords) ? this.state.settings.deletedRecords.slice() : [];
-    const remember = (key) => { if (key && records.indexOf(key) < 0) records.push(key); };
-    remember("hives:" + hiveId);
-    (hive.inspections || []).forEach((item) => { if (item && item.id) remember("inspection:" + hiveId + ":" + item.id); });
-    (hive.photos || []).forEach((item) => { if (item && item.id) remember("photo:" + hiveId + ":" + item.id); });
-    (hive.transfers || []).forEach((item) => { if (item && item.id) remember("transfer:" + hiveId + ":" + item.id); });
-    this.state.settings.deletedRecords = records;
-    this.state.hives = (this.state.hives || []).filter((item) => item.id !== hiveId);
-    (this.state.tasks || []).forEach((task) => {
-      ["hiveIds", "completedHiveIds"].forEach((key) => {
-        if (Array.isArray(task[key])) task[key] = task[key].filter((id) => id !== hiveId);
-      });
-      if (task.hiveDoneMeta) delete task.hiveDoneMeta[hiveId];
-      if (task.hiveProof) delete task.hiveProof[hiveId];
-    });
-    ["careLogs", "notices", "relocationEvents"].forEach((key) => {
-      if (Array.isArray(this.state[key])) this.state[key] = this.state[key].filter((item) => !item || item.hiveId !== hiveId);
-    });
-    this.viewStack = (this.viewStack || []).filter((view) => view.hiveId !== hiveId);
-    if (!this.saveState()) {
-      this.state.hives.push(backup);
-      this.state.tasks = taskSnap;
-      this.state.careLogs = listSnap.careLogs;
-      this.state.notices = listSnap.notices;
-      this.state.relocationEvents = listSnap.relocationEvents;
-      this.viewStack = viewSnap;
-      this.state.settings.deletedHiveIds = tomb.filter((id) => id !== hiveId);
-      this.state.settings.explicitKilledHiveIds = killed.filter((id) => id !== hiveId);
-      this.state.settings.redKilledV58 = red.filter((id) => id !== hiveId);
-      this.state.settings.deletedRecords = records.filter((key) => key !== "hives:" + hiveId && key.indexOf(":" + hiveId + ":") < 0);
-      this.toast("تعذر الحذف لأن التخزين ممتلئ");
-      this.render();
-      return;
-    }
-    openMediaDb().then((db) => {
-      const tx = db.transaction("photos", "readwrite");
-      const store = tx.objectStore("photos");
-      mediaIds.forEach((id) => { try { store.delete(id); } catch (error) {} });
-    }).catch(() => {});
-    this._userNav = true;
-    this.renderHeader();
-    this.render();
-    this.toast("حُذفت الخلية " + backup.code + " مع صورها");
   };
 
   APP.setUserCredentials = function (id) {
@@ -2240,124 +1696,11 @@
       return;
     }
     user.loginName = loginName.trim();
-    const auth = window.murabbiAuth;
-    if (!auth) {
-      this.toast("تعذر حفظ كلمة المرور على الخادم");
-      return;
-    }
-    auth.setPassword(user.id, password, user.loginName).then((result) => {
-      if (!result || !result.ok) {
-        this.toast("تعذر حفظ كلمة المرور على الخادم");
-        return;
-      }
-      user.passwordHash = "server-held";
-      note("edit", "task", "بيانات الدخول", user.name);
-      this.saveState();
-      this.render();
-      this.toast("حُفظ اسم الدخول وكلمة المرور");
-    }).catch(() => this.toast("تعذر حفظ كلمة المرور على الخادم"));
-  };
-
-  APP.changeOwnPassword = function () {
-    const user = this.getCurrentUser();
-    if (!user) return;
-    if (user.lockedProfile) {
-      this.toast("بيانات هذا الحساب مقفلة من المدير");
-      return;
-    }
-    const password = window.prompt("كلمة المرور الجديدة", "");
-    if (!password || password.length < 4) {
-      this.toast("كلمة المرور 4 أحرف على الأقل");
-      return;
-    }
-    const again = window.prompt("أعد كلمة المرور", "");
-    if (again !== password) {
-      this.toast("كلمتا المرور غير متطابقتين");
-      return;
-    }
-    const auth = window.murabbiAuth;
-    if (!auth) {
-      this.toast("تعذر حفظ كلمة المرور على الخادم");
-      return;
-    }
-    auth.setPassword(user.id, password).then((result) => {
-      if (!result || !result.ok) {
-        this.toast("تعذر حفظ كلمة المرور على الخادم");
-        return;
-      }
-      user.passwordHash = "server-held";
-      this.saveState();
-      this.toast("تم تغيير الرقم السري");
-    }).catch(() => this.toast("تعذر حفظ كلمة المرور على الخادم"));
-  };
-
-  APP.openCreateUser = function () {
-    if (!this.isAdmin()) return;
-    const modal = document.getElementById("modalContainer");
-    modal.innerHTML =
-      '<form onsubmit="return APP.createUser(event)" class="bg-white rounded-t-3xl max-w-md w-full p-5 space-y-3">' +
-      '<div class="flex items-center justify-between"><h3 class="font-extrabold">مستخدم جديد</h3><button type="button" onclick="APP.closeModal()" class="w-8 h-8 rounded-full bg-slate-100 font-bold">✕</button></div>' +
-      '<input id="newUserName" required placeholder="الاسم الظاهر" class="w-full border rounded-2xl p-3 text-sm font-bold" />' +
-      '<input id="newUserLogin" required placeholder="اسم الدخول" class="w-full border rounded-2xl p-3 text-sm font-bold" dir="ltr" />' +
-      '<input id="newUserPass" required minlength="4" type="password" placeholder="كلمة المرور" class="w-full border rounded-2xl p-3 text-sm font-bold" dir="ltr" />' +
-      '<div class="grid grid-cols-2 gap-2">' +
-      '<label class="rounded-2xl border p-3 text-center text-xs font-extrabold"><input type="radio" name="newUserRole" value="worker" checked class="accent-emerald-700" /> عامل</label>' +
-      '<label class="rounded-2xl border p-3 text-center text-xs font-extrabold"><input type="radio" name="newUserRole" value="regional" class="accent-emerald-700" /> مدير نطاق</label></div>' +
-      '<button class="w-full py-3 rounded-2xl bg-emerald-800 text-white font-extrabold">حفظ المستخدم</button></form>';
-    modal.classList.remove("hidden");
-  };
-
-  APP.createUser = function (event) {
-    event.preventDefault();
-    if (!this.isAdmin()) return false;
-    const name = document.getElementById("newUserName").value.trim();
-    const loginName = document.getElementById("newUserLogin").value.trim();
-    const password = document.getElementById("newUserPass").value;
-    const role = document.querySelector("input[name='newUserRole']:checked")?.value || "worker";
-    if (!name || !loginName || password.length < 4) {
-      this.toast("أكمل الاسم واسم الدخول وكلمة من 4 أحرف");
-      return false;
-    }
-    if ((this.state.users || []).some((user) => String(user.loginName || "").toLowerCase() === loginName.toLowerCase())) {
-      this.toast("اسم الدخول مستخدم");
-      return false;
-    }
-    const auth = window.murabbiAuth;
-    if (!auth) {
-      this.toast("تعذر حفظ المستخدم على الخادم");
-      return false;
-    }
-    const draft = {
-      id: "u_" + Date.now(),
-      name,
-      role,
-      loginName,
-      password,
-      scopeType: "all",
-      scopeValues: [],
-    };
-    auth.createUser(draft).then((result) => {
-      if (!result || !result.ok) {
-        this.toast("تعذر حفظ المستخدم على الخادم");
-        return;
-      }
-      const user = {
-        id: (result.actor && result.actor.id) || draft.id,
-        name,
-        role,
-        loginName,
-        passwordHash: "server-held",
-        scopeType: "all",
-        scopeValues: [],
-        access: this.state.settings && this.state.settings.defaultWorkerAccess ? JSON.parse(JSON.stringify(this.state.settings.defaultWorkerAccess)) : undefined,
-      };
-      this.state.users.push(user);
-      note("add", "task", "مستخدم جديد", name + " • " + loginName);
-      this.saveState();
-      this.forceCloseModal();
-      this.render();
-    }).catch(() => this.toast("تعذر حفظ المستخدم على الخادم"));
-    return false;
+    user.passwordHash = passHash(password);
+    note("edit", "task", "بيانات الدخول", user.name);
+    this.saveState();
+    this.render();
+    this.toast("حُفظ اسم الدخول وكلمة المرور");
   };
 
   APP.renderDailyFollow = function () {
@@ -2368,7 +1711,7 @@
     const cards = hives.map((hive) => {
       const last = hive.inspections[0] || {};
       const light = this.getTrafficLight ? this.getTrafficLight(hive) : { dot: "" };
-      return '<button type="button" onclick="APP.pushView({name:\'hive_detail\',hiveId:\'' + hive.id + '\'})" class="rounded-2xl border bg-white p-2 text-center shadow-sm"><div class="font-black text-sm">' + (light.dot || "") + " " + esc(hive.code) + '</div><div class="text-[10px] text-slate-500">' + esc(last.date || "") + '</div><div class="text-[10px] font-bold text-emerald-800">' + (hive.status === "active" ? (hive.score == null || hive.score === "" ? "لم تُفحص" : hive.score + "%") : "فارغة") + "</div></button>";
+      return '<button type="button" onclick="APP.pushView({name:\'hive_detail\',hiveId:\'' + hive.id + '\'})" class="rounded-2xl border bg-white p-2 text-center shadow-sm"><div class="font-black text-sm">' + (light.dot || "") + " " + esc(hive.code) + '</div><div class="text-[10px] text-slate-500">' + esc(last.date || "") + '</div><div class="text-[10px] font-bold text-emerald-800">' + (hive.status === "active" ? (hive.score || 0) + "%" : "فارغة") + "</div></button>";
     }).join("");
     const stale = this.getAccessibleHives().filter((hive) => {
       if (hive.status !== "active") return false;
@@ -2382,18 +1725,10 @@
 
   APP.armOpenForms = function () {
     if (typeof NAV_GUARD === "undefined") return;
-    const top = (this.viewStack || []).slice(-1)[0];
-    const readOnly = !top || top.name === "hive_detail" || top.name === "hive_timeline" || top.name === "daily_follow" || top.name === "smart_notices";
-    if (readOnly) {
-      NAV_GUARD.clear();
-      return;
-    }
-    const live = document.querySelector("#appMain [data-live-inspection]");
-    if (live) return;
-    document.querySelectorAll("#appMain form").forEach((node) => {
+    document.querySelectorAll("#appMain form, #modalContainer [data-guard-form='true']").forEach((node) => {
       node.setAttribute("data-guard-form", "true");
     });
-    const form = document.querySelector("#appMain [data-guard-form='true']");
+    const form = document.querySelector("#modalContainer [data-guard-form='true'], #appMain [data-guard-form='true']");
     if (!form || (NAV_GUARD.isDirty && NAV_GUARD.saveCallback)) return;
     const label = form.getAttribute("data-guard-label") || "هذه الإضافة";
     NAV_GUARD.watchForm(label, function () {
@@ -2410,15 +1745,7 @@
   if (typeof NAV_GUARD !== "undefined" && !NAV_GUARD._discardWrapped) {
     const discardLeave = NAV_GUARD.handleDiscardAndLeave.bind(NAV_GUARD);
     NAV_GUARD.handleDiscardAndLeave = function () {
-      if (window.APP) {
-        const top = (APP.viewStack || []).slice(-1)[0];
-        if (top && top.name === "inspection_form" && typeof APP.clearInspectionDraft === "function") APP.clearInspectionDraft(top.hiveId);
-        try {
-          sessionStorage.setItem("murabbi_left_inspection", "1");
-          sessionStorage.removeItem("murabbi_live_inspection");
-        } catch (error) {}
-        APP._pendingInspectionPhotos = [];
-      }
+      if (window.APP) APP._pendingInspectionPhotos = [];
       return discardLeave();
     };
     NAV_GUARD._discardWrapped = true;
@@ -2441,9 +1768,9 @@
     this.ensureLogins();
     this.showLoginGate();
     if (sessionStorage.getItem("murabbi_session")) this.showDeviceLock();
-    setTimeout(() => {
-      if (typeof this.hydratePhotos === "function") this.hydratePhotos();
-    }, 2500);
+    if (typeof this.hydratePhotos === "function") {
+      this.hydratePhotos().then(() => this.render());
+    }
     if (!this._idleBound) {
       this._idleBound = true;
       this._lastInput = Date.now();
@@ -2452,9 +1779,6 @@
       };
       document.addEventListener("pointerdown", bump, true);
       document.addEventListener("keydown", bump, true);
-      document.addEventListener("input", bump, true);
-      document.addEventListener("change", bump, true);
-      document.addEventListener("focusin", bump, true);
       setInterval(() => {
         if (!this.state.settings.devicePinHash) return;
         if (Date.now() - this._lastInput < 10 * 60 * 1000) return;

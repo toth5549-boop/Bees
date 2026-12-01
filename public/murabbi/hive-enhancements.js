@@ -36,14 +36,14 @@
         const photo = (hive.photos || []).find((item) => item.id === id);
         if (!photo) return "";
         return (
-          '<button type="button" onclick="APP.openInspectionPhoto(\'' + hive.id + "','" + id + '\')" class="relative aspect-square rounded-xl overflow-hidden border border-slate-200 bg-slate-100">' +
-          '<img data-photo="' + id + '" src="' + (photo.dataUrl || "") + '" alt="صورة ' + side + '" class="w-full h-full object-cover" />' +
-          '<span class="absolute bottom-1 right-1 bg-black/70 text-white text-[9px] px-1 rounded">' + side + "</span></button>"
+          '<div class="relative rounded-lg overflow-hidden border border-slate-200 aspect-square bg-slate-100">' +
+          '<img src="' + photo.dataUrl + '" alt="صورة ' + side + '" class="w-full h-full object-cover" />' +
+          '<span class="absolute bottom-1 right-1 bg-black/70 text-white text-[9px] px-1 rounded">' + side + "</span></div>"
         );
       })
       .join("");
     if (!tiles) return "";
-    return '<div class="grid grid-cols-4 gap-1 pt-1">' + tiles + "</div>";
+    return '<div class="grid grid-cols-3 gap-1.5 pt-1">' + tiles + "</div>";
   };
 
   function compressImageFile(file) {
@@ -99,18 +99,15 @@
           const photo = {
             id: "ph_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
             date: new Date().toISOString().slice(0, 10),
-            time: new Date().toTimeString().slice(0, 5),
             storage: "local",
             dataUrl,
             side: side || "frame",
             isNonBeeDemo: false,
           };
           APP._pendingInspectionPhotos.push({ hiveId, side, photo });
-          if (typeof APP.persistInspectionDraft === "function") APP.persistInspectionDraft(hiveId);
-          if (typeof APP.paintPendingInspectionPhotos === "function") APP.paintPendingInspectionPhotos(hiveId);
           const hint = document.getElementById("inspectionPhotoHint");
           const count = APP._pendingInspectionPhotos.filter((item) => item.hiveId === hiveId).length;
-          if (hint && typeof APP.paintPendingInspectionPhotos !== "function") hint.textContent = "بانتظار حفظ الفحص: " + count + " صورة (لا تُحفظ قبل اعتماد الفحص)";
+          if (hint) hint.textContent = "بانتظار حفظ الفحص: " + count + " صورة (لا تُحفظ قبل اعتماد الفحص)";
         })
         .catch(() => APP.toast("⚠️ تعذر قراءة الصورة"));
     });
@@ -161,24 +158,21 @@
       "📸 إرفاق صورة برواز (WebP):</span>",
       "📸 إرفاق صورة برواز (WebP):</span>" + hint,
     );
-    if (!hive || hive.hiveCategory !== "traditional" || hive.webpCapture === false || (typeof APP.canAction === "function" && !APP.canAction("inspect_photo"))) {
-      return html
-        .replace("التقاط / اختيار صورة", "كاميرا الجوال")
-        .replace(
-          'class="mt-2 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold text-center cursor-pointer"',
-          'class="mt-2 py-4 rounded-2xl bg-emerald-700 text-white text-sm font-extrabold text-center cursor-pointer block"',
-        );
+    if (!hive || hive.hiveCategory !== "traditional") {
+      const live =
+        '<button type="button" onclick="APP.openInspectionCamera(\'' + (hive ? hive.id : hiveId) + '\')" class="mt-2 w-full py-2 rounded-lg bg-emerald-900 text-white text-xs font-extrabold">تشغيل الكاميرا المباشرة</button>';
+      return html.replace("التقاط / اختيار صورة", "تحميل صورة من الجهاز").replace("<!--/perm:inspect_photo-->", live + "<!--/perm:inspect_photo-->");
     }
     const block =
       '<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-2">' +
       '<div class="text-xs font-extrabold text-amber-950">صور الخلية البلدية داخل هذا الفحص</div>' +
       '<p class="text-[11px] text-amber-900">يمكن إرفاق أكثر من صورة للأمام وأكثر من صورة للخلف. تُحفظ مع الفحص وتظهر في الأرشيف مرة واحدة.</p>' +
       '<div class="grid grid-cols-2 gap-2">' +
-      '<label class="py-6 rounded-2xl bg-sky-600 text-white text-center cursor-pointer"><div class="text-3xl">▢</div><div class="text-sm font-extrabold mt-1">أمام</div>' +
+      '<label class="py-2 rounded-lg bg-white border border-amber-300 text-center text-[11px] font-extrabold text-amber-950 cursor-pointer">أمام' +
       '<input type="file" accept="image/*" capture="environment" multiple data-side="front" class="hidden" onchange="APP.handleHivePhotoWebpLocalSave(event, \'' +
       hive.id +
       "')\" /></label>" +
-      '<label class="py-6 rounded-2xl bg-amber-500 text-emerald-950 text-center cursor-pointer"><div class="text-3xl">▣</div><div class="text-sm font-extrabold mt-1">خلف</div>' +
+      '<label class="py-2 rounded-lg bg-white border border-amber-300 text-center text-[11px] font-extrabold text-amber-950 cursor-pointer">خلف' +
       '<input type="file" accept="image/*" capture="environment" multiple data-side="back" class="hidden" onchange="APP.handleHivePhotoWebpLocalSave(event, \'' +
       hive.id +
       "')\" /></label></div></div>";
@@ -193,55 +187,24 @@
     if (!hive) return;
     const modal = document.getElementById("modalContainer");
     modal.innerHTML =
-      '<div class="fixed inset-0 bg-black text-white flex flex-col">' +
-      '<div class="relative z-10 flex items-center justify-between px-3 py-2"><h3 class="font-extrabold text-sm">كاميرا ' + hive.code + ' • <span id="inspectZoomLabel">3×</span></h3><button type="button" onclick="APP.closeInspectionCamera()" class="w-10 h-10 rounded-full bg-white/20 font-bold">✕</button></div>' +
-      '<video id="inspectCameraVideo" autoplay playsinline muted class="absolute inset-0 w-full h-full object-cover origin-center" style="transform:scale(3)"></video>' +
-      '<div class="relative z-10 mt-auto p-3 space-y-2 bg-gradient-to-t from-black/80 to-transparent">' +
-      '<div class="flex justify-center gap-1">' +
-      [1, 2, 3, 5, 8].map((level) => '<button type="button" data-cam-zoom="' + level + '" onclick="APP.setInspectionCameraZoom(' + level + ')" class="min-w-11 px-2 py-2 rounded-full text-xs font-black" style="background:' + (level === 3 ? "#34d399" : "rgba(255,255,255,.18)") + ";color:" + (level === 3 ? "#052e16" : "#fff") + '">' + level + "×</button>").join("") +
-      "</div>" +
-      '<p id="inspectCameraMsg" class="text-[11px] text-center text-emerald-100">اختر التكبير ثم التقط. الافتراضي 3×.</p>' +
-      '<button type="button" onclick="APP.captureInspectionStill(\'' + hive.id + '\')" class="w-full py-4 rounded-full bg-white text-emerald-950 text-sm font-extrabold">التقاط</button></div></div>';
+      '<div class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-4 space-y-3">' +
+      '<div class="flex items-center justify-between"><h3 class="font-extrabold text-sm">كاميرا فحص ' + hive.code + '</h3><button type="button" onclick="APP.closeInspectionCamera()" class="w-8 h-8 rounded-full bg-slate-100 font-bold">✕</button></div>' +
+      '<video id="inspectCameraVideo" autoplay playsinline muted class="w-full aspect-video bg-black rounded-2xl object-cover"></video>' +
+      '<p id="inspectCameraMsg" class="text-[11px] text-slate-500">تُحفظ اللقطة مع الفحص عند الضغط على حفظ الفحص.</p>' +
+      '<button type="button" onclick="APP.captureInspectionStill(\'' + hive.id + '\')" class="w-full py-3 rounded-xl bg-emerald-700 text-white text-sm font-extrabold">التقاط</button></div>';
     modal.classList.remove("hidden");
     const video = document.getElementById("inspectCameraVideo");
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       document.getElementById("inspectCameraMsg").textContent = "هذا المتصفح لا يفتح الكاميرا المباشرة. استخدم تحميل الصورة.";
       return;
     }
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 } } }).then((stream) => {
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } }).then((stream) => {
       this._inspectCameraStream = stream;
       if (video) video.srcObject = stream;
-      this.setInspectionCameraZoom(this._inspectZoom || 3);
     }).catch(() => {
       const msg = document.getElementById("inspectCameraMsg");
       if (msg) msg.textContent = "لم تُفتح الكاميرا. اسمح بها من المتصفح، والموقع يجب أن يكون https.";
     });
-  };
-
-  APP.setInspectionCameraZoom = function (level) {
-    const steps = [1, 2, 3, 5, 8];
-    const zoom = steps.indexOf(Number(level)) >= 0 ? Number(level) : 3;
-    this._inspectZoom = zoom;
-    const video = document.getElementById("inspectCameraVideo");
-    const track = this._inspectCameraStream && this._inspectCameraStream.getVideoTracks ? this._inspectCameraStream.getVideoTracks()[0] : null;
-    const caps = track && track.getCapabilities ? track.getCapabilities() : {};
-    let hardware = 1;
-    if (track && caps.zoom) {
-      const max = Number(caps.zoom.max) || zoom;
-      const min = Number(caps.zoom.min) || 1;
-      hardware = Math.max(min, Math.min(zoom, max));
-      track.applyConstraints({ advanced: [{ zoom: hardware }] }).catch(function () {});
-    }
-    const digital = Math.max(1, zoom / (hardware || 1));
-    this._inspectDigitalZoom = digital;
-    if (video) video.style.transform = "scale(" + digital + ")";
-    document.querySelectorAll("[data-cam-zoom]").forEach(function (button) {
-      const on = Number(button.getAttribute("data-cam-zoom")) === zoom;
-      button.style.background = on ? "#34d399" : "rgba(255,255,255,.18)";
-      button.style.color = on ? "#052e16" : "#fff";
-    });
-    const label = document.getElementById("inspectZoomLabel");
-    if (label) label.textContent = zoom + "×";
   };
 
   APP.closeInspectionCamera = function () {
@@ -262,15 +225,10 @@
       this.toast("الكاميرا لم تجهز بعد");
       return;
     }
-    const zoom = Math.max(1, Number(this._inspectDigitalZoom) || Number(this._inspectZoom) || 3);
-    const viewW = video.videoWidth || 640;
-    const viewH = video.videoHeight || 480;
-    const cropW = viewW / zoom;
-    const cropH = viewH / zoom;
     const canvas = document.createElement("canvas");
-    canvas.width = Math.round(cropW);
-    canvas.height = Math.round(cropH);
-    canvas.getContext("2d").drawImage(video, (viewW - cropW) / 2, (viewH - cropH) / 2, cropW, cropH, 0, 0, canvas.width, canvas.height);
+    canvas.width = video.videoWidth || 640;
+    canvas.height = video.videoHeight || 480;
+    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
     const photo = {
       id: "ph_" + Date.now(),
       date: new Date().toISOString().slice(0, 10),

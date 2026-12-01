@@ -1043,9 +1043,10 @@
     return { en: tpl.en, am: tpl.am, via: "template", ar: tpl.ar, id: tpl.id };
   };
 
-  async function askProvider(app, opts, provider) {
-    const settings = app.state.settings || {};
-    const apiKey = provider === "gemini" ? settings.geminiApiKey : provider === "xai" ? settings.xaiApiKey : provider === "openai" ? settings.openaiApiKey : provider === "openrouter" ? settings.openrouterApiKey : provider === "groq" ? settings.groqApiKey : "";
+  APP.askAi = async function (opts) {
+    const settings = this.state.settings || {};
+    const provider = opts.provider || settings.aiProvider || "builtin";
+    const apiKey = provider === "gemini" ? settings.geminiApiKey : provider === "xai" ? settings.xaiApiKey : provider === "openai" ? settings.openaiApiKey : "";
     if (typeof window.murabbiAskAi !== "function") return { ok: false, error: "bridge" };
     try {
       return await window.murabbiAskAi({
@@ -1053,38 +1054,12 @@
         prompt: opts.prompt || "",
         images: opts.images || [],
         provider,
-        apiKey: provider === "builtin" ? "" : (apiKey || ""),
+        apiKey: apiKey || "",
         model: settings.aiModel || "",
       });
     } catch (error) {
       return { ok: false, error: "network" };
     }
-  }
-
-  APP.askAi = async function (opts) {
-    const settings = this.state.settings || {};
-    const provider = opts.provider || settings.aiProvider || "builtin";
-    const first = await askProvider(this, opts, provider);
-    if (first && first.ok) return first;
-    const builtinMiss = !first || first.error === "no_builtin" || first.error === "missing_key";
-    if (provider === "builtin" && builtinMiss) {
-      if (settings.groqApiKey) {
-        const routed = await askProvider(this, opts, "groq");
-        if (routed && routed.ok) return routed;
-        if (!settings.openrouterApiKey && !settings.xaiApiKey) return routed || first;
-      }
-      if (settings.openrouterApiKey) {
-        const routed = await askProvider(this, opts, "openrouter");
-        if (routed && routed.ok) return routed;
-        if (!settings.xaiApiKey) return routed || first;
-      }
-      if (settings.xaiApiKey) {
-        const saved = await askProvider(this, opts, "xai");
-        if (saved && saved.ok) return saved;
-        return saved || first;
-      }
-    }
-    return first;
   };
 
   APP.translateArabic = async function (text) {
@@ -1094,11 +1069,6 @@
     if (!hasArabic(text)) return { en: text, am: text, via: "local", ar: text };
     const ai = await this.askAi({ mode: "translate", prompt: text });
     if (ai && ai.ok && ai.en && ai.am) return { en: ai.en, am: ai.am, via: "ai", ar: text };
-    if (typeof this.webTranslate === "function") {
-      const en = await this.webTranslate(text, "en");
-      const am = await this.webTranslate(text, "am");
-      if (en || am) return { en: en || local.en, am: am || local.am, via: "web", ar: text };
-    }
     return local;
   };
 
@@ -1181,7 +1151,6 @@
             completedHiveIds: [],
             hiveDoneMeta: {},
             notes: "مرتبطة برسالة",
-            requirePhoto: /تصوير|صورة/.test(text),
             templateId: message.templateId || templateId || "",
             i18n: message.i18n,
           });
@@ -1205,12 +1174,10 @@
   APP.saveNewTask = function () {
     const title = (document.getElementById("taskTitle")?.value || "").trim();
     const templateId = document.getElementById("taskTemplateId")?.value || "";
-    const requirePhoto = Boolean(document.getElementById("taskRequirePhoto") && document.getElementById("taskRequirePhoto").checked);
     const ok = originalSaveTask.call(this);
     if (ok === false) return false;
     const task = (this.state.tasks || [])[0];
     if (task && title) {
-      task.requirePhoto = requirePhoto || /تصوير|صورة/.test(title + " " + (task.notes || ""));
       this.fillI18n(task, title, templateId);
       const ids = assigneeIds(task);
       this.pushWorkNotice({ kind: "task", title: task.title, taskId: task.id, userIds: ids });
@@ -1242,8 +1209,6 @@
   const originalMessages = APP.renderMessagesTab;
   APP.renderMessagesTab = function () {
     const html = originalMessages.call(this);
-    if (this.canSee && !this.canSee("view_messages_compose")) return html;
-    if (this.canAction && !this.canAction("msg_templates")) return html;
     const chips = ((this.state.messageTemplates || []).filter((item) => item.approved))
       .map((item) => '<button type="button" onclick="APP.composeFromTemplate(\'message\',\'' + item.id + '\')" class="px-2.5 py-1.5 rounded-full bg-white border border-emerald-200 text-[11px] font-extrabold text-emerald-900 shrink-0">' + esc(item.name) + "</button>")
       .join("");
@@ -1260,29 +1225,13 @@
     return APP.getAccessibleHives().some((hive) => hive.id === hiveId);
   }
 
-  APP.notifyTaskProgress = function (task) {
-    const total = (task.hiveIds || []).length;
-    const done = (task.completedHiveIds || []).length;
-    if (!total || !done) return;
-    const partial = done < total;
-    const title = (partial ? "تنفيذ جزئي " + done + " من " + total + ": " : "اكتملت المهمة: ") + (task.title || "تكليف");
-    const ids = []
-      .concat(task.createdById || [])
-      .concat(assigneeIds(task))
-      .concat((this.state.users || []).filter((user) => user.role === "admin").map((user) => user.id));
-    this.pushWorkNotice({ kind: partial ? "task-partial" : "task-done", title, taskId: task.id, userIds: Array.from(new Set(ids.filter(Boolean))) });
-  };
-
   APP.markHiveCompletedInTasks = function (hiveId, reason) {
     const why = reason || "action";
     (this.state.tasks || []).forEach((task) => {
       if (!(task.hiveIds || []).includes(hiveId)) return;
       task.completedHiveIds = task.completedHiveIds || [];
       task.hiveDoneMeta = task.hiveDoneMeta || {};
-      if (!task.completedHiveIds.includes(hiveId)) {
-        task.completedHiveIds.push(hiveId);
-        this.notifyTaskProgress(task);
-      }
+      if (!task.completedHiveIds.includes(hiveId)) task.completedHiveIds.push(hiveId);
       if (!task.hiveDoneMeta[hiveId]) task.hiveDoneMeta[hiveId] = why;
     });
   };
@@ -1296,11 +1245,8 @@
     }
     task.completedHiveIds = task.completedHiveIds || [];
     task.hiveDoneMeta = task.hiveDoneMeta || {};
-    if (!task.completedHiveIds.includes(hiveId)) {
-      task.completedHiveIds.push(hiveId);
-      task.hiveDoneMeta[hiveId] = "manual";
-      this.notifyTaskProgress(task);
-    } else task.hiveDoneMeta[hiveId] = "manual";
+    if (!task.completedHiveIds.includes(hiveId)) task.completedHiveIds.push(hiveId);
+    task.hiveDoneMeta[hiveId] = "manual";
     if (!this.saveState()) return;
     this.render();
     this.toast("تم التنفيذ على هذه الخلية");
@@ -1374,10 +1320,9 @@
       taskId: notice.taskId || "",
     });
     if (this.state.notices.length > 80) this.state.notices.length = 80;
-    const me = this.state.currentUserId;
-    if (typeof Notification !== "undefined" && Notification.permission === "granted" && me && (notice.userIds || []).includes(me)) {
+    if (typeof Notification !== "undefined" && Notification.permission === "granted") {
       try {
-        new Notification("المربي الذكي", { body: notice.title || "تكليف جديد", tag: notice.taskId || notice.title || "work" });
+        new Notification("المربي الذكي", { body: notice.title || "تكليف جديد" });
       } catch (error) {}
     }
   };
@@ -1432,182 +1377,7 @@
     this.toast(permission === "granted" ? "ستصل إشعارات التكليف لهذا الجهاز" : "لم يُسمح بالإشعار. يبقى التنبيه داخل التطبيق");
   };
 
-  function smartPing(title, tag) {
-    if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
-    try {
-      new Notification("المربي الذكي", { body: title, tag: tag || title });
-    } catch (error) {}
-  }
-
-  APP.noticeStillOpen = function (notice, userId) {
-    if (!notice || !(notice.userIds || []).includes(userId)) return false;
-    if (notice.tone === "task" || notice.tone === "late" || notice.go === "task") {
-      const task = (this.state.tasks || []).find((item) => item.id === notice.taskId);
-      if (!task || task.cancelledAt) return false;
-      const total = (task.hiveIds || []).length;
-      const done = (task.completedHiveIds || []).length;
-      return !(total && done >= total);
-    }
-    return !(notice.read && notice.read[userId]);
-  };
-
-  APP.paintSmartBell = function () {
-    const badge = document.getElementById("smartBellCount");
-    if (!badge) return;
-    const me = this.state && this.state.currentUserId;
-    const unread = (this.state.notices || []).filter((notice) => this.noticeStillOpen(notice, me)).length;
-    badge.textContent = unread > 9 ? "9+" : String(unread);
-    badge.classList.toggle("hidden", !unread);
-  };
-
-  APP.refreshSmartNotices = function () {
-    const me = this.state && this.state.currentUserId;
-    if (!me || !this.state) return;
-    const noticeKey = (this.state.tasks || []).reduce((sum, task) => sum + (task.completedHiveIds || []).length, (this.state.tasks || []).length) + ":" + (this.state.messages || []).length + ":" + (this.state.hives || []).length;
-    if (noticeKey === this._noticeKey && this._smartSig) {
-      this.paintSmartBell();
-      return;
-    }
-    this._noticeKey = noticeKey;
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const user = typeof this.getCurrentUser === "function" ? this.getCurrentUser() : null;
-    const myName = user && user.name ? user.name : "";
-    const wanted = [];
-    (this.state.tasks || []).forEach((task) => {
-      if (!assigneeIds(task).includes(me) || task.cancelledAt) return;
-      const total = (task.hiveIds || []).length;
-      const done = (task.completedHiveIds || []).length;
-      if (total && done >= total) return;
-      const overdue = task.dueDate && task.dueDate < todayStr;
-      const dueToday = task.dueDate === todayStr;
-      wanted.push({
-        smartKey: "task:" + task.id,
-        title: (overdue ? "مهمة متأخرة: " : dueToday ? "مهمة اليوم: " : "مهمة لم تُنفذ: ") + (task.title || "تكليف"),
-        userIds: [me],
-        taskId: task.id,
-        go: "task",
-        tone: overdue ? "late" : "task",
-      });
-    });
-    (this.state.messages || []).slice(0, 20).forEach((message) => {
-      const ids = message.toIds || [];
-      const to = String(message.to || "");
-      const mine = ids.includes(me) || to === "الجميع" || (myName && to.indexOf(myName) >= 0);
-      const fromMe = (message.fromId && message.fromId === me) || (myName && message.from === myName);
-      const read = (message.readReceipts || []).some((row) => row.userId === me);
-      if (!mine || fromMe || read) return;
-      wanted.push({
-        smartKey: "msg:" + message.id,
-        title: "رسالة: " + String(message.text || message.type || "توجيه").slice(0, 70),
-        userIds: [me],
-        go: "message",
-        tone: "message",
-      });
-    });
-    const hives = typeof this.getAccessibleHives === "function" ? this.getAccessibleHives() : [];
-    const limit = Date.now() - 14 * 86400000;
-    const stale = hives.filter((hive) => {
-      if (hive.status !== "active") return false;
-      const last = (hive.inspections || [])[0];
-      const when = last && last.date ? new Date(last.date).getTime() : 0;
-      return !when || when < limit;
-    });
-    if (stale.length) {
-      wanted.push({
-        smartKey: "stale:" + todayStr,
-        title: stale.length + " خلية بلا فحص منذ 14 يوماً",
-        userIds: [me],
-        go: "follow",
-        tone: "inspect",
-      });
-    }
-    const weak = hives.filter((hive) => this.getTrafficLight && this.getTrafficLight(hive).code === "weak");
-    if (weak.length) {
-      wanted.push({
-        smartKey: "weak:" + todayStr,
-        title: weak.length + " خلية ضعيفة تحتاج متابعة",
-        userIds: [me],
-        go: "weak",
-        tone: "weak",
-      });
-    }
-    const dueCare = (this.state.careLogs || []).filter((item) => item.followUp && item.followUp <= todayStr && !item.doneAt);
-    if (dueCare.length) {
-      wanted.push({
-        smartKey: "care:" + todayStr,
-        title: "متابعة صحية أو علاجية حان موعدها: " + dueCare.length,
-        userIds: [me],
-        go: "care",
-        tone: "care",
-      });
-    }
-    const capped = wanted.filter((item) => item.tone === "task" || item.tone === "late").slice(0, 6)
-      .concat(wanted.filter((item) => item.tone === "message").slice(0, 4))
-      .concat(wanted.filter((item) => item.tone !== "task" && item.tone !== "late" && item.tone !== "message"));
-    const signature = capped.map((item) => item.smartKey + "|" + item.title).join("~");
-    if (signature === this._smartSig) {
-      this.paintSmartBell();
-      return;
-    }
-    const previous = new Map((this.state.notices || []).filter((notice) => notice.smartKey).map((notice) => [notice.smartKey, notice]));
-    const primed = sessionStorage.getItem("murabbi_smart_primed") === "1";
-    const nextSmart = capped.map((item) => {
-      const old = previous.get(item.smartKey);
-      if (old) {
-        old.title = item.title;
-        old.go = item.go;
-        old.tone = item.tone;
-        old.taskId = item.taskId || "";
-        old.userIds = item.userIds;
-        return old;
-      }
-      if (primed) smartPing(item.title, item.smartKey);
-      return {
-        id: "sm_" + item.smartKey.replace(/[^\w:-]/g, ""),
-        smartKey: item.smartKey,
-        at: new Date().toISOString(),
-        read: {},
-        delivered: {},
-        userIds: item.userIds,
-        kind: "smart",
-        tone: item.tone,
-        title: item.title,
-        go: item.go,
-        taskId: item.taskId || "",
-      };
-    });
-    const manual = (this.state.notices || []).filter((notice) => !notice.smartKey);
-    this.state.notices = nextSmart.concat(manual).slice(0, 80);
-    this._smartSig = signature;
-    sessionStorage.setItem("murabbi_smart_primed", "1");
-    this.saveState();
-    this.paintSmartBell();
-    const unread = nextSmart.filter((notice) => !(notice.read && notice.read[me])).length;
-    if (unread && !sessionStorage.getItem("murabbi_smart_hello")) {
-      sessionStorage.setItem("murabbi_smart_hello", "1");
-      this.toast("لديك " + unread + " تنبيهاً. اضغط الجرس أعلى الشاشة");
-    }
-  };
-
-  APP.openSmartNotices = function () {
-    this.pushView({ name: "smart_notices" });
-  };
-
-  APP.openTaskHivePhoto = function (taskId, hiveId) {
-    this.openTaskInspection(taskId, hiveId);
-  };
-
-  APP.openTaskInspection = function (taskId, hiveId) {
-    const hive = (this.state.hives || []).find((item) => item.id === hiveId);
-    if (!hive) return;
-    this._taskFocus = { taskId, hiveId };
-    try { sessionStorage.removeItem("murabbi_left_inspection"); } catch (error) {}
-    this.pushView({ name: "inspection_form", hiveId: hiveId, taskId: taskId });
-  };
-
   APP.renderTasksTab = function () {
-    const showCreate = (!this.canSee || this.canSee("view_tasks_create")) && (!this.canAction || this.canAction("task_create"));
-    const showList = !this.canSee || this.canSee("view_tasks_list");
     const accessibleIds = new Set(this.getAccessibleHives().map((hive) => hive.id));
     const tasks = (this.state.tasks || []).filter((task) =>
       this.isAdmin() || task.assignedTo === this.state.currentUserId || (task.assignedToIds || []).includes(this.state.currentUserId) || (task.hiveIds || []).some((id) => accessibleIds.has(id)),
@@ -1623,9 +1393,6 @@
         ? task.assigneeNames
         : (task.assignedToIds || [task.assignedTo]).map((id) => this.state.users.find((user) => user.id === id)?.name || "غير محدد")
       ).join("، ");
-      const doneNames = (task.hiveIds || []).filter((id) => (task.completedHiveIds || []).includes(id)).map((id) => ((this.state.hives || []).find((hive) => hive.id === id) || {}).code).filter(Boolean);
-      const leftNames = (task.hiveIds || []).filter((id) => !(task.completedHiveIds || []).includes(id)).map((id) => ((this.state.hives || []).find((hive) => hive.id === id) || {}).code).filter(Boolean);
-      const wantsPhoto = task.requirePhoto || /تصوير|صورة/.test((task.title || "") + " " + (task.notes || ""));
       const rows = (task.hiveIds || []).map((hiveId) => {
         const hive = hiveOf(hiveId);
         if (!hive) return "";
@@ -1641,7 +1408,7 @@
             ? '<div class="text-left shrink-0"><div class="text-[11px] font-extrabold text-emerald-800">نُفذت</div><div class="text-[10px] text-emerald-700">' + whyText + '</div><button type="button" onclick="APP.undoTaskHive(\'' + task.id + "','" + hiveId + '\')" class="text-[10px] font-bold text-slate-500">تراجع</button></div>'
             : proof.blocked
               ? '<div class="text-left shrink-0"><div class="text-[11px] font-extrabold text-slate-700">تعذر</div><div class="text-[10px] text-slate-500">' + esc(proof.blocked) + '</div><button type="button" onclick="APP.clearHiveBlock(\'' + task.id + "','" + hiveId + '\')" class="text-[10px] font-bold text-emerald-800">إعادة فتح</button></div>'
-              : '<div class="flex flex-wrap gap-1 shrink-0 justify-end"><button type="button" onclick="APP.openTaskInspection(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-emerald-800 text-white text-[11px] font-extrabold">' + (wantsPhoto ? "تصوير وفحص" : "فحص") + '</button><button type="button" onclick="APP.markHiveWorkStarted(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-sky-50 text-sky-900 text-[11px] font-extrabold">بدأ</button><button type="button" onclick="APP.markTaskPlace(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-white border text-[11px] font-extrabold">موقع</button><button type="button" onclick="APP.blockHiveTask(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-slate-100 text-[11px] font-extrabold">تعذر</button><button type="button" onclick="APP.markTaskHiveExecuted(\'' + task.id + "','" + hiveId + '\')" class="px-3 py-2 rounded-xl bg-emerald-700 text-white text-[11px] font-extrabold">نفذت</button></div>') +
+              : '<div class="flex flex-wrap gap-1 shrink-0 justify-end"><button type="button" onclick="APP.markHiveWorkStarted(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-sky-50 text-sky-900 text-[11px] font-extrabold">بدأ</button><button type="button" onclick="APP.attachTaskPhoto(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-white border text-[11px] font-extrabold">صورة</button><button type="button" onclick="APP.markTaskPlace(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-white border text-[11px] font-extrabold">موقع</button><button type="button" onclick="APP.blockHiveTask(\'' + task.id + "','" + hiveId + '\')" class="px-2 py-2 rounded-xl bg-slate-100 text-[11px] font-extrabold">تعذر</button><button type="button" onclick="APP.markTaskHiveExecuted(\'' + task.id + "','" + hiveId + '\')" class="px-3 py-2 rounded-xl bg-emerald-700 text-white text-[11px] font-extrabold">نفذت</button></div>') +
           "</div>"
         );
       }).join("");
@@ -1654,15 +1421,12 @@
         '<div class="flex items-start justify-between gap-2"><div><h3 class="font-extrabold text-sm text-slate-900">' + esc(localized(task)) + "</h3>" +
         '<p class="text-[11px] text-slate-500">المكلّفون: <b>' + esc(names) + "</b> · الموعد: " + esc(task.dueDate || "") + "</p>" +
         (task.notes ? '<p class="text-[11px] text-slate-600 mt-0.5">' + esc(task.notes) + "</p>" : "") +
-        '<p class="text-[11px] font-bold text-emerald-800">أُنجز: ' + esc(doneNames.join("، ") || "لا شيء بعد") + "</p>" +
-        '<p class="text-[11px] font-bold text-rose-800">المتبقي: ' + esc(leftNames.join("، ") || "لا شيء") + "</p>" +
         '</div><span class="px-2.5 py-1 rounded-lg text-[11px] font-black shrink-0 ' + (waiting === "اكتملت" || waiting === "نُفذت" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900") + '">' + waiting + "</span></div>" +
         '<div class="text-[11px] text-slate-600">' + ticks + "</div>" +
         '<div class="flex flex-wrap gap-1.5">' +
         '<button type="button" onclick="APP.markTaskStarted(\'' + task.id + '\')" class="px-2 py-1 rounded-lg bg-sky-50 text-sky-900 text-[10px] font-extrabold">بدأ التنفيذ</button>' +
         '<button type="button" onclick="APP.blockTask(\'' + task.id + '\')" class="px-2 py-1 rounded-lg bg-amber-50 text-amber-950 text-[10px] font-extrabold">تعذر</button>' +
         (this.isAdmin() ? '<button type="button" onclick="APP.cancelTask(\'' + task.id + '\')" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[10px] font-extrabold">إلغاء مع الحفظ</button>' : "") +
-        (this.isAdmin() ? '<button type="button" onclick="APP.deleteRecord(\'task\',\'' + task.id + '\',\'\')" class="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-[11px] font-extrabold">حذف المهمة</button>' : "") +
         "</div>" +
         "<!--act:task:" + task.id + ':-->' +
         '<div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden"><div class="h-full ' + (pct === 100 ? "bg-emerald-600" : "bg-amber-500") + '" style="width:' + pct + '%"></div></div>' +
@@ -1673,12 +1437,10 @@
       '<div class="space-y-3 animate-fade-in">' +
       '<div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm space-y-2">' +
       '<div class="flex items-center justify-between gap-2"><div><h2 class="font-extrabold text-base text-slate-900">المهام</h2>' +
-      '<p class="app-hint text-[11px] text-slate-500">تُنجز كل خلية بالفحص أو التصوير أو الدعم، أو بزر تم التنفيذ.</p></div>' +
-      (showCreate ? '<button onclick="APP.openCreateTaskModal()" class="px-3.5 py-2 rounded-xl bg-emerald-700 text-white text-xs font-extrabold shrink-0">+ مهمة</button>' : '') +
-      '</div>' +
-      (showCreate ? '<div class="text-[11px] font-bold text-slate-500">مهام جاهزة</div><div class="flex gap-1.5 overflow-x-auto">' + chips + "</div>" : "") +
-      '</div>' +
-      (showList ? (cards || '<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">لا توجد مهام في نطاقك.</div>') : '') +
+      '<p class="text-[11px] text-slate-500">تُنجز كل خلية بالفحص أو التصوير أو الدعم، أو بزر تم التنفيذ.</p></div>' +
+      '<button onclick="APP.openCreateTaskModal()" class="px-3.5 py-2 rounded-xl bg-emerald-700 text-white text-xs font-extrabold shrink-0">+ مهمة</button></div>' +
+      '<div class="text-[11px] font-bold text-slate-500">مهام جاهزة</div><div class="flex gap-1.5 overflow-x-auto">' + chips + "</div></div>" +
+      (cards || '<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">لا توجد مهام في نطاقك.</div>') +
       "</div>"
     );
   };
@@ -1709,10 +1471,7 @@
       '<div class="grid grid-cols-2 gap-2">' +
       '<select id="newHivePartner" class="border border-slate-300 rounded-xl p-2.5 text-xs font-bold">' +
       this.state.partners.map((partner) => '<option value="' + esc(partner.code) + '">[' + esc(partner.code) + "] " + esc(partner.name) + "</option>").join("") +
-      '</select><input id="newHiveNum" type="text" readonly placeholder="رقم الخلية" class="border border-slate-300 rounded-xl p-2.5 text-center text-lg font-black" /></div>' +
-      '<div class="grid grid-cols-3 gap-1.5">' +
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, "⌫", 0].map((key) => '<button type="button" onclick="APP.padHiveNum(\'' + key + '\')" class="py-3 rounded-xl bg-slate-100 font-black">' + key + "</button>").join("") +
-      "</div>" +
+      '</select><input id="newHiveNum" type="text" placeholder="رقم الخلية" class="border border-slate-300 rounded-xl p-2.5 text-xs font-bold" /></div>' +
       '<div class="grid grid-cols-2 gap-2">' +
       '<input id="newHiveSite" type="text" value="النماص" placeholder="الموقع" class="border border-slate-300 rounded-xl p-2.5 text-xs font-bold" />' +
       '<input id="newHiveApiary" type="text" value="منحل شوكة 1" placeholder="المنحل" class="border border-slate-300 rounded-xl p-2.5 text-xs font-bold" /></div>' +
@@ -1733,14 +1492,6 @@
       button.className = "py-3 rounded-xl border text-xs font-extrabold " + (on ? "bg-emerald-800 text-white border-emerald-800" : "bg-white text-slate-700 border-slate-200");
     });
     NAV_GUARD.markDirty();
-  };
-
-  APP.padHiveNum = function (key) {
-    const input = document.getElementById("newHiveNum");
-    if (!input) return;
-    const current = String(input.value || "");
-    input.value = key === "⌫" ? current.slice(0, -1) : (current + key).slice(0, 6);
-    if (typeof NAV_GUARD !== "undefined") NAV_GUARD.markDirty();
   };
 
   APP.setNewHiveCapacity = function (value) {
@@ -1796,22 +1547,19 @@
       frameCapacity,
       framesInstalled,
       status,
-      queenYear: "",
-      queenOrigin: "",
-      pedigree: { queenCode: "", strain: "", year: "", motherCode: "", grandmotherCode: "", matingNotes: "" },
-      score: null,
-      framesBees: null,
-      framesBrood: null,
-      framesHoney: null,
-      framesPollen: null,
-      lastVarroaTreatment: "",
-      lastVarroaDate: "",
+      queenYear: status === "active" ? "2026" : "-",
+      queenOrigin: status === "active" ? "بلدي منتخب" : "-",
+      pedigree: { queenCode: status === "active" ? "Q-" + num : "-", strain: "بلدي منتخب", year: status === "active" ? "2026" : "-", motherCode: "-", grandmotherCode: "-", matingNotes: "" },
+      score: status === "active" ? 85 : 0,
+      framesBees: status === "active" ? 6 : 0,
+      framesBrood: status === "active" ? 4 : 0,
+      framesHoney: status === "active" ? 2 : 0,
+      lastVarroaTreatment: status === "active" ? "حمض الأوكساليك + الزيوت العطرية" : "-",
+      lastVarroaDate: status === "active" ? new Date().toISOString().slice(0, 10) : "-",
       notes: "",
       photos: [],
       inspections: [],
       transfers: [],
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
     };
     this.state.hives.push(newHive);
     if (!this.saveState()) {
@@ -1820,35 +1568,30 @@
     }
     this.forceCloseModal();
     this.render();
-    this.toast("تمت إضافة الخلية " + newHive.code + " — " + type + " — بلا تقييم حتى أول فحص");
+    this.toast("تمت إضافة الخلية " + newHive.code + " — " + type);
     return true;
   };
 
   APP.aiKeyPanelHtml = function () {
     const settings = this.state.settings || {};
     const provider = settings.aiProvider || "builtin";
-    const show = (name) => provider === name || (provider === "builtin" && name === "xai");
-    const box = (id, label, value, placeholder, visible) =>
-      '<div id="' + id + '" class="' + (visible ? "" : "hidden ") + '"><label class="font-bold text-slate-600">' + label + '</label><input data-ai-key type="password" value="' + esc(value || "") + '" placeholder="' + placeholder + '" autocomplete="off" class="w-full mt-1 border border-slate-300 rounded-xl p-2.5 text-slate-900 bg-white" dir="ltr" /></div>';
+    const box = (id, label, value, placeholder, show) =>
+      '<div id="' + id + '" class="' + (show ? "" : "hidden ") + '"><label class="font-bold text-slate-600">' + label + '</label><input data-ai-key type="password" value="' + esc(value || "") + '" placeholder="' + placeholder + '" class="w-full mt-1 border border-slate-300 rounded-xl p-2.5" /></div>';
     return (
       '<div class="rounded-2xl border border-purple-200 bg-purple-50 p-3 space-y-2">' +
-      '<div class="font-extrabold text-sm text-purple-950">مفتاح التحليل</div>' +
-      '<p class="text-[11px] text-purple-900">الصق مفتاح Groq الذي يبدأ بـ gsk_. النموذج openai/gpt-oss-120b. هذا النموذج يقرأ النص والترجمة، ولا يقرأ صور الفحص.</p>' +
-      '<label class="font-bold text-slate-600">المصدر</label>' +
-      '<select id="aiProviderInput" onchange="APP.onAiProviderChange(this.value)" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold bg-white text-slate-900">' +
-      '<option value="groq"' + (provider === "groq" ? " selected" : "") + ">Groq بمفتاحي</option>" +
-      '<option value="openrouter"' + (provider === "openrouter" ? " selected" : "") + ">OpenRouter بمفتاحي</option>" +
-      '<option value="builtin"' + (provider === "builtin" ? " selected" : "") + ">مدمج ثم المفتاح المحفوظ</option>" +
-      '<option value="xai"' + (provider === "xai" ? " selected" : "") + ">مفتاح Grok / xAI فقط</option>" +
+      '<div class="font-extrabold text-sm text-purple-950">مفتاح التحليل المباشر</div>' +
+      '<p class="text-[11px] text-purple-900">يُستخدم لتحليل الخلية والصور وترجمة الرسائل من العربية. المفتاح يبقى على هذا الجهاز ولا يُعرض في النتائج.</p>' +
+      '<label class="font-bold text-slate-600">مصدر الذكاء</label>' +
+      '<select id="aiProviderInput" onchange="APP.onAiProviderChange(this.value)" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold">' +
+      '<option value="builtin"' + (provider === "builtin" ? " selected" : "") + ">Grok المدمج إن كان متاحاً</option>" +
       '<option value="gemini"' + (provider === "gemini" ? " selected" : "") + ">Google Gemini بمفتاحي</option>" +
+      '<option value="xai"' + (provider === "xai" ? " selected" : "") + ">Grok / xAI بمفتاحي</option>" +
       '<option value="openai"' + (provider === "openai" ? " selected" : "") + ">OpenAI بمفتاحي</option></select>" +
-      box("aiKeyBox_groq", "مفتاح Groq", settings.groqApiKey, "gsk_...", provider === "groq" || provider === "builtin") +
-      box("aiKeyBox_openrouter", "مفتاح OpenRouter", settings.openrouterApiKey, "sk-or-v1-...", provider === "openrouter") +
-      box("aiKeyBox_xai", provider === "builtin" ? "مفتاح Grok الاحتياطي" : "مفتاح xAI", settings.xaiApiKey, "xai-...", show("xai")) +
-      box("aiKeyBox_gemini", "مفتاح Gemini", settings.geminiApiKey, "AIzaSy...", show("gemini")) +
-      box("aiKeyBox_openai", "مفتاح OpenAI", settings.openaiApiKey, "sk-...", show("openai")) +
+      box("aiKeyBox_gemini", "مفتاح Gemini", settings.geminiApiKey, "AIzaSy...", provider === "gemini") +
+      box("aiKeyBox_xai", "مفتاح xAI", settings.xaiApiKey, "xai-...", provider === "xai") +
+      box("aiKeyBox_openai", "مفتاح OpenAI", settings.openaiApiKey, "sk-...", provider === "openai") +
       '<label class="font-bold text-slate-600">النموذج (اختياري)</label>' +
-      '<input id="aiModelInput" value="' + esc(settings.aiModel || "") + '" placeholder="' + (provider === "groq" ? "openai/gpt-oss-120b" : provider === "openrouter" ? "openai/gpt-4o" : "فارغ = النموذج الافتراضي") + '" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs bg-white text-slate-900" dir="ltr" />' +
+      '<input id="aiModelInput" value="' + esc(settings.aiModel || "") + '" placeholder="يُترك فارغاً للنموذج الافتراضي" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs" />' +
       '<div class="grid grid-cols-2 gap-2">' +
       '<button type="button" onclick="APP.saveAiKeySettings()" class="py-2.5 rounded-xl bg-purple-800 text-white text-xs font-extrabold">حفظ المفتاح</button>' +
       '<button type="button" onclick="APP.testAiKey()" class="py-2.5 rounded-xl bg-white border border-purple-300 text-purple-950 text-xs font-extrabold">تجربة الاتصال</button></div>' +
@@ -1857,14 +1600,9 @@
   };
 
   APP.onAiProviderChange = function (value) {
-    document.getElementById("aiKeyBox_groq")?.classList.toggle("hidden", value !== "groq" && value !== "builtin");
-    document.getElementById("aiKeyBox_openrouter")?.classList.toggle("hidden", value !== "openrouter");
-    const showXai = value === "xai" || value === "builtin";
-    document.getElementById("aiKeyBox_xai")?.classList.toggle("hidden", !showXai);
-    document.getElementById("aiKeyBox_gemini")?.classList.toggle("hidden", value !== "gemini");
-    document.getElementById("aiKeyBox_openai")?.classList.toggle("hidden", value !== "openai");
-    const label = document.querySelector("#aiKeyBox_xai label");
-    if (label) label.textContent = value === "builtin" ? "مفتاح Grok الاحتياطي" : "مفتاح xAI";
+    ["gemini", "xai", "openai"].forEach((name) => {
+      document.getElementById("aiKeyBox_" + name)?.classList.toggle("hidden", value !== name);
+    });
   };
 
   APP.saveAiKeySettings = function () {
@@ -1876,8 +1614,6 @@
     settings.geminiApiKey = read("aiKeyBox_gemini");
     settings.xaiApiKey = read("aiKeyBox_xai");
     settings.openaiApiKey = read("aiKeyBox_openai");
-    settings.openrouterApiKey = read("aiKeyBox_openrouter");
-    settings.groqApiKey = read("aiKeyBox_groq");
     settings.aiModel = document.getElementById("aiModelInput")?.value.trim() || "";
     this.saveState();
     this.toast("تم حفظ إعداد التحليل");
@@ -1889,13 +1625,10 @@
     if (box) box.textContent = "جارٍ تجربة الاتصال…";
     const result = await this.askAi({ mode: "ping", prompt: "ping" });
     if (!box) return;
-    if (result && result.ok) box.textContent = ((this.state.settings || {}).aiProvider === "groq" ? "تم قبول مفتاح Groq. النص والترجمة يعملان. هذا النموذج لا يقرأ الصور." : "تم قبول المفتاح. الاتصال ناجح عبر " + ((this.state.settings || {}).aiProvider || "builtin") + ". التحليل والصور جاهزان.");
-    else if (result && result.error === "no_builtin") box.textContent = "التحليل المدمج غير متاح. اختر Gemini أو Grok والصق المفتاح ثم أعد التجربة.";
-    else if (result && result.error === "missing_key") box.textContent = "المفتاح غير محفوظ. الصقه ثم اضغط حفظ المفتاح.";
-    else if (result && String(result.error || "").indexOf("provider_402") === 0) box.textContent = "المفتاح صحيح، لكن رصيد OpenRouter لا يكفي لهذا النموذج. اترك النموذج openai/gpt-4o-mini أو اشحن الرصيد.";
-    else if (result && String(result.error || "").indexOf("provider_401") === 0) box.textContent = "المفتاح مرفوض. الصق مفتاح OpenRouter كاملاً، وهو يبدأ عادةً بـ sk-or.";
-    else if (result && String(result.error || "").indexOf("provider_403") === 0) box.textContent = "المفتاح موجود لكن الحساب لا يسمح بهذا الطلب. راجع صلاحية المفتاح.";
-    else box.textContent = "تعذر الاتصال: " + ((result && result.error) || "غير معروف") + ". تأكد أن المفتاح صحيح وأن المصدر المختار يطابقه.";
+    if (result && result.ok) box.textContent = "الاتصال ناجح. التحليل المباشر جاهز.";
+    else if (result && result.error === "no_builtin") box.textContent = "التحليل المدمج غير متاح هنا. اختر Gemini أو Grok والصق مفتاحك.";
+    else if (result && result.error === "missing_key") box.textContent = "ألصق المفتاح أولاً.";
+    else box.textContent = "تعذر الاتصال. تحقق من المفتاح ثم أعد المحاولة.";
   };
 
   const originalGemini = APP.callGeminiWithRetry;
@@ -1937,12 +1670,10 @@
   APP.aiStatusLine = function () {
     const settings = this.state.settings || {};
     const provider = settings.aiProvider || "builtin";
-    if (provider === "groq") return settings.groqApiKey ? "مفتاح Groq محفوظ. النموذج openai/gpt-oss-120b يقرأ النص ولا يقرأ الصور." : "ألصق مفتاح Groq الذي يبدأ بـ gsk_.";
-    if (provider === "openrouter") return settings.openrouterApiKey ? "مفتاح OpenRouter محفوظ، والنموذج openai/gpt-4o ما لم تغيّره." : "ألصق مفتاح OpenRouter الذي يبدأ بـ sk-or.";
     if (provider === "gemini") return settings.geminiApiKey ? "Gemini محفوظ على هذا الجهاز ويُستخدم في التحليل والترجمة." : "اختر Gemini من الإعدادات وألصق المفتاح.";
     if (provider === "xai") return settings.xaiApiKey ? "مفتاح Grok محفوظ على هذا الجهاز." : "ألصق مفتاح xAI في الإعدادات.";
     if (provider === "openai") return settings.openaiApiKey ? "مفتاح OpenAI محفوظ على هذا الجهاز." : "ألصق مفتاح OpenAI في الإعدادات.";
-    if (provider === "builtin") return settings.xaiApiKey ? "يُجرَّب المدمج أولاً، ثم مفتاح Grok المحفوظ على هذا الجهاز." : "يُستخدم المفتاح المدمج من الخادم. أضف مفتاح Grok الاحتياطي إذا لم ينجح الاختبار.";
+    return "التحليل المدمج يعمل إن كان الخادم مجهزاً، وإلا الصق مفتاح Gemini أو Grok.";
   };
 
   const originalTemplateEditor = APP.openTemplateEditor;
@@ -1988,152 +1719,4 @@
     }
     return originalSaveTemplate.call(this, kind);
   };
-
-  APP.expenseKindCatalog = function () {
-    if (!Array.isArray(this.state.expenseKinds) || !this.state.expenseKinds.length) {
-      this.state.expenseKinds = [
-        { id: "sugar", label: "سكر" },
-        { id: "feed", label: "تغذية" },
-        { id: "treat", label: "علاج" },
-        { id: "medicine", label: "أدوية" },
-        { id: "transport", label: "أجرة نقل" },
-        { id: "queen", label: "ملكات" },
-        { id: "tools", label: "أدوات وعدد" },
-        { id: "wax", label: "شمع وأساسات" },
-        { id: "general", label: "مصروف عام" },
-      ];
-    }
-    const salaries = (this.state.users || [])
-      .filter((user) => user.role !== "admin")
-      .map((user) => ({ id: "salary:" + user.id, label: "راتب " + String(user.name || "").split("-")[0].trim(), workerId: user.id }));
-    return this.state.expenseKinds.filter((item) => !String(item.id).startsWith("salary:")).concat(salaries);
-  };
-
-  APP.expenseMatchesPeriod = function (expense) {
-    const period = this.expensePeriod || "all";
-    const date = String((expense && expense.date) || "");
-    const now = new Date().toISOString().slice(0, 10);
-    if (period === "month" && date.slice(0, 7) !== now.slice(0, 7)) return false;
-    if (period === "year" && date.slice(0, 4) !== now.slice(0, 4)) return false;
-    const filter = this.expenseKindFilter || "all";
-    if (filter === "all") return true;
-    return expense.kindId === filter || expense.title === filter;
-  };
-
-  APP.setExpenseBrowse = function (period, kind) {
-    if (period) this.expensePeriod = period;
-    if (kind !== undefined) this.expenseKindFilter = kind;
-    this.render();
-  };
-
-  APP.showExpenseKindField = function (value) {
-    const box = document.getElementById("expCustomWrap");
-    if (box) box.classList.toggle("hidden", value !== "__new__");
-  };
-
-  APP.openAddExpenseModal = function () {
-    const options = this.expenseKindCatalog().map((item) => '<option value="' + item.id + '">' + item.label + "</option>").join("");
-    const modal = document.getElementById("modalContainer");
-    NAV_GUARD.watchForm("إضافة مصروف جديد", () => APP.saveNewExpense());
-    NAV_GUARD.pushHistoryState("modal_expense");
-    modal.innerHTML =
-      '<div data-guard-form="true" class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-3 animate-fade-in">' +
-      '<div class="flex items-center justify-between"><h3 class="font-extrabold text-base">إضافة مصروف جديد</h3><button type="button" onclick="APP.closeModal()" class="w-8 h-8 rounded-full bg-slate-100 font-bold">✕</button></div>' +
-      '<label class="block text-[11px] font-bold text-slate-600">بيان المصروف</label>' +
-      '<select id="expKind" onchange="APP.showExpenseKindField(this.value)" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold">' +
-      options +
-      '<option value="__new__">بيان جديد يُحفظ للإحصاء</option></select>' +
-      '<div id="expCustomWrap" class="hidden"><input id="expCustom" type="text" placeholder="اسم البيان، مثل علف بروتين" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold" /></div>' +
-      '<input id="expAmount" type="number" placeholder="المبلغ (ر.س)" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold" />' +
-      '<select id="expRule" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold">' +
-      '<option value="active_hives">توزيع على الخلايا العامرة فقط</option>' +
-      '<option value="monthly_fixed">مبلغ شهري ثابت (يوزع بالنسب)</option>' +
-      '<option value="percent_share">توزيع حسب النسبة الثابتة</option>' +
-      '<option value="all_hives">توزيع على كل الخلايا</option></select>' +
-      '<input id="expNotes" type="text" placeholder="ملاحظات اختيارية" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs" />' +
-      '<button type="button" onclick="APP.saveNewExpense()" class="w-full py-3 rounded-xl bg-emerald-700 text-white font-extrabold text-sm">حفظ المصروف</button></div>';
-    modal.classList.remove("hidden");
-  };
-
-  APP.saveNewExpense = function () {
-    const picked = (document.getElementById("expKind")?.value || "").trim();
-    let kindId = picked;
-    let title = "";
-    let workerId = "";
-    if (picked === "__new__") {
-      title = (document.getElementById("expCustom")?.value || "").trim();
-      if (!title) {
-        this.toast("اكتب اسم البيان الجديد");
-        return false;
-      }
-      kindId = "k_" + Date.now().toString(36);
-      this.expenseKindCatalog();
-      this.state.expenseKinds.push({ id: kindId, label: title });
-    } else {
-      const option = this.expenseKindCatalog().find((item) => item.id === picked);
-      if (!option) {
-        this.toast("اختر بيان المصروف");
-        return false;
-      }
-      title = option.label;
-      workerId = option.workerId || "";
-    }
-    const amount = parseFloat(document.getElementById("expAmount")?.value || "0");
-    if (!(amount > 0)) {
-      this.toast("أدخل المبلغ بشكل صحيح");
-      return false;
-    }
-    this.state.expenses.unshift({
-      id: "e_" + Date.now(),
-      title,
-      kindId,
-      workerId,
-      amount,
-      rule: document.getElementById("expRule").value,
-      date: new Date().toISOString().slice(0, 10),
-      notes: (document.getElementById("expNotes")?.value || "").trim(),
-    });
-    this.saveState();
-    this.forceCloseModal();
-    this.render();
-    this.toast("تم إضافة المصروف ضمن بيان " + title);
-    return true;
-  };
-
-  const originalExpenseList = APP.renderExpensesListSubTab;
-  if (typeof originalExpenseList === "function") {
-    APP.renderExpensesListSubTab = function () {
-      const html = originalExpenseList.apply(this, arguments);
-      const period = this.expensePeriod || "all";
-      const selected = this.expenseKindFilter || "all";
-      const periodBtn = (id, label) => '<button type="button" onclick="APP.setExpenseBrowse(\'' + id + '\')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold ' + (period === id ? "bg-slate-900 text-white" : "bg-white border") + '">' + label + "</button>";
-      const catalog = new Map();
-      this.expenseKindCatalog().forEach((item) => catalog.set(item.id, item.label));
-      (this.state.expenses || []).forEach((expense) => {
-        const key = expense.kindId || expense.title;
-        if (key && !catalog.has(key)) catalog.set(key, expense.title || key);
-      });
-      const inPeriod = (this.state.expenses || []).filter((expense) => {
-        const saved = this.expenseKindFilter;
-        this.expenseKindFilter = "all";
-        const ok = this.expenseMatchesPeriod(expense);
-        this.expenseKindFilter = saved;
-        return ok;
-      });
-      const sums = {};
-      inPeriod.forEach((expense) => {
-        const key = expense.kindId || expense.title || "أخرى";
-        sums[key] = (sums[key] || 0) + Number(expense.amount || 0);
-      });
-      const chips = ['<button type="button" onclick="APP.setExpenseBrowse(null,\'all\')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold shrink-0 ' + (selected === "all" ? "bg-emerald-800 text-white" : "bg-white border") + '">كل البيانات</button>']
-        .concat([...catalog.entries()].map(([id, label]) => {
-          const sum = Math.round((sums[id] || 0) * 100) / 100;
-          if (!sum && selected !== id) return "";
-          return '<button type="button" onclick="APP.setExpenseBrowse(null,\'' + id + '\')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold shrink-0 ' + (selected === id ? "bg-emerald-800 text-white" : "bg-white border") + '">' + label + " • " + sum + "</button>";
-        }))
-        .join("");
-      const panel = '<div class="bg-amber-50 border border-amber-200 rounded-2xl p-3 space-y-2"><div class="text-xs font-extrabold text-amber-950">إحصاء البيان</div><p class="text-[11px] text-amber-900">اضغط البيان لمعرفة مجموعه في المدة. راتب كل عامل بند مستقل، والبيان الجديد يُحفظ ويعود في المرة القادمة.</p><div class="flex gap-1.5">' + periodBtn("month", "هذا الشهر") + periodBtn("year", "هذه السنة") + periodBtn("all", "كل المدة") + '</div><div class="flex gap-1.5 overflow-x-auto">' + chips + "</div></div>";
-      return panel + html;
-    };
-  }
 })();
