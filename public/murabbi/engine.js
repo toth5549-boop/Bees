@@ -4563,7 +4563,7 @@
         }
         window.__murabbiDidBoot = true;
         const previewRoot = ((window.location.pathname || "").match(/^\/hds-[a-z0-9]+-\d+-[a-z0-9]+/i) || [""])[0];
-        if ('serviceWorker' in navigator) navigator.serviceWorker.register((previewRoot || "") + '/sw.js?build=v69', { scope: (previewRoot || "") + '/' }).catch(() => {});
+        if ('serviceWorker' in navigator) navigator.serviceWorker.register((previewRoot || "") + '/sw.js?build=v68-1', { scope: (previewRoot || "") + '/' }).catch(() => {});
         const manifests = document.querySelectorAll('link[rel="manifest"]');
         manifests.forEach((node, index) => {
           if (index === 0) node.setAttribute("href", "/manifest.webmanifest");
