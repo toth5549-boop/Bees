@@ -191,6 +191,20 @@ test("a hive deleted on one phone stays deleted on the other", () => {
   assert.equal(merged.settings.deletedRecords.includes("hives:h9"), true);
 });
 
+test("root fixes preserve nested inspection photo and worker operation handling", () => {
+  const engine = readFileSync(new URL("../public/murabbi/sync-engine.js", import.meta.url), "utf8");
+  assert.match(engine, /hydrate: true/);
+  assert.match(engine, /hive\[bucket\]\.unshift\(next\)/);
+  assert.match(engine, /await journalQueue/);
+  assert.match(engine, /قاعدة مشتركة غير مضبوطة/);
+  const core = readFileSync(new URL("../src/lib/murabbi-sync-core.ts", import.meta.url), "utf8");
+  assert.match(core, /WORKER_PUT_ENTITIES/);
+  assert.match(core, /if \(since > head\)/);
+  assert.match(core, /next\.inspections = inspections/);
+  assert.match(core, /rows\.unshift/);
+  assert.match(core, /MURABBI_TOKEN_SECRET/);
+});
+
 test("root sync preserves nested data and fixes plural entity names", () => {
   const engine = readFileSync(new URL("../public/murabbi/sync-engine.js", import.meta.url), "utf8");
   assert.match(engine, /const ENTITY_PLURAL/);
@@ -200,7 +214,7 @@ test("root sync preserves nested data and fixes plural entity names", () => {
   const core = readFileSync(new URL("../src/lib/murabbi-sync-core.ts", import.meta.url), "utf8");
   assert.doesNotMatch(core, /delete next\.inspections;/);
   assert.match(core, /gap: false/);
-  assert.match(core, /op\.kind === "put" \|\| op\.kind === "del"/);
+  assert.match(core, /parentTomb/);
 });
 
 test("root delete journal accepts any deleted hive tombstone field", () => {
@@ -356,7 +370,7 @@ test("live sync is incremental after the cursor and one tab holds the lock", () 
   assert.match(engine, /murabbi_cursor:main:/);
   assert.match(engine, /action: "pull", since: cursor/);
   assert.match(engine, /function lockName\(\)/);
-  assert.match(engine, /فجوة في التسلسل/);
+  assert.match(engine, /fetchMissingHives|ensureHiveOps/);
   assert.match(engine, /ensureHiveOps/);
   assert.doesNotMatch(engine, /ifAvailable: true/);
   assert.doesNotMatch(engine, /id === deviceId\(\)/);

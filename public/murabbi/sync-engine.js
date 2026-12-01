@@ -420,6 +420,11 @@
           }
         });
         if (!tomb) return;
+        if (hiveId && red[hiveId]) {
+          heads.set("del:" + key, { contentHash: "1" });
+          heads.delete(key);
+          return;
+        }
       }
       const delKey = "del:" + key;
       if (heads.get(delKey)) return;
@@ -1418,13 +1423,18 @@
       let hive = state.hives.find((item) => item && String(item.id) === entityId);
       if (!hive) {
         hive = Object.assign({ inspections: [], photos: [], transfers: [] }, body, { id: entityId });
+        projectHiveLight(hive);
         state.hives.push(hive);
         return;
       }
       Object.keys(body).forEach((key) => {
-        if (key === "inspections" || key === "photos" || key === "transfers") return;
+        if (key === "inspections" || key === "photos" || key === "transfers") {
+          if (op.hydrate && Array.isArray(body[key])) hive[key] = mergeList(hive[key], body[key], {});
+          return;
+        }
         hive[key] = body[key];
       });
+      if (op.hydrate) projectHiveLight(hive);
       return;
     }
     const bucket = entity === "inspection" ? "inspections" : entity === "photo" ? "photos" : entity === "transfer" ? "transfers" : "";
@@ -1440,7 +1450,7 @@
       hive[bucket] = Array.isArray(hive[bucket]) ? hive[bucket] : [];
       const index = hive[bucket].findIndex((item) => item && String(item.id) === entityId);
       const next = Object.assign({}, body, { id: entityId });
-      if (index < 0) hive[bucket].push(next);
+      if (index < 0) hive[bucket].unshift(next);
       else hive[bucket][index] = Object.assign({}, hive[bucket][index], next);
       if (bucket === "inspections") projectHiveLight(hive, next);
       return;
@@ -2084,6 +2094,14 @@
     } else if (latest.score != null && latest.score !== "") {
       hive.score = latest.score;
     }
+    if (latest.framesBees != null && latest.framesBees !== "") hive.framesBees = latest.framesBees;
+    if (latest.framesBrood != null && latest.framesBrood !== "") hive.framesBrood = latest.framesBrood;
+    if (latest.framesHoney != null && latest.framesHoney !== "") hive.framesHoney = latest.framesHoney;
+    if (latest.framesPollen != null && latest.framesPollen !== "") hive.framesPollen = latest.framesPollen;
+    if (latest.varroaTreatment) {
+      hive.lastVarroaTreatment = latest.varroaTreatment;
+      if (latest.date) hive.lastVarroaDate = latest.date;
+    }
   }
 
   function recordIsRecent(item) {
@@ -2224,12 +2242,32 @@
     return saved !== false;
   }
 
-  async function ensureHiveOps() {
-    if (!root.APP || !root.APP.state) return 0;
-    headsReady = false;
-    heads.clear();
-    const result = await queueJournal(root.APP.state);
-    return result && typeof result.wrote === "number" ? result.wrote : 0;
+  async function ensureHiveOps(pulled) {
+    const app = root.APP;
+    if (!app || !app.state) return 0;
+    if (!serverHasCatalog(pulled)) {
+      const hives = (app.state.hives || []).filter((hive) => hive && hive.id);
+      if (!hives.length) return 0;
+      heads.clear();
+      headsReady = true;
+      const res = await queueJournal(app.state);
+      return (res && res.wrote) || 0;
+    }
+    const remoteLive = new Set((pulled.hiveIds || []).map(String));
+    const remoteRed = new Set((pulled.redIds || []).map(String));
+    let rescued = 0;
+    (app.state.hives || []).forEach((hive) => {
+      const id = hive && hive.id ? String(hive.id) : "";
+      if (!id || remoteLive.has(id) || remoteRed.has(id) || DEMO_HIVE[id]) return;
+      if (!hiveIdIsRecent(id)) return;
+      heads.delete("hive:" + id);
+      (hive.inspections || []).forEach((item) => { if (item && item.id) heads.delete("inspection:" + item.id); });
+      (hive.photos || []).forEach((item) => { if (item && (item.id || item.mediaId)) heads.delete("photo:" + (item.id || item.mediaId)); });
+      rescued += 1;
+    });
+    if (!rescued) return 0;
+    const res = await queueJournal(app.state);
+    return (res && res.wrote) || 0;
   }
 
   function clearPoisonReds(state, serverReds) {
@@ -2254,6 +2292,7 @@
   }
 
   async function flushJournalOps() {
+    try { await journalQueue; } catch (error) { noteLag("journal"); }
     let db = null;
     try {
       db = await openDb();
@@ -2311,23 +2350,25 @@
 
   function applyRemoteReds(redIds, head) {
     const app = root.APP;
-    if (!app || !app.state) return false;
-    if (!redIds || !redIds.length) return true;
+    if (!app || !app.state) return { ok: false, changed: false };
+    if (!redIds || !redIds.length) return { ok: true, changed: false };
     const have = {};
     ((app.state.settings && app.state.settings.redKilledV58) || []).forEach((id) => { have[String(id)] = 1; });
     let changed = false;
     redIds.forEach((id) => {
       const key = String(id || "");
-      if (!key || have[key]) return;
+      if (!key) return;
+      const stillInList = (app.state.hives || []).some((hive) => hive && String(hive.id) === key);
+      if (have[key] && !stillInList) return;
       applyOneOp(app.state, { id: "red_" + key, at: Date.now(), kind: "del", entity: "hive", entityId: key, red: true, seq: head || 1 });
       have[key] = 1;
       changed = true;
     });
     if (changed) {
       sealHeads(app.state);
-      return applyCloudState(app, app.state) !== false;
+      return { ok: applyCloudState(app, app.state) !== false, changed: true };
     }
-    return true;
+    return { ok: true, changed: false };
   }
 
   function noteQuarantine(pulled) {
@@ -2353,24 +2394,32 @@
     return Number(pulled.head) > 0;
   }
 
-  async function fetchMissingHives(pulled) {
+  async function fetchMissingHives(pulled, forceAll) {
     const app = root.APP;
-    if (!app || !app.state) return false;
+    if (!app || !app.state) return { ok: false, changed: false };
     const have = {};
     (app.state.hives || []).forEach((hive) => { if (hive && hive.id) have[String(hive.id)] = 1; });
-    const need = (pulled.hiveIds || []).filter((id) => id && !have[String(id)]).slice(0, 80);
-    if (!need.length) return true;
-    let got = null;
-    try { got = await withTimeout(cloudCall({ action: "pull", want: need }), 20000); } catch (error) { got = null; }
-    ((got && got.hives) || []).forEach((hive) => {
-      if (!hive || !hive.id) return;
-      applyOneOp(app.state, { id: "body_" + hive.id, at: Date.now(), kind: "put", entity: "hive", entityId: String(hive.id), body: hive });
-    });
-    if (got && got.hives && got.hives.length) {
-      sealHeads(app.state);
-      return applyCloudState(app, app.state) !== false;
+    const allIds = (pulled.hiveIds || []).map(String).filter(Boolean);
+    const needAll = forceAll ? allIds : allIds.filter((id) => !have[id]);
+    if (!needAll.length) return { ok: true, changed: false };
+    let changed = false;
+    const target = forceAll ? needAll : needAll.slice(0, 80);
+    for (let i = 0; i < target.length; i += 80) {
+      const slice = target.slice(i, i + 80);
+      let got = null;
+      try { got = await withTimeout(cloudCall({ action: "pull", want: slice }), 20000); } catch (error) { got = null; }
+      if (!got || !got.ok) return { ok: false, changed: changed };
+      ((got && got.hives) || []).forEach((hive) => {
+        if (!hive || !hive.id) return;
+        applyOneOp(app.state, { id: "body_" + hive.id, at: Date.now(), kind: "put", entity: "hive", entityId: String(hive.id), body: hive, hydrate: true });
+        changed = true;
+      });
     }
-    return true;
+    if (changed) {
+      sealHeads(app.state);
+      return { ok: applyCloudState(app, app.state) !== false, changed: true };
+    }
+    return { ok: true, changed: false };
   }
 
   async function incrementalCycle() {
@@ -2380,10 +2429,10 @@
     let cursor = readCursor();
     if (cursor == null) cursor = 0;
     let pulled = null;
-    try {
-      pulled = await withTimeout(cloudCall({ action: "pull", since: cursor }), 20000);
-    } catch (error) {
-      pulled = null;
+    try { pulled = await withTimeout(cloudCall({ action: "pull", since: cursor }), 20000); } catch (error) { pulled = null; }
+    if (pulled && pulled.configured === false) {
+      setBadge(false, "قاعدة مشتركة غير مضبوطة");
+      return;
     }
     if (pulled && pulled.error === "sync_auth") {
       setBadge(false, "اضغط للمزامنة");
@@ -2396,22 +2445,20 @@
       return;
     }
     if (typeof pulled.serverNow === "number") root.__murabbiServerNow = Math.max(root.__murabbiServerNow || 0, pulled.serverNow);
+    let uiChanged = false;
     if (serverHasCatalog(pulled)) {
-      const savedReds = applyRemoteReds(pulled.redIds || [], pulled.head);
-      if (savedReds === false) {
+      const redRes = applyRemoteReds(pulled.redIds || [], pulled.head);
+      if (!redRes.ok) {
         setBadge(false, "تعذر حفظ العمليات");
         scheduleCloud();
         return;
       }
+      if (redRes.changed) uiChanged = true;
       noteQuarantine(pulled);
     }
-    try { await ensureHiveOps(); } catch (error) { noteLag("journal"); }
+    try { await ensureHiveOps(pulled); } catch (error) { noteLag("journal"); }
     let pushed = null;
-    try {
-      pushed = await flushJournalOps();
-    } catch (error) {
-      pushed = { ok: false };
-    }
+    try { pushed = await flushJournalOps(); } catch (error) { pushed = { ok: false }; }
     if (pushed && pushed.error === "sync_auth") {
       setBadge(false, "اضغط للمزامنة");
       offerSyncPassword(false);
@@ -2422,46 +2469,41 @@
       scheduleCloud();
       return;
     }
-    try {
-      pulled = await withTimeout(cloudCall({ action: "pull", since: cursor }), 20000);
-    } catch (error) {
-      pulled = null;
-    }
+    try { pulled = await withTimeout(cloudCall({ action: "pull", since: cursor }), 20000); } catch (error) { pulled = null; }
     if (!pulled || !pulled.ok) {
       setBadge(false, "تعذر السحابة");
       scheduleCloud();
       return;
     }
-    const savedReds = applyRemoteReds(pulled.redIds || [], pulled.head);
+    const redRes2 = applyRemoteReds(pulled.redIds || [], pulled.head);
     const savedOps = pulled.gap ? true : applyLoggedOps(pulled.ops || []);
-    const savedBodies = await fetchMissingHives(pulled);
-    if (savedReds === false || savedOps === false || savedBodies === false) {
+    const bodyRes = await fetchMissingHives(pulled, Boolean(pulled.gap));
+    if (!redRes2.ok || savedOps === false || !bodyRes.ok) {
       setBadge(false, "تعذر حفظ العمليات");
       scheduleCloud();
       return;
     }
+    if (redRes2.changed || bodyRes.changed || (pulled.ops || []).length) uiChanged = true;
     noteQuarantine(pulled);
-    const held = Object.keys(readQuarantine()).length;
-    if (pulled.gap) {
-      await settlePhone(pulled);
-      showCloudChanges();
-      const recoveryCursor = typeof pulled.head === "number" ? pulled.head : cursor;
-      writeCursor(recoveryCursor);
-      setBadge(false, held ? "فجوة في التسلسل · اكتملت اللقطة · " + held + " محلية لم تُرفع" : "فجوة في التسلسل · اكتملت اللقطة السحابية");
-      scheduleCloud();
-      return;
-    }
-    clearPoisonReds(root.APP.state, pulled.redIds || []);
     clearPoisonReds(root.APP.state, pulled.redIds || []);
     await settlePhone(pulled);
-    const next = typeof pulled.cursor === "number" ? pulled.cursor : cursor;
-    writeCursor(next);
-    const behind = typeof pulled.head === "number" && next < pulled.head;
+    const nextCursor = pulled.gap
+      ? (typeof pulled.head === "number" ? pulled.head : cursor)
+      : (typeof pulled.cursor === "number" ? pulled.cursor : cursor);
+    writeCursor(nextCursor);
+    const behind = typeof pulled.head === "number" && nextCursor < pulled.head;
     const stillMissing = (pulled.hiveIds || []).some((id) => id && !(root.APP.state.hives || []).some((hive) => hive && String(hive.id) === String(id)));
     if (behind || stillMissing || (pushed && pushed.pending > 0)) scheduleCloud();
-    const label = syncLabel(root.APP.state, { hiveIds: null, hiveCount: pulled.hiveCount });
+    const held = Object.keys(readQuarantine()).length;
+    const label = syncLabel(root.APP.state, { hiveIds: pulled.hiveIds || null, hiveCount: pulled.hiveCount });
     setBadge(true, held ? label + " · " + held + " محلية لم تُرفع" : label);
-    showCloudChanges();
+    if (uiChanged) showCloudChanges();
+    const now = Date.now();
+    if (now - lastMediaSync > 30000) {
+      lastMediaSync = now;
+      syncPhotos().catch(() => noteLag("photos"));
+      syncAudio().catch(() => noteLag("audio"));
+    }
   }
 
   function tellTabs(message) {
