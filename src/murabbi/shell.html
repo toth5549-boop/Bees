@@ -8,31 +8,33 @@
         title="رجوع للخلف داخل التطبيق">
         →
       </button>
+      <img src="/icon-192.png" alt="" width="36" height="36" class="w-9 h-9 rounded-full object-contain shrink-0" />
       <div class="min-w-0">
         <div class="flex items-center gap-1.5 flex-wrap">
-          <h1 id="headerTitle" class="font-extrabold text-sm sm:text-base tracking-tight truncate">منحل شوكة النماص</h1>
+          <h1 id="headerTitle" class="font-extrabold text-sm sm:text-base tracking-tight truncate">المربي الذكي</h1>
+          <span id="buildStamp" class="shrink-0 text-[10px] font-black px-1.5 py-0.5 rounded-md bg-amber-300 text-emerald-950">٦٩</span>
           <span id="dirtyBadgeIndicator" class="hidden text-[9px] font-extrabold px-1.5 py-0.5 rounded-md bg-rose-500 text-white animate-pulse">تعديل غير محفوظ</span>
         </div>
-        <p id="headerSubtitle" class="text-[10px] sm:text-[11px] text-emerald-200 truncate">المُربّي الذكي • النظام الميداني المتكامل</p>
+        <p id="headerSubtitle" class="text-[10px] sm:text-[11px] text-emerald-200 truncate">منحل شوكة النماص</p>
       </div>
     </div>
 
     <div class="flex items-center gap-1.5 shrink-0">
       <button id="installPwaBtn" onclick="installMurabbiPwa()" aria-label="تثبيت التطبيق" title="تثبيت المُربّي الذكي"
         class="hidden w-8 h-8 rounded-xl bg-amber-400 text-emerald-950 active:scale-95 items-center justify-center text-sm font-black shrink-0 transition">⬇</button>
-      <!-- مبدل اللغات الفوري للعمالة (العربية | English | አማርኛ) -->
-      <div id="langSwitcher" class="flex items-center bg-emerald-950/60 border border-emerald-700/70 rounded-xl p-0.5 text-[10px] font-extrabold max-w-[46vw] overflow-x-auto no-scrollbar">
-        <button onclick="APP.setLang('ar')" data-lang-btn="ar" class="px-1.5 py-1 rounded-lg bg-amber-400 text-emerald-950">عربي</button>
-        <button onclick="APP.setLang('en')" data-lang-btn="en" class="px-1.5 py-1 rounded-lg text-emerald-200">EN</button>
-        <button onclick="APP.setLang('am')" data-lang-btn="am" class="px-1.5 py-1 rounded-lg text-emerald-200">አማ</button>
-      </div>
+      <select id="langSwitcher" onchange="APP.setLang(this.value)" aria-label="اللغة"
+        class="max-w-[38vw] rounded-xl border border-emerald-600 bg-emerald-950 px-2 py-1 text-[11px] font-extrabold text-amber-200">
+        <option value="ar">العربية</option>
+      </select>
 
       <!-- شارة المزامنة السحابية -->
-      <span id="syncStatusBadge" class="hidden sm:inline-block text-[10px] px-2 py-1 rounded-lg bg-emerald-800/80 text-emerald-100 border border-emerald-700/60">
-        محلي فقط
+      <span id="syncStatusBadge" class="inline-block text-[10px] px-2 py-1 rounded-lg bg-emerald-800/80 text-emerald-100 border border-emerald-700/60">
+        تتم المزامنة…
       </span>
 
-      <button type="button" onclick="APP.logout()" class="text-[10px] font-bold bg-white/10 hover:bg-white/20 px-2 py-1.5 rounded-xl">خروج</button>
+      <button id="smartBell" type="button" onclick="APP.openSmartNotices()" aria-label="الإشعارات" title="الإشعارات الذكية" class="relative w-8 h-8 rounded-xl bg-white/10 text-sm shrink-0">
+        🔔<span id="smartBellCount" class="hidden absolute -top-1 -left-1 min-w-4 h-4 px-0.5 rounded-full bg-rose-600 text-white text-[9px] font-black leading-4 text-center">0</span>
+      </button>
       <!-- زر تبديل الحساب النشط -->
       <button onclick="APP.switchTab('settings')" id="currentUserBadge"
         class="text-xs font-bold bg-white/15 hover:bg-white/25 active:scale-95 px-2.5 py-1.5 rounded-xl flex items-center gap-1 transition">
@@ -78,10 +80,18 @@
   <!-- ===================================================================== -->
   <!-- 4. حاوية النوافذ المنبثقة (Modals) + نافذة حماية التعديلات (V4 Guard) -->
   <!-- ===================================================================== -->
-  <div id="modalContainer" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"></div>
+  <div id="modalContainer" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"></div>
 
   <!-- نافذة السؤال الثلاثي عند محاولة الخروج من شاشة بها بيانات غير محفوظة -->
   <div id="unsavedGuardModal" class="hidden fixed inset-0 z-[9999] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"></div>
+  <div id="exitAppModal" class="hidden fixed inset-0 z-[10000] bg-black/70 flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-sm w-full p-5 text-right space-y-3 shadow-2xl">
+      <h3 class="font-black text-lg text-slate-900">الصفحة الرئيسية</h3>
+      <p class="text-sm text-slate-600">هل تريد الخروج وإغلاق التطبيق، أم البقاء في المربي الذكي؟</p>
+      <button type="button" onclick="APP.exitMurabbiApp()" class="w-full py-3 rounded-xl bg-rose-700 text-white font-extrabold">الخروج وإغلاق التطبيق</button>
+      <button type="button" onclick="APP.stayInApp()" class="w-full py-3 rounded-xl bg-emerald-800 text-white font-extrabold">البقاء</button>
+    </div>
+  </div>
 
   <!-- شريط الإشعارات الميدانية السريعة (Toast) -->
-  <div id="toastBanner" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-[10000] bg-slate-900 text-white px-4 py-2.5 rounded-2xl shadow-xl text-xs font-bold border border-amber-400/70 text-center max-w-[92vw]"></div>
+  <div id="toastBanner" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-[10020] bg-slate-900 text-white px-4 py-2.5 rounded-2xl shadow-xl text-xs font-bold border border-amber-400/70 text-center max-w-[92vw]"></div>

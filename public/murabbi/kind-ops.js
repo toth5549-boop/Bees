@@ -120,6 +120,7 @@
       { code: "ar", name: "العربية", dir: "rtl", builtin: true },
       { code: "en", name: "English", dir: "ltr", builtin: true },
       { code: "am", name: "አማርኛ", dir: "ltr", builtin: true },
+      { code: "aa", name: "عفرية", dir: "ltr", builtin: true },
     ];
     base.forEach((item) => {
       if (!this.state.languages.some((lang) => lang.code === item.code)) this.state.languages.push(item);
@@ -127,8 +128,8 @@
     const codes = new Set(this.state.languages.map((lang) => lang.code));
     if (!codes.has(this.state.lang)) this.state.lang = "ar";
     this.registerUiPhrases();
-    if (removedAuto || this.state.baseLangV !== 2) {
-      this.state.baseLangV = 2;
+    if (removedAuto || this.state.baseLangV !== 3) {
+      this.state.baseLangV = 3;
       this.saveState();
       if (typeof this.applyLanguage === "function") this.applyLanguage();
     }
@@ -142,14 +143,18 @@
     const key = String(raw || "").trim().replace(/\s+/g, "");
     if (key.length < 16) return "";
     let provider = "";
-    if (key.indexOf("AIza") === 0) provider = "gemini";
+    if (key.indexOf("gsk_") === 0) provider = "groq";
+    else if (key.indexOf("AIza") === 0) provider = "gemini";
     else if (key.indexOf("xai-") === 0) provider = "xai";
+    else if (key.indexOf("sk-or-") === 0) provider = "openrouter";
     else if (key.indexOf("sk-") === 0) provider = "openai";
     else return "";
     const settings = this.state.settings;
     if (provider === "gemini") settings.geminiApiKey = key;
     if (provider === "xai") settings.xaiApiKey = key;
     if (provider === "openai") settings.openaiApiKey = key;
+    if (provider === "openrouter") settings.openrouterApiKey = key;
+    if (provider === "groq") settings.groqApiKey = key;
     settings.aiProvider = provider;
     this.saveState();
     return provider;
@@ -161,7 +166,9 @@
     const settings = this.state.settings || (this.state.settings = {});
     if (!settings.aiProvider) settings.aiProvider = "builtin";
     if (settings.aiProvider === "builtin") {
-      if (settings.geminiApiKey) settings.aiProvider = "gemini";
+      if (settings.groqApiKey) settings.aiProvider = "groq";
+      else if (settings.openrouterApiKey) settings.aiProvider = "openrouter";
+      else if (settings.geminiApiKey) settings.aiProvider = "gemini";
       else if (settings.xaiApiKey) settings.aiProvider = "xai";
       else if (settings.openaiApiKey) settings.aiProvider = "openai";
     }
@@ -171,7 +178,7 @@
     }
     const ping = await this.askAi({ mode: "ping", provider: "builtin", prompt: "ping" });
     settings.aiBuiltinReady = !!(ping && ping.ok);
-    if (settings.aiBuiltinReady && !settings.geminiApiKey && !settings.xaiApiKey && !settings.openaiApiKey) {
+    if (settings.aiBuiltinReady && !settings.geminiApiKey && !settings.xaiApiKey && !settings.openaiApiKey && !settings.openrouterApiKey && !settings.groqApiKey) {
       settings.aiProvider = "builtin";
     }
     this.saveState();
@@ -180,7 +187,7 @@
   APP.commitPastedAiKey = function (value) {
     const provider = this.detectAndStoreAiKey(value);
     if (!provider) {
-      this.toast("لم يُعرف المفتاح. الصق مفتاح Gemini أو xAI أو OpenAI");
+      this.toast("لم يُعرف المفتاح. الصق مفتاح Groq الذي يبدأ بـ gsk_");
       return;
     }
     this.toast("حُفظ مفتاح " + provider + " على هذا الجهاز");
@@ -197,7 +204,7 @@
     }
     const provider = this.detectAndStoreAiKey(text);
     if (!provider) {
-      this.toast("لم يُعثر في الحافظة على مفتاح Gemini أو xAI أو OpenAI");
+      this.toast("لم يُعثر في الحافظة على مفتاح Groq أو OpenRouter");
       return;
     }
     this.toast("حُفظ مفتاح " + provider + " تلقائياً");
@@ -215,17 +222,19 @@
         '<p class="text-[11px] text-slate-500">لا تُسحب المفاتيح من الإنترنت. الصق مفتاحك هنا فيُعرف نوعه ويُحفظ على هذا الجهاز. Grok المدمج ' +
         (ready ? "جاهز على الخادم." : "يُجرَّب تلقائياً عند فتح التطبيق.") +
         "</p>" +
-        '<input id="aiKeyCatch" type="password" placeholder="الصق AIza… أو xai-… أو sk-…" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs" onchange="APP.commitPastedAiKey(this.value)" />' +
+        '<input id="aiKeyCatch" type="password" placeholder="الصق gsk_… أو sk-or-…" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs" onchange="APP.commitPastedAiKey(this.value)" />' +
         '<button type="button" onclick="APP.pasteAiKeyFromClipboard()" class="w-full py-2.5 rounded-xl bg-slate-900 text-white text-xs font-extrabold">قراءة الحافظة وحفظ المفتاح</button></div>'
       );
     };
   }
 
   function select(id, label, options, current) {
+    const opts = [["", "لم يُفحص"]].concat(options);
+    const cur = current == null ? "" : String(current);
     return (
       '<label class="block text-[11px] font-bold text-slate-600">' + esc(label) + "</label>" +
       '<select id="' + id + '" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-bold mb-2">' +
-      options.map((opt) => '<option value="' + esc(opt[0]) + '"' + (String(current || "") === opt[0] ? " selected" : "") + ">" + esc(opt[1]) + "</option>").join("") +
+      opts.map((opt) => '<option value="' + esc(opt[0]) + '"' + (cur === opt[0] ? " selected" : "") + ">" + esc(opt[1]) + "</option>").join("") +
       "</select>"
     );
   }
@@ -237,34 +246,38 @@
     );
   }
 
-  function kindPanel(hive, inspect) {
-    const state = hive.kindState || {};
-    const bits = ['<div class="rounded-2xl border border-amber-200 bg-amber-50 p-3 space-y-1"><div class="text-xs font-extrabold text-amber-950">' + esc(KIND_LABELS[kindKey(hive)] || "") + "</div>"];
-    if (kindKey(hive) === "modern") {
-      if (inspect.supers) bits.push(numField("insSupers", "عدد العاسلات", hive.supers || 0));
-      if (inspect.pattern) bits.push(select("insPattern", "انتظام الحضنة", [["even", "منتظمة"], ["spotty", "متقطعة"], ["drone", "ذكرية"]], state.pattern || "even"));
-      if (inspect.feed) bits.push(select("insFeed", "التغذية", [["none", "لا توجد"], ["sugar", "محلول سكري"], ["protein", "تغذية بروتين"]], state.feed || "none"));
-    } else {
-      if (inspect.strength) bits.push(select("insStrength", "قوة الطائفة", [["weak", "ضعيفة"], ["medium", "متوسطة"], ["strong", "قوية"], ["swarm", "في طور الطرد"]], state.strength || "medium"));
-      if (inspect.brood) bits.push(select("insBroodLevel", "الحضنة", [["none", "لا حضنة"], ["low", "قليلة"], ["mid", "متوسطة"], ["high", "وفيرة"]], state.brood || "mid"));
-      if (inspect.honey) bits.push(select("insHoneyStore", "مخزون العسل", [["empty", "فارغ"], ["quarter", "ربع"], ["half", "نصف"], ["full", "ممتلئ"]], state.honey || "quarter"));
-      if (inspect.entrance) bits.push(select("insEntrance", "فتحة المدخل", [["tight", "ضيقة"], ["normal", "طبيعية"], ["wide", "واسعة"]], state.entrance || "normal"));
-      if (inspect.length) bits.push(numField("insLogLength", "طول الجذع بالتقريب (سم)", state.logLength || ""));
-      if (inspect.cover) bits.push(select("insCover", "غطاء الجذع", [["sound", "سليم"], ["cracked", "متشقق"], ["open", "مفتوح"]], state.cover || "sound"));
-      if (inspect.discs) bits.push(numField("insDiscCount", "عدد أقراص الشمراني", state.discCount || hive.kindState?.discCount || 0));
-      if (inspect.box) bits.push(select("insBoxSize", "حجم صندوق المحايل", [["small", "صغير"], ["medium", "وسط"], ["large", "كبير"]], state.boxSize || "medium"));
-      if (inspect.mouth) bits.push(select("insMouth", "النحل على فوهة الجيزاني", [["low", "قليل"], ["mid", "متوسط"], ["high", "كثيف"]], state.mouth || "mid"));
-    }
-    bits.push("</div>");
-    return bits.join("");
+  function workerAllows(action) {
+    if (typeof APP.isAdmin === "function" && APP.isAdmin()) return true;
+    if (typeof APP.canAction !== "function") return true;
+    return APP.canAction(action);
   }
 
-  function hiddenFrames(hive) {
+  function kindPanel(hive, inspect) {
+    const state = hive.kindState || {};
+    const bits = [];
+    const traditional = kindKey(hive) !== "modern";
+    if (!traditional) {
+      if (inspect.supers && workerAllows("inspect_precise")) bits.push(numField("insSupers", "عدد العاسلات", hive.supers || 0));
+      if (inspect.pattern && workerAllows("inspect_brood")) bits.push(select("insPattern", "انتظام الحضنة", [["even", "منتظمة"], ["spotty", "متقطعة"], ["drone", "ذكرية"]], ""));
+      if (inspect.feed && workerAllows("inspect_notes")) bits.push(select("insFeed", "التغذية", [["none", "لا توجد"], ["sugar", "محلول سكري"], ["protein", "تغذية بروتين"]], ""));
+    } else if (workerAllows("hive_inspect")) {
+      if (inspect.entrance) bits.push(select("insEntrance", "فتحة المدخل", [["tight", "ضيقة"], ["normal", "طبيعية"], ["wide", "واسعة"]], ""));
+      if (inspect.length) bits.push(numField("insLogLength", "طول الجذع بالتقريب (سم)", ""));
+      if (inspect.cover) bits.push(select("insCover", "غطاء الجذع", [["sound", "سليم"], ["cracked", "متشقق"], ["open", "مفتوح"]], ""));
+      if (inspect.discs) bits.push(numField("insDiscCount", "عدد أقراص الشمراني", ""));
+      if (inspect.box) bits.push(select("insBoxSize", "حجم صندوق المحايل", [["small", "صغير"], ["medium", "وسط"], ["large", "كبير"]], ""));
+      if (inspect.mouth) bits.push(select("insMouth", "النحل على فوهة الجيزاني", [["low", "قليل"], ["mid", "متوسط"], ["high", "كثيف"]], ""));
+    }
+    if (!bits.length) return "";
+    return '<div data-kind-panel="1" data-kind-key="' + esc(kindKey(hive)) + '" class="rounded-2xl border border-amber-200 bg-amber-50 p-3 space-y-1"><div class="text-xs font-extrabold text-amber-950">' + esc(KIND_LABELS[kindKey(hive)] || "") + "</div>" + bits.join("") + "</div><!--/kind-panel-->";
+  }
+
+  function hiddenFrames() {
     return (
-      '<input type="hidden" id="insFramesBees" value="' + Number(hive.framesBees || 0) + '" />' +
-      '<input type="hidden" id="insFramesBrood" value="' + Number(hive.framesBrood || 0) + '" />' +
-      '<input type="hidden" id="insFramesHoney" value="' + Number(hive.framesHoney || 0) + '" />' +
-      '<input type="hidden" id="insFramesPollen" value="' + Number(hive.framesPollen || 0) + '" />'
+      '<input type="hidden" id="insFramesBees" value="" />' +
+      '<input type="hidden" id="insFramesBrood" value="" />' +
+      '<input type="hidden" id="insFramesHoney" value="" />' +
+      '<input type="hidden" id="insFramesPollen" value="" />'
     );
   }
 
@@ -282,13 +295,11 @@
     if (key !== "modern" || inspect.frames === false) {
       const start = html.indexOf(frameAnchor);
       const statusAt = html.indexOf(statusAnchor, start + 1);
-      if (start >= 0 && statusAt > start) html = html.slice(0, start) + hiddenFrames(hive) + panel + html.slice(statusAt);
+      if (start >= 0 && statusAt > start) html = html.slice(0, start) + "<!--visual-inspect-slot-->" + hiddenFrames() + panel + html.slice(statusAt);
     } else {
       const statusAt = html.indexOf(statusAnchor);
       if (statusAt >= 0) html = html.slice(0, statusAt) + panel + html.slice(statusAt);
     }
-    if (inspect.queen === false) html = html.replace(/<!--perm:inspect_queen-->[\s\S]*?<!--\/perm:inspect_queen-->/, "");
-    if (inspect.varroa === false) html = html.replace(/<!--perm:inspect_varroa-->[\s\S]*?<!--\/perm:inspect_varroa-->/, "");
     html = html.replace("تسجيل فحص الخلية " + hive.code, "فحص " + (KIND_LABELS[key] || "") + " • " + hive.code);
     return html;
   };
@@ -354,7 +365,14 @@
     if (!hive) return;
     this.ensureKindProfiles();
     const key = kindKey(hive);
-    const ops = this.state.settings.kindOps[key].ops;
+    const ops = (this.state.settings.kindOps[key].ops || []).filter((op) => {
+      const action = { brood: "xfer_brood", honey: "xfer_honey", bees: "xfer_bees", pollen: "xfer_honey", comb: "xfer_comb", disc: "xfer_comb" }[op.id] || "hive_boost";
+      return workerAllows(action);
+    });
+    if (!ops.length) {
+      this.toast("خيارات النقل غير ظاهرة لهذا الحساب");
+      return;
+    }
     const same = this.state.hives.filter((item) => item.id !== hive.id && kindKey(item) === key);
     const others = same.length ? same : this.state.hives.filter((item) => item.id !== hive.id);
     const modal = document.getElementById("modalContainer");
@@ -364,7 +382,7 @@
       '<div data-guard-form="true" class="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-3 animate-fade-in max-h-[90vh] overflow-y-auto">' +
       '<div class="flex items-center justify-between"><h3 class="font-extrabold text-base text-amber-950">دعم وسحب — ' + esc(KIND_LABELS[key]) + " " + esc(hive.code) +
       '</h3><button type="button" onclick="APP.closeModal()" class="w-8 h-8 rounded-full bg-slate-100 font-bold">✕</button></div>' +
-      '<p class="text-[11px] text-slate-500">' + (key === "modern" ? "النقل بالبراويز بين الخلايا الحديثة فقط." : "نظام البلدي لا يستخدم براويز الخلايا الحديثة. النقل حسب نوع الصندوق.") + "</p>" +
+      '<p class="app-hint text-[11px] text-slate-500">' + (key === "modern" ? "النقل بالبراويز بين الخلايا الحديثة فقط." : "نظام البلدي لا يستخدم براويز الخلايا الحديثة. النقل حسب نوع الصندوق.") + "</p>" +
       '<label class="font-bold text-xs text-slate-700">العملية</label>' +
       '<select id="bwOp" class="w-full border rounded-xl p-2.5 text-xs font-bold">' +
       ops.map((op) => '<option value="' + esc(op.id) + '">' + esc(op.label) + " (" + esc(op.unit) + ") — الرصيد " + stockValue(hive, op.stock) + "</option>").join("") +
@@ -407,11 +425,11 @@
     applyStock(receiver, op.stock, count);
     if (key === "modern") {
       receiver.status = "active";
-      receiver.score = Math.min(100, Number(receiver.score || 60) + count * 6);
-      donor.score = Math.max(35, Number(donor.score || 80) - count * 3);
+      if (receiver.score != null && receiver.score !== "") receiver.score = Math.min(100, Number(receiver.score) + count * 6);
+      if (donor.score != null && donor.score !== "") donor.score = Math.max(35, Number(donor.score) - count * 3);
     } else {
       receiver.status = "active";
-      receiver.score = Math.min(100, Number(receiver.score || 60) + 8);
+      if (receiver.score != null && receiver.score !== "") receiver.score = Math.min(100, Number(receiver.score) + 8);
     }
     const today = new Date().toISOString().slice(0, 10);
     this.state.frameTransfersLog = this.state.frameTransfersLog || [];
@@ -466,9 +484,11 @@
           '<button type="button" onclick="APP.removeKindOp(' + index + ')" class="px-2 rounded-xl bg-rose-50 text-rose-700 text-xs font-bold">حذف</button></div>',
       )
       .join("");
+    const prefill = !!this.state.settings.prefillLastInspection;
     return (
       '<div class="space-y-3 animate-fade-in">' +
       '<div class="flex items-center gap-2 bg-white rounded-2xl border p-3"><button type="button" onclick="APP.closeSettingsPage()" class="px-3 py-2 rounded-xl bg-emerald-800 text-white text-xs font-extrabold">→ رجوع</button><div><h2 class="font-black text-base">فحص ودعم حسب النوع</h2><p class="text-[11px] text-slate-500">كل نوع يحتفظ بحقوله وعمليات النقل الخاصة به.</p></div></div>' +
+      '<button type="button" onclick="APP.state.settings.prefillLastInspection=!APP.state.settings.prefillLastInspection; APP.saveState(); APP.render()" class="w-full text-right rounded-2xl border p-3 ' + (prefill ? "bg-emerald-50 border-emerald-300" : "bg-white border-slate-200") + '"><span class="block font-extrabold text-sm">' + (prefill ? "مفعّل: الفحص الجديد يظهر آخر فحص" : "الفحص الجديد يبدأ فارغاً") + "</span><span class=\"block text-[11px] text-slate-500\">اضغط للتبديل. الفارغ يحفظ ما يُختار فقط، ويمكن الحفظ بصورة أو ملاحظة دون تقييم.</span></button>" +
       '<div class="flex gap-1.5 overflow-x-auto">' + tabs + "</div>" +
       '<div class="bg-white rounded-2xl border p-3 space-y-2"><h3 class="font-extrabold text-sm">حقول الفحص</h3><div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">' + checks + "</div></div>" +
       '<div class="bg-white rounded-2xl border p-3 space-y-2"><h3 class="font-extrabold text-sm">عمليات الدعم والسحب</h3><p class="text-[11px] text-slate-500">الاسم ووحدة العد. الحذف يوقف العملية من نافذة النقل.</p>' + ops +
@@ -572,6 +592,7 @@
     ["خلايا عامرة", "Active hives", "ንብ ያላቸው"],
     ["صناديق فارغة", "Empty boxes", "ባዶ ቀፎዎች"],
     ["متوسط القوة", "Average strength", "አማካይ ጥንካሬ"],
+    ["مليانة", "Full", "ሙሉ"],
   ];
 
   APP.registerUiPhrases = function () {
@@ -587,6 +608,63 @@
       if (!dict.en[key]) dict.en[key] = row[1];
       if (!dict.am[key]) dict.am[key] = row[2];
     });
+  };
+
+  const AFAR = {
+    "الرئيسية": "Buxa",
+    "الخلايا": "Oggoyta",
+    "المهام": "Hoya",
+    "الرسائل": "Faxe",
+    "المصروفات": "Gubat",
+    "التقارير": "Gabbaqis",
+    "الإعدادات": "Qadoyta",
+    "فارغة": "Kamil",
+    "مليانة": "Qari",
+    "قوية": "Kaxxan",
+    "متوسطة": "Duma",
+    "ضعيفة": "Kassisa",
+    "ممتازة": "Kaxxan",
+    "وسط": "Duma",
+    "لا توجد": "Ma kinnim",
+    "كاملة": "Qari",
+    "نصف": "Duma",
+    "قليلة": "Kassisa",
+    "لا نحل": "Kimbir ma kinnim",
+    "كثير": "Qari",
+    "متوسط": "Duma",
+    "قليل": "Kassisa",
+    "لا يوجد": "Ma kinnim",
+    "جيد": "Qari",
+    "حفظ": "Diggos",
+    "رجوع": "Sarra",
+    "فحص": "Qoki",
+    "خلية": "Oggoytu",
+    "تسجيل فحص جديد": "Cusub qoki",
+    "تقييم دقيق": "Qoki kaxxan",
+    "قوة الطائفة": "Kimbir kaxxan",
+    "الحضنة": "Kulul",
+    "تغطية النحل": "Kimbir qari",
+    "العسل": "Malab",
+    "حبوب اللقاح": "Kaxxa",
+    "صورة الخلية": "Oggoytu taswir",
+    "براويز": "Farim",
+    "صورة أمام": "Kabxah taswir",
+    "صورة خلف": "Rorrah taswir",
+    "الملكة": "Gabbala",
+    "اليوم": "Asaaku",
+    "الأسبوع": "Ayro",
+    "الشهر": "Alsa",
+  };
+
+  APP.uiText = function (arabic) {
+    const lang = this.state?.lang || "ar";
+    const text = String(arabic || "");
+    if (!text || lang === "ar") return text;
+    const map = this.phraseMapFor ? this.phraseMapFor(lang) : null;
+    if (map && map.has(text)) return map.get(text);
+    const bare = text.replace(/^[^\u0600-\u06FF]+/, "").replace(/[^\u0600-\u06FF]+$/g, "").trim();
+    if (map && bare && map.has(bare)) return text.replace(bare, map.get(bare));
+    return text;
   };
 
   APP.phraseMapFor = function (lang) {
@@ -609,6 +687,7 @@
     Object.keys(cached).forEach((source) => {
       if (source && cached[source]) map.set(source, cached[source]);
     });
+    if (lang === "aa") Object.keys(AFAR).forEach((source) => { if (!map.has(source)) map.set(source, AFAR[source]); });
     return map;
   };
 
@@ -672,13 +751,13 @@
     const seen = new Set();
     const remember = (text) => {
       const trimmed = String(text || "").trim();
-      if (!trimmed || trimmed.length < 2 || trimmed.length > 120 || seen.has(trimmed) || map.has(trimmed)) return;
+      if (!trimmed || trimmed.length < 2 || trimmed.length > 220 || seen.has(trimmed) || map.has(trimmed)) return;
       if (!/[\u0600-\u06FF]/.test(trimmed)) return;
       const letters = (trimmed.match(/[\u0600-\u06FF]/g) || []).length;
       if (letters < 2) return;
       if (this._pageMissed && this._pageMissed.has(lang + "|" + trimmed)) return;
       seen.add(trimmed);
-      if (missing.length < 18) missing.push(trimmed);
+      if (missing.length < 40) missing.push(trimmed);
     };
     roots.forEach((root) => {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
@@ -711,49 +790,74 @@
     if (missing.length) this.fillMissingPageTranslations(lang, missing);
   };
 
+  async function webTranslate(text, lang) {
+    const target = lang === "am" ? "am" : lang === "en" ? "en" : lang;
+    try {
+      const response = await fetch("https://api.mymemory.translated.net/get?q=" + encodeURIComponent(String(text).slice(0, 400)) + "&langpair=ar|" + encodeURIComponent(target));
+      if (!response.ok) return "";
+      const data = await response.json();
+      const value = data && data.responseData && data.responseData.translatedText;
+      if (!value || /MYMEMORY WARNING|QUERY LENGTH/i.test(value)) return "";
+      return String(value).trim().slice(0, 500);
+    } catch (error) {
+      return "";
+    }
+  }
+
+  APP.webTranslate = webTranslate;
+
   APP.fillMissingPageTranslations = async function (lang, missing) {
-    if (!missing.length || this._pageTrBusy || lang === "ar" || typeof this.askAi !== "function") return;
+    if (!missing.length || this._pageTrBusy || lang === "ar") return;
     if (this._pageBatchLang !== lang || this._pageBatchTab !== this.activeTab) {
       this._pageBatchLang = lang;
       this._pageBatchTab = this.activeTab;
       this._pageBatches = 0;
     }
-    if (this._pageBatches >= 5) return;
+    if (this._pageBatches >= 12) return;
     const meta = (this.state.languages || []).find((item) => item.code === lang);
     this._pageTrBusy = true;
     this._pageBatches += 1;
     if (this._pageBatches === 1) this.toast("تُترجم بقية هذه الصفحة…");
-    const result = await this.askAi({
+    const result = typeof this.askAi === "function"
+      ? await this.askAi({
       mode: "chat",
       prompt:
         "Translate these Arabic beekeeping-app interface strings into " +
         (meta ? meta.name : lang) +
         ". Keep numbers, emoji, and hive codes unchanged. Do not translate personal names. Return ONLY a JSON object whose keys are the original Arabic strings.\n" +
         JSON.stringify(missing),
-    });
+    })
+      : null;
     this._pageTrBusy = false;
     if (!this.state || this.state.lang !== lang) return;
     if (!this.state.pageI18n) this.state.pageI18n = {};
     if (!this.state.pageI18n[lang]) this.state.pageI18n[lang] = {};
     if (!this._pageMissed) this._pageMissed = new Set();
-    const obj = result && result.ok ? readJsonObject(result.text) : null;
-    if (!obj) {
-      missing.forEach((source) => this._pageMissed.add(lang + "|" + source));
-      this.toast("تعذرت ترجمة بعض النصوص. تحقق من مفتاح الذكاء.");
-      return;
-    }
+    const found = (result && result.ok && readJsonObject(result.text)) || {};
     let added = 0;
+    const leftover = [];
     missing.forEach((source) => {
-      const value = obj[source] ? String(obj[source]).trim().slice(0, 240) : "";
+      const value = found[source] ? String(found[source]).trim().slice(0, 500) : "";
       if (!value || value === source) {
-        this._pageMissed.add(lang + "|" + source);
+        leftover.push(source);
         return;
       }
       this.state.pageI18n[lang][source] = value;
       added += 1;
     });
+    for (let index = 0; index < leftover.length && index < 20; index += 1) {
+      const source = leftover[index];
+      const web = await webTranslate(source, lang);
+      if (!web || web === source) {
+        this._pageMissed.add(lang + "|" + source);
+        continue;
+      }
+      this.state.pageI18n[lang][source] = web;
+      added += 1;
+    }
+    leftover.slice(20).forEach((source) => this._pageMissed.add(lang + "|" + source));
     const keys = Object.keys(this.state.pageI18n[lang]);
-    if (keys.length > 500) keys.slice(0, keys.length - 500).forEach((key) => delete this.state.pageI18n[lang][key]);
+    if (keys.length > 2000) keys.slice(0, keys.length - 2000).forEach((key) => delete this.state.pageI18n[lang][key]);
     if (added) {
       this.saveState();
       this.translateVisiblePage();

@@ -158,10 +158,11 @@
     const hive = hiveId ? "'" + hiveId + "'" : "''";
     let html = '<div class="flex gap-1.5 pt-1">';
     if (APP.canEditRecord(record)) {
-      html += '<button type="button" onclick="APP.openReviseModal(\'' + kind + "','" + id + "'," + hive + ')" class="px-2 py-1 rounded-lg bg-sky-50 text-sky-900 text-[10px] font-extrabold">تعديل</button>';
-    }
-    if (kind !== "task" && APP.canDeleteRecord(record)) {
-      html += '<button type="button" onclick="APP.deleteRecord(\'' + kind + "','" + id + "'," + hive + ')" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-800 text-[10px] font-extrabold">حذف</button>';
+      if (kind === "inspection" && hiveId) {
+        html += '<button type="button" onclick="APP.openInspectionEditor(\'' + hiveId + "','" + id + '\')" class="px-2 py-1 rounded-lg bg-sky-50 text-sky-900 text-[10px] font-extrabold">تعديل</button>';
+      } else {
+        html += '<button type="button" onclick="APP.openReviseModal(\'' + kind + "','" + id + "'," + hive + ')" class="px-2 py-1 rounded-lg bg-sky-50 text-sky-900 text-[10px] font-extrabold">تعديل</button>';
+      }
     }
     return html + "</div>";
   }
@@ -201,6 +202,11 @@
     const record = found.record;
     if (!record || !this.canEditRecord(record)) {
       this.toast("لا يمكنك تعديل هذا الإدخال");
+      return;
+    }
+    if (kind === "inspection" && hiveId && typeof APP.openInspectionEditor === "function") {
+      this.forceCloseModal();
+      APP.openInspectionEditor(hiveId, id);
       return;
     }
     const modal = document.getElementById("modalContainer");
@@ -296,20 +302,34 @@
     this.toast("حُفظ التعديل في السجل");
   };
 
+  function tombstone(kind, id, hiveId) {
+    const settings = APP.state.settings || (APP.state.settings = {});
+    const records = Array.isArray(settings.deletedRecords) ? settings.deletedRecords.slice() : [];
+    const key = kind === "inspection" || kind === "photo" || kind === "transfer" ? kind + ":" + hiveId + ":" + id : kind + "s:" + id;
+    if (key && records.indexOf(key) < 0) records.push(key);
+    settings.deletedRecords = records;
+  }
+
   APP.deleteRecord = function (kind, id, hiveId) {
     const found = locate(kind, id, hiveId);
-    if (kind === "task") {
-      this.toast("المهام تُعدَّل ولا تُحذف");
+    const ownInspection = kind === "inspection" && found.record && this.ownsRecord(found.record);
+    if (!found.record || !(this.isAdmin() || ownInspection)) {
+      this.toast(kind === "inspection" ? "إلغاء الفحص للمدير أو لمن سجّله" : "الحذف للمدير فقط");
       return;
     }
-    if (!found.record || !this.canDeleteRecord(found.record)) {
-      this.toast("الحذف للمدير فقط");
-      return;
-    }
-    if (!window.confirm("حذف هذا الإدخال؟ سيبقى أثر الحذف في سجل العمليات.")) return;
+    const label = kind === "inspection" ? "إلغاء هذا الفحص؟ لن يعود في السجل على الجوالات الأخرى." : "حذف هذا الإدخال؟ لن يعود على الجوالات الأخرى.";
+    if (!window.confirm(label)) return;
     const summary = summaryOf(kind, found.record, found.hive);
+    tombstone(kind, id, hiveId || (found.hive && found.hive.id) || "");
     if (kind === "inspection" && found.hive) {
+      const wasLatest = found.hive.inspections[0] && found.hive.inspections[0].id === id;
       found.hive.inspections = found.hive.inspections.filter((item) => item.id !== id);
+      if (wasLatest && found.hive.inspections[0]) {
+        const next = found.hive.inspections[0];
+        ["framesBees", "framesBrood", "framesHoney", "framesPollen", "notes", "score"].forEach((key) => {
+          if (next[key] != null && next[key] !== "") found.hive[key] = next[key];
+        });
+      }
     } else if (kind === "expense") {
       this.state.expenses = this.state.expenses.filter((item) => item.id !== id);
     } else if (kind === "payment") {
@@ -317,12 +337,13 @@
     } else if (kind === "message") {
       this.state.messages = this.state.messages.filter((item) => item.id !== id);
     } else {
-      this.state.tasks = this.state.tasks.filter((item) => item.id !== id);
+      this.state.tasks = (this.state.tasks || []).filter((item) => item.id !== id);
+      this.state.notices = (this.state.notices || []).filter((item) => item.taskId !== id);
     }
     this.logActivity({ action: "delete", kind, targetId: id, summary, detail: "حُذف السجل" });
     this.saveState();
     this.render();
-    this.toast("حُذف الإدخال");
+    this.toast(kind === "inspection" ? "أُلغي الفحص" : "حُذف الإدخال");
   };
 
   APP.activityFilter = APP.activityFilter || "all";
@@ -378,13 +399,15 @@
   };
 
   APP.renderHomeWork = function () {
+    if (this.canSee && !this.canSee("view_home_notices")) return "";
     const userId = this.state.currentUserId;
     const tasks = (this.state.tasks || []).filter((task) => {
       const ids = Array.isArray(task.assignedToIds) && task.assignedToIds.length ? task.assignedToIds : [task.assignedTo];
       return this.isAdmin() || ids.includes(userId);
     }).slice(0, 4);
-    const notices = (this.state.notices || []).filter((notice) => (notice.userIds || []).includes(userId)).slice(0, 5);
-    const unread = notices.filter((notice) => !notice.read || !notice.read[userId]).length;
+    const notices = (this.state.notices || []).filter((notice) => (notice.userIds || []).includes(userId)).slice(0, 6);
+    const unread = (this.state.notices || []).filter((notice) => (notice.userIds || []).includes(userId) && !(notice.read && notice.read[userId])).length;
+    const tones = { task: "مهمة", late: "متأخر", message: "رسالة", inspect: "فحص", weak: "ضعيفة", care: "علاج" };
     const taskCards = tasks.map((task) => {
       const waiting = this.taskWaitingLabel(task);
       const ticks = this.taskReceiptBits(task)
@@ -398,21 +421,22 @@
       );
     }).join("");
     const noticeCards = notices.map((notice) => {
-      const seen = notice.read && notice.read[userId];
+      const taskOpen = notice.tone === "task" || notice.tone === "late" || notice.go === "task";
+      const seen = !taskOpen && notice.read && notice.read[userId];
       return (
         '<button type="button" onclick="APP.openWorkNotice(\'' + notice.id + '\')" class="w-full text-right rounded-xl border px-3 py-2 ' + (seen ? "bg-slate-50 border-slate-200" : "bg-sky-50 border-sky-200") + '">' +
-        '<div class="text-xs font-extrabold">' + esc(notice.kind === "task" ? "مهمة جديدة" : "تكليف جديد") + "</div>" +
+        '<div class="text-xs font-extrabold">' + esc(tones[notice.tone] || (notice.kind === "task" ? "مهمة جديدة" : notice.kind === "smart" ? "تنبيه" : "تكليف جديد")) + "</div>" +
         '<div class="text-[11px] text-slate-600 truncate">' + esc(notice.title) + "</div></button>"
       );
     }).join("");
     return (
-      '<section class="space-y-2">' +
+      '<!--view:home_notices--><section class="space-y-2">' +
       '<div class="flex items-center justify-between"><h3 class="font-extrabold text-sm text-slate-800">المهام والإشعارات' +
       (unread ? ' <span class="inline-flex min-w-5 h-5 px-1 rounded-full bg-rose-600 text-white text-[10px] items-center justify-center">' + unread + "</span>" : "") +
-      '</h3><button type="button" onclick="APP.enableWorkNotices()" class="text-[11px] font-bold text-emerald-700">تفعيل إشعار الجهاز</button></div>' +
+      '</h3><button type="button" onclick="APP.openSmartNotices()" class="text-[11px] font-bold text-emerald-700">كل التنبيهات</button></div>' +
       (noticeCards || '<p class="text-[11px] text-slate-400">لا توجد إشعارات جديدة.</p>') +
       (taskCards || '<p class="text-[11px] text-slate-400">لا توجد مهام ظاهرة.</p>') +
-      "</section>"
+      "</section><!--/view:home_notices-->"
     );
   };
 
@@ -423,6 +447,29 @@
     notice.read = notice.read || {};
     notice.read[userId] = new Date().toISOString();
     this.saveState();
+    if (typeof this.paintSmartBell === "function") this.paintSmartBell();
+    if (notice.go === "follow") {
+      this.followSpan = "custom";
+      this.followDays = 14;
+      this.followSeen = "missed";
+      this.pushView({ name: "daily_follow" });
+      return;
+    }
+    if (notice.go === "weak") {
+      this.filters = this.filters || {};
+      this.filters.status = "active";
+      this.filters.light = "weak";
+      this.switchTab("hives");
+      return;
+    }
+    if (notice.go === "care") {
+      this.toast(notice.title || "راجع سجل الصحة");
+      return;
+    }
+    if (notice.go === "message") {
+      this.switchTab("messages");
+      return;
+    }
     if (notice.taskId) this.markTaskRead(notice.taskId);
     else this.switchTab("messages");
   };
@@ -432,9 +479,8 @@
     APP.renderHomeTab = function () {
       const html = originalHome.apply(this, arguments);
       const block = this.renderHomeWork();
-      const marker = "<!-- آخر التوجيهات الميدانية وإيصالات القراءة الزرقاء -->";
-      if (html.indexOf(marker) >= 0) return html.replace(marker, block + marker);
-      return block + html;
+      if (html.indexOf("<!--slot:notices-->") >= 0) return html.replace("<!--slot:notices-->", block);
+      return html + block;
     };
   }
 
