@@ -271,6 +271,14 @@ test("sync keeps running while the screen is in use and remembers its badge", ()
   assert.match(settings, /view_trad_kind/);
 });
 
+test("R2 merge never stops at a conditional conflict", () => {
+  const cloud = readFileSync(new URL("../src/lib/murabbi-cloud.server.ts", import.meta.url), "utf8");
+  assert.match(cloud, /for \(let attempt = 0; attempt < 8/);
+  assert.match(cloud, /const latest = await readCloud\(\)/);
+  assert.match(cloud, /const wrote = await r2\("PUT", "sync\/apiary\.json", body\)/);
+  assert.match(cloud, /const match = attempt < 2 && current\.etag/);
+});
+
 test("requested hive IDs are returned instead of an empty want response", () => {
   const cloud = readFileSync(new URL("../src/lib/murabbi-cloud.server.ts", import.meta.url), "utf8");
   assert.match(cloud, /want\?: string\[\]/);

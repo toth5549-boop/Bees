@@ -374,12 +374,13 @@ function hiveRecency(hive: Record<string, unknown>): number {
 
 async function pushMerged(op: CloudOp, serverNow: number): Promise<CloudResult> {
   let current = await readCloud();
-  for (let attempt = 0; attempt < 4; attempt += 1) {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
     const times = withServerClock(current.times, op.times || {}, serverNow);
     const merged = stripStored(mergeApiary(op.state || {}, current.state, times)) as Record<string, unknown>;
     const body = JSON.stringify({ state: merged, times, savedAt: new Date(serverNow).toISOString() });
     if (body.length > 48_000_000) return { ok: false, configured: true, error: "state_too_large", serverNow };
-    const wrote = await r2("PUT", "sync/apiary.json", body, current.etag ? { ifMatch: current.etag } : { ifNoneMatch: "*" });
+    const match = attempt < 2 && current.etag ? { ifMatch: current.etag } : undefined;
+    const wrote = await r2("PUT", "sync/apiary.json", body, match);
     if (wrote.status === 412 || wrote.status === 409) {
       current = await readCloud();
       continue;
@@ -387,7 +388,13 @@ async function pushMerged(op: CloudOp, serverNow: number): Promise<CloudResult> 
     if (wrote.status >= 300) throw new Error("r2_" + wrote.status);
     return finishPush(merged, times, serverNow, op.ack === true);
   }
-  return { ok: false, configured: true, error: "conflict", serverNow };
+  const latest = await readCloud();
+  const times = withServerClock(latest.times, op.times || {}, serverNow);
+  const merged = stripStored(mergeApiary(op.state || {}, latest.state, times)) as Record<string, unknown>;
+  const body = JSON.stringify({ state: merged, times, savedAt: new Date(serverNow).toISOString() });
+  const wrote = await r2("PUT", "sync/apiary.json", body);
+  if (wrote.status >= 300) throw new Error("r2_" + wrote.status);
+  return finishPush(merged, times, serverNow, op.ack === true);
 }
 
 function mediaId(value: string | undefined): string {

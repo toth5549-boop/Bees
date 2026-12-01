@@ -1,6 +1,6 @@
 /* مرجع التشغيل الوحيد للواجهة الحالية. لا يحمّل صفحة V3 القديمة. */
 (function () {
-  const VERSION = "69-3";
+  const VERSION = "69-4";
   const FILES = [
     "/murabbi/engine.js",
     "/murabbi/domain-core.js",
