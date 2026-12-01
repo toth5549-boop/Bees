@@ -185,7 +185,6 @@ async function complete(req: AiRequest): Promise<AiResult> {
 export const murabbiAiComplete = createServerFn({ method: "POST" })
   .middleware([murabbiSession])
   .validator((input: unknown) => asRequest(input))
-  .handler(async ({ data, context }): Promise<AiResult> => {
-    if (!context.userId) return { ok: false, error: "unauthorized" };
+  .handler(async ({ data }): Promise<AiResult> => {
     return complete(data);
   });

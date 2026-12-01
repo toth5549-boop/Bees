@@ -170,6 +170,11 @@ test("a photo with bytes is uploaded and a cloud photo is downloaded", () => {
   assert.equal(sync.photoNeedsDownload({ cloud: true, mediaId: "media_1", dataUrl: "data:image/webp;base64,aaa" }), false);
 });
 
+test("new hive save requires explicit confirmation", () => {
+  const field = readFileSync(new URL("../public/murabbi/field-upgrades.js", import.meta.url), "utf8");
+  assert.match(field, /تأكيد إضافة الخلية/);
+});
+
 test("a hive deleted on one phone stays deleted on the other", () => {
   const phone = {
     hives: [],
@@ -269,6 +274,22 @@ test("sync keeps running while the screen is in use and remembers its badge", ()
   assert.match(field, /view_trad_cover/);
   const settings = readFileSync(new URL("../public/murabbi/settings-workspace.js", import.meta.url), "utf8");
   assert.match(settings, /view_trad_kind/);
+});
+
+test("permissions include edit delete and translation controls", () => {
+  const settings = readFileSync(new URL("../public/murabbi/settings-workspace.js", import.meta.url), "utf8");
+  assert.match(settings, /hive_edit/);
+  assert.match(settings, /hive_delete/);
+  assert.match(settings, /inspect_edit/);
+  assert.match(settings, /inspect_delete/);
+  assert.match(settings, /translateAllLanguages/);
+  assert.match(settings, /ترجمة كل اللغات/);
+});
+
+test("AI server no longer requires platform account middleware", () => {
+  const ai = readFileSync(new URL("../src/lib/murabbi-ai.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(ai, /if \(!context\.userId\)/);
+  assert.match(ai, /return complete\(data\)/);
 });
 
 test("offline background sync stores auth and registers a service worker tag", () => {

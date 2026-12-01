@@ -1756,6 +1756,10 @@
       this.toast("أدخل رقم الخلية");
       return false;
     }
+    if (!window.confirm("تأكيد إضافة الخلية " + partner + "-" + num + "؟")) {
+      this.toast("أُلغي إضافة الخلية");
+      return false;
+    }
     const kind = document.getElementById("newHiveKind")?.value || "modern";
     const status = document.getElementById("newHiveStatus").value;
     let hiveCategory = "modern";
