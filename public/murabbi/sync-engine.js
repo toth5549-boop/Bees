@@ -293,7 +293,6 @@
   }
 
   const heads = new Map();
-  let journalQueue = Promise.resolve();
   let rulesetHash = "";
   const lag = [];
 
@@ -340,12 +339,15 @@
     );
   }
 
-  function queueJournal(state) {
-    journalQueue = journalQueue.catch(() => null).then(() => journal(state));
-    return journalQueue;
+  let journalChain = Promise.resolve();
+
+  function journal(state) {
+    const run = journalChain.then(() => journalWork(state), () => journalWork(state));
+    journalChain = run.then(() => undefined, () => undefined);
+    return run;
   }
 
-  async function journal(state) {
+  async function journalWork(state) {
     if (root.APP && root.APP._booting) return { wrote: 0, booting: true };
     if (!headsReady) sealHeads(state);
     const hash = await ensureRuleset();
@@ -392,10 +394,7 @@
     }
     const settings = (state && state.settings) || {};
     const red = {};
-    [].concat(settings.redKilledV58 || [], settings.deletedHiveIds || [], settings.explicitKilledHiveIds || []).forEach((id) => {
-      const key = String(id || "");
-      if (key) red[key] = 1;
-    });
+    (settings.redKilledV58 || []).forEach((id) => { red[String(id)] = 1; });
     const records = {};
     (settings.deletedRecords || []).forEach((id) => { records[String(id)] = 1; });
     Array.from(heads.keys()).forEach((key) => {
@@ -517,13 +516,6 @@
 
   const TOUCH_KEY = "murabbi_sync_times";
   const LISTS = ["hives", "tasks", "messages", "expenses", "payments", "queens", "harvests", "extractions", "inventoryMoves", "sales", "relocationEvents", "notices", "careLogs", "seasons", "users", "partners", "messageTemplates", "taskTemplates", "activity", "conflicts", "devices"];
-  const ENTITY_PLURAL = {
-    user: "users", task: "tasks", message: "messages", expense: "expenses", payment: "payments",
-    queen: "queens", harvest: "harvests", extraction: "extractions", inventoryMove: "inventoryMoves",
-    sale: "sales", relocationEvent: "relocationEvents", notice: "notices", careLog: "careLogs",
-    season: "seasons", partner: "partners", messageTemplate: "messageTemplates", taskTemplate: "taskTemplates",
-    activity: "activity", conflict: "conflicts", device: "devices",
-  };
 
   function readTimes() {
     try {
@@ -1375,6 +1367,34 @@
     if (!prev || next >= prev) state.confirmedHiveDels[entityId] = next || prev || 1;
   }
 
+  const ENTITY_TO_LIST = {
+    task: "tasks",
+    message: "messages",
+    expense: "expenses",
+    payment: "payments",
+    queen: "queens",
+    harvest: "harvests",
+    extraction: "extractions",
+    inventoryMove: "inventoryMoves",
+    sale: "sales",
+    relocationEvent: "relocationEvents",
+    notice: "notices",
+    careLog: "careLogs",
+    season: "seasons",
+    user: "users",
+    partner: "partners",
+    messageTemplate: "messageTemplates",
+    taskTemplate: "taskTemplates",
+    activity: "activity",
+    conflict: "conflicts",
+    device: "devices",
+  };
+
+  function entityListName(entity) {
+    if (ENTITY_TO_LIST[entity]) return ENTITY_TO_LIST[entity];
+    return LISTS.indexOf(entity) >= 0 ? entity : "";
+  }
+
   function applyOneOp(state, op) {
     if (!state || !op) return;
     if (op.redacted) return;
@@ -1409,9 +1429,9 @@
         if (hive && Array.isArray(hive[bucket])) hive[bucket] = hive[bucket].filter((item) => !item || String(item.id) !== entityId);
         return;
       }
-      const listName = ENTITY_PLURAL[entity] || entity;
-      if (LISTS.indexOf(listName) >= 0 && Array.isArray(state[listName])) {
-        state[listName] = state[listName].filter((item) => !item || String(item.id) !== entityId);
+      const listKey = entityListName(entity);
+      if (listKey && Array.isArray(state[listKey])) {
+        state[listKey] = state[listKey].filter((item) => !item || String(item.id) !== entityId);
       }
       return;
     }
@@ -1429,7 +1449,9 @@
       }
       Object.keys(body).forEach((key) => {
         if (key === "inspections" || key === "photos" || key === "transfers") {
-          if (op.hydrate && Array.isArray(body[key])) hive[key] = mergeList(hive[key], body[key], {});
+          if (op.hydrate && Array.isArray(body[key])) {
+            hive[key] = mergeList(hive[key], body[key], {});
+          }
           return;
         }
         hive[key] = body[key];
@@ -1455,14 +1477,14 @@
       if (bucket === "inspections") projectHiveLight(hive, next);
       return;
     }
-    const listName = ENTITY_PLURAL[entity] || entity;
-    if (LISTS.indexOf(listName) < 0) return;
-    state[listName] = Array.isArray(state[listName]) ? state[listName] : [];
-    const index = state[listName].findIndex((item) => item && String(item.id) === entityId);
+    const listKey = entityListName(entity);
+    if (!listKey) return;
+    state[listKey] = Array.isArray(state[listKey]) ? state[listKey] : [];
+    const index = state[listKey].findIndex((item) => item && String(item.id) === entityId);
     const next = Object.assign({}, body, { id: entityId });
-    if (index < 0) state[listName].push(next);
-    else if (listName === "users") state[listName][index] = mergeUserRecords(state[listName][index], next);
-    else state[listName][index] = Object.assign({}, state[listName][index], next);
+    if (index < 0) state[listKey].push(next);
+    else if (listKey === "users") state[listKey][index] = mergeUserRecords(state[listKey][index], next);
+    else state[listKey][index] = Object.assign({}, state[listKey][index], next);
   }
 
   function applySyncOps(state, incoming) {
@@ -1552,7 +1574,7 @@
     ops.forEach((op) => { if (op && op.key) known[op.key] = 1; });
     const alive = {};
     (state.hives || []).forEach((hive) => { if (hive && hive.id) alive[String(hive.id)] = 1; });
-    [].concat(state.settings.redKilledV58 || [], state.settings.deletedHiveIds || [], state.settings.explicitKilledHiveIds || []).forEach((id) => {
+    (state.settings.redKilledV58 || []).forEach((id) => {
       const keyId = String(id || "");
       if (!keyId || alive[keyId]) return;
       const key = "del:hive:" + keyId;
@@ -2121,7 +2143,7 @@
     return age >= 0 && age < 14 * 86400000;
   }
 
-  function slimPhoneCopy(state, pending) {
+  function slimPhoneCopy(state) {
     if (!state) return false;
     (state.hives || []).forEach((hive) => {
       if (!hive) return;
@@ -2250,7 +2272,7 @@
       if (!hives.length) return 0;
       heads.clear();
       headsReady = true;
-      const res = await queueJournal(app.state);
+      const res = await journal(app.state);
       return (res && res.wrote) || 0;
     }
     const remoteLive = new Set((pulled.hiveIds || []).map(String));
@@ -2266,7 +2288,7 @@
       rescued += 1;
     });
     if (!rescued) return 0;
-    const res = await queueJournal(app.state);
+    const res = await journal(app.state);
     return (res && res.wrote) || 0;
   }
 
@@ -2292,7 +2314,7 @@
   }
 
   async function flushJournalOps() {
-    try { await journalQueue; } catch (error) { noteLag("journal"); }
+    try { await journalChain; } catch (error) { noteLag("journal"); }
     let db = null;
     try {
       db = await openDb();
@@ -2411,7 +2433,15 @@
       if (!got || !got.ok) return { ok: false, changed: changed };
       ((got && got.hives) || []).forEach((hive) => {
         if (!hive || !hive.id) return;
-        applyOneOp(app.state, { id: "body_" + hive.id, at: Date.now(), kind: "put", entity: "hive", entityId: String(hive.id), body: hive, hydrate: true });
+        applyOneOp(app.state, {
+          id: "body_" + hive.id,
+          at: Date.now(),
+          kind: "put",
+          entity: "hive",
+          entityId: String(hive.id),
+          body: hive,
+          hydrate: true,
+        });
         changed = true;
       });
     }
@@ -2429,7 +2459,11 @@
     let cursor = readCursor();
     if (cursor == null) cursor = 0;
     let pulled = null;
-    try { pulled = await withTimeout(cloudCall({ action: "pull", since: cursor }), 20000); } catch (error) { pulled = null; }
+    try {
+      pulled = await withTimeout(cloudCall({ action: "pull", since: cursor }), 20000);
+    } catch (error) {
+      pulled = null;
+    }
     if (pulled && pulled.configured === false) {
       setBadge(false, "قاعدة مشتركة غير مضبوطة");
       return;
@@ -2458,7 +2492,11 @@
     }
     try { await ensureHiveOps(pulled); } catch (error) { noteLag("journal"); }
     let pushed = null;
-    try { pushed = await flushJournalOps(); } catch (error) { pushed = { ok: false }; }
+    try {
+      pushed = await flushJournalOps();
+    } catch (error) {
+      pushed = { ok: false };
+    }
     if (pushed && pushed.error === "sync_auth") {
       setBadge(false, "اضغط للمزامنة");
       offerSyncPassword(false);
@@ -2469,7 +2507,11 @@
       scheduleCloud();
       return;
     }
-    try { pulled = await withTimeout(cloudCall({ action: "pull", since: cursor }), 20000); } catch (error) { pulled = null; }
+    try {
+      pulled = await withTimeout(cloudCall({ action: "pull", since: cursor }), 20000);
+    } catch (error) {
+      pulled = null;
+    }
     if (!pulled || !pulled.ok) {
       setBadge(false, "تعذر السحابة");
       scheduleCloud();
@@ -2685,7 +2727,7 @@
       setBadge(false, "يلزم الدخول للمزامنة");
       return { ok: false, reason: "sync_auth" };
     }
-    try { await queueJournal(app.state); } catch (error) { noteLag("journal"); }
+    try { await journal(app.state); } catch (error) { noteLag("journal"); }
     scheduleCloud();
     return { ok: true, reason: "scheduled" };
   }
@@ -2959,7 +3001,7 @@
           this._listsSorted = false;
           this._localRev = (this._localRev || 0) + 1;
           const snapshot = this.state;
-          queueJournal(snapshot).catch(() => noteLag("journal"));
+          Promise.resolve().then(() => journal(snapshot)).catch(() => noteLag("journal"));
           scheduleCloud();
         }
       }

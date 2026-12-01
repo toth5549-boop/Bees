@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { argon2id, argon2Verify } from "hash-wasm";
 
 export const REALM_ID = "main";
@@ -75,7 +75,9 @@ function secret(): string {
   const fromEnv = (process.env.MURABBI_TOKEN_SECRET || "").trim();
   if (fromEnv) return fromEnv;
   const dbUrl = (process.env.DATABASE_URL || "").trim();
-  if (dbUrl) return createHmac("sha256", "murabbi-token-fallback-v1").update(dbUrl).digest("hex");
+  if (dbUrl) {
+    return createHmac("sha256", "murabbi-token-fallback-v1").update(dbUrl).digest("hex");
+  }
   if (!bag.__murabbiTokenSecret) bag.__murabbiTokenSecret = randomBytes(32).toString("hex");
   return bag.__murabbiTokenSecret;
 }
@@ -318,7 +320,13 @@ function parentHiveId(op: IncomingOp): string {
   return String(op.hiveId || (op.body && op.body.hiveId) || "");
 }
 
-const WORKER_PUT_ENTITIES = new Set(["task", "tasks", "message", "messages", "careLog", "careLogs", "notice", "notices", "activity"]);
+const WORKER_PUT_ENTITIES = new Set([
+  "task", "tasks",
+  "message", "messages",
+  "careLog", "careLogs",
+  "notice", "notices",
+  "activity",
+]);
 
 function authorize(state: Record<string, unknown>, op: IncomingOp, actor: Actor): string {
   if (op.actorId !== actor.id) return "forbidden";
@@ -340,7 +348,9 @@ function authorize(state: Record<string, unknown>, op: IncomingOp, actor: Actor)
     const existing = hiveById(state, op.entityId);
     const body = op.body || {};
     if (existing && !inScope(actor, existing as { id?: string; site?: string; apiary?: string; stand?: string })) return "forbidden";
-    if (!tomb && !inScope(actor, { id: op.entityId, site: String(body.site || (existing && existing.site) || ""), apiary: String(body.apiary || (existing && existing.apiary) || ""), stand: String(body.stand || (existing && existing.stand) || "") })) return "forbidden";
+    if (!tomb && !inScope(actor, { id: op.entityId, site: String(body.site || (existing && existing.site) || ""), apiary: String(body.apiary || (existing && existing.apiary) || ""), stand: String(body.stand || (existing && existing.stand) || "") })) {
+      return "forbidden";
+    }
     return "";
   }
   if (op.entity === "user" || op.entity === "users") {
@@ -608,11 +618,11 @@ export function snapshotView(state: Record<string, unknown>, since: number, acto
     return { ...base, gap: true, ops: [] as Record<string, unknown>[], cursor: head };
   }
   if (since > 0 && log.length > 0 && oldest > since + 1) {
-    return { ...base, gap: false, ops: [] as Record<string, unknown>[], cursor: head };
+    return { ...base, gap: true, ops: [] as Record<string, unknown>[], cursor: since };
   }
   const batch = log.filter((op) => Number(op.seq) > since).slice(0, 80);
   if (batch.length && (Number(batch[0]?.seq) || 0) > since + 1) {
-    return { ...base, gap: false, ops: batch.map((op) => publicOp(op, opVisible(state, op, actor))), cursor: head };
+    return { ...base, gap: true, ops: [] as Record<string, unknown>[], cursor: since };
   }
   const ops = batch.map((op) => publicOp(op, opVisible(state, op, actor)));
   const cursor = batch.length ? Number(batch[batch.length - 1]?.seq) || since : since;
