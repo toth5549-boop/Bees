@@ -262,10 +262,10 @@
         reject(new Error("no-idb"));
         return;
       }
-      const request = root.indexedDB.open(DB_NAME, 1);
+      const request = root.indexedDB.open(DB_NAME, 2);
       request.onupgradeneeded = () => {
         const db = request.result;
-        ["local_ops", "record_chains", "record_heads", "anchors"].forEach((name) => {
+        ["local_ops", "record_chains", "record_heads", "anchors", "sync_auth"].forEach((name) => {
           if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: "key" });
         });
       };
@@ -766,11 +766,39 @@
   }
 
   function syncProof() {
-    const users = (root.APP && root.APP.state && root.APP.state.users) || [];
-    const admins = users.filter((user) => user && user.role === "admin" && user.passwordHash);
-    const admin = admins.find((user) => String(user.loginName || "").trim().toLowerCase() === "admin") || admins[0];
-    if (!admin) return null;
-    return { login: String(admin.loginName || "admin").trim(), hash: String(admin.passwordHash) };
+    const app = root.APP;
+    const users = (app && app.state && app.state.users) || [];
+    const actorId = activeActor() || (app && app.state ? app.state.currentUserId : "") || "";
+    const user = users.find((item) => item && String(item.id || "") === String(actorId)) || users.find((item) => item && item.role === "admin" && item.passwordHash);
+    if (!user || !user.passwordHash) return null;
+    return { actorId: String(user.id || actorId), login: String(user.loginName || "admin").trim(), hash: String(user.passwordHash) };
+  }
+
+  function registerBackgroundSync() {
+    if (!root.navigator || !root.navigator.serviceWorker) return Promise.resolve(false);
+    if (!root.navigator.serviceWorker.ready) return Promise.resolve(false);
+    return root.navigator.serviceWorker.ready.then((registration) => {
+      if (!registration.sync || typeof registration.sync.register !== "function") return false;
+      const periodic = registration.periodicSync;
+      if (periodic && typeof periodic.register === "function") {
+        periodic.register("murabbi-periodic-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
+      }
+      return registration.sync.register("murabbi-offline-sync").then(() => true).catch(() => false);
+    });
+  }
+
+  async function rememberSyncAuth() {
+    const proof = syncProof();
+    if (!proof) return false;
+    try {
+      const db = await openDb();
+      await putStore(db, "sync_auth", { key: "proof", ...proof });
+      await registerBackgroundSync();
+      return true;
+    } catch (error) {
+      noteLag("sync-auth");
+      return false;
+    }
   }
 
   function cloudCall(payload) {
@@ -2851,6 +2879,8 @@
       setBadge(false, "يلزم الدخول للمزامنة");
       return { ok: false, reason: "sync_auth" };
     }
+    rememberSyncAuth();
+    registerBackgroundSync();
     try { await journal(app.state); } catch (error) { noteLag("journal"); }
     scheduleCloud();
     return { ok: true, reason: "scheduled" };
@@ -3125,6 +3155,8 @@
           this._listsSorted = false;
           this._localRev = (this._localRev || 0) + 1;
           const snapshot = this.state;
+          rememberSyncAuth();
+          registerBackgroundSync();
           Promise.resolve().then(() => journal(snapshot)).catch(() => noteLag("journal"));
           scheduleCloud();
         }

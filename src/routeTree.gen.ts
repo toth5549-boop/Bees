@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as LegacyRouteImport } from './routes/legacy'
+import { Route as ApiMurabbiSyncRouteImport } from './routes/api/murabbi-sync'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -22,31 +23,40 @@ const LegacyRoute = LegacyRouteImport.update({
   path: '/legacy',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiMurabbiSyncRoute = ApiMurabbiSyncRouteImport.update({
+  id: '/api/murabbi-sync',
+  path: '/api/murabbi-sync',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/legacy': typeof LegacyRoute
+  '/api/murabbi-sync': typeof ApiMurabbiSyncRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/legacy': typeof LegacyRoute
+  '/api/murabbi-sync': typeof ApiMurabbiSyncRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/legacy': typeof LegacyRoute
+  '/api/murabbi-sync': typeof ApiMurabbiSyncRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/legacy'
+  fullPaths: '/' | '/legacy' | '/api/murabbi-sync'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/legacy'
-  id: '__root__' | '/' | '/legacy'
+  to: '/' | '/legacy' | '/api/murabbi-sync'
+  id: '__root__' | '/' | '/legacy' | '/api/murabbi-sync'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   LegacyRoute: typeof LegacyRoute
+  ApiMurabbiSyncRoute: typeof ApiMurabbiSyncRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -65,12 +75,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LegacyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/murabbi-sync': {
+      id: '/api/murabbi-sync'
+      path: '/api/murabbi-sync'
+      fullPath: '/api/murabbi-sync'
+      preLoaderRoute: typeof ApiMurabbiSyncRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   LegacyRoute: LegacyRoute,
+  ApiMurabbiSyncRoute: ApiMurabbiSyncRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

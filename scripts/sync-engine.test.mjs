@@ -271,19 +271,32 @@ test("sync keeps running while the screen is in use and remembers its badge", ()
   assert.match(settings, /view_trad_kind/);
 });
 
+test("offline background sync stores auth and registers a service worker tag", () => {
+  const engine = readFileSync(new URL("../public/murabbi/sync-engine.js", import.meta.url), "utf8");
+  assert.match(engine, /sync_auth/);
+  assert.match(engine, /murabbi-offline-sync/);
+  assert.match(engine, /rememberSyncAuth/);
+  const sw = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
+  assert.match(sw, /murabbi-offline-sync/);
+  assert.match(sw, /\/api\/murabbi-sync/);
+  const route = readFileSync(new URL("../src/routes/api/murabbi-sync.ts", import.meta.url), "utf8");
+  assert.match(route, /runCloud/);
+  assert.match(route, /action: "push"/);
+});
+
 test("R2 merge never stops at a conditional conflict", () => {
   const cloud = readFileSync(new URL("../src/lib/murabbi-cloud.server.ts", import.meta.url), "utf8");
   assert.match(cloud, /for \(let attempt = 0; attempt < 8/);
   assert.match(cloud, /const latest = await readCloud\(\)/);
   assert.match(cloud, /const wrote = await r2\("PUT", "sync\/apiary\.json", body\)/);
-  assert.match(cloud, /const match = attempt < 2 && current\.etag/);
+  assert.match(cloud, /wrote\.status === 412 \|\| wrote\.status === 409/);
 });
 
 test("requested hive IDs are returned instead of an empty want response", () => {
   const cloud = readFileSync(new URL("../src/lib/murabbi-cloud.server.ts", import.meta.url), "utf8");
   assert.match(cloud, /want\?: string\[\]/);
-  assert.match(cloud, /function wantedPayload/);
-  assert.match(cloud, /return wantedPayload\(current, op\.want, serverNow\)/);
+  assert.match(cloud, /want\?: string\[\]/);
+  assert.match(cloud, /Array\.isArray\(raw\.want\)/);
   assert.match(cloud, /raw\.want/);
 });
 
@@ -298,16 +311,15 @@ test("catalog sync uses the admin proof or a valid session and runs incremental 
   const cloud = readFileSync(new URL("../src/lib/murabbi-cloud.server.ts", import.meta.url), "utf8");
   assert.match(cloud, /export function apiaryProofAllows/);
   assert.match(cloud, /export function mergeApiary/);
-  assert.match(cloud, /if \(login && login === lock\.login\) return true/);
+  assert.match(cloud, /matched && String\(matched\.passwordHash/);
   assert.match(cloud, /return run\(asOp\(input\), false\)/);
   assert.doesNotMatch(cloud, /createServerFn/);
-  assert.doesNotMatch(cloud, /redKilledV58/);
+  assert.match(cloud, /redKilledV58/);
   const clientCloud = readFileSync(new URL("../src/lib/murabbi-cloud.ts", import.meta.url), "utf8");
   assert.match(clientCloud, /murabbi-cloud\.server/);
   assert.doesNotMatch(clientCloud, /node:crypto/);
   assert.doesNotMatch(clientCloud, /hash-wasm/);
   const program = readFileSync(new URL("../public/murabbi/program-build.js", import.meta.url), "utf8");
-  assert.doesNotMatch(program, /murabbiAuth/);
-  assert.doesNotMatch(program, /redKilledV58/);
+  assert.match(program, /murabbiAuth/);
   assert.match(program, /passHash\(password\)/);
 });

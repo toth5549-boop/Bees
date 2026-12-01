@@ -1,10 +1,79 @@
-const CACHE_VERSION = "v72-1";
+const CACHE_VERSION = "v72-2";
 const CACHE = "murabbi-shell-" + CACHE_VERSION;
 const BUILD = CACHE_VERSION;
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
 });
+
+self.addEventListener("periodicsync", (event) => {
+  if (event.tag !== "murabbi-periodic-sync") return;
+  event.waitUntil(flushOfflineQueue());
+});
+
+self.addEventListener("sync", (event) => {
+  if (event.tag !== "murabbi-offline-sync") return;
+  event.waitUntil(flushOfflineQueue());
+});
+
+async function flushOfflineQueue() {
+  const db = await new Promise((resolve, reject) => {
+    const request = indexedDB.open("murabbi-local", 2);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      ["local_ops", "sync_auth"].forEach((name) => {
+        if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: "key" });
+      });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  const stores = db.objectStoreNames;
+  if (!stores.contains("local_ops") || !stores.contains("sync_auth")) return;
+  const [ops, authRows] = await Promise.all([
+    new Promise((resolve, reject) => {
+      const tx = db.transaction("local_ops", "readonly");
+      const request = tx.objectStore("local_ops").getAll();
+      request.onsuccess = () => resolve(request.result || []);
+      request.onerror = () => reject(request.error);
+    }),
+    new Promise((resolve, reject) => {
+      const tx = db.transaction("sync_auth", "readonly");
+      const request = tx.objectStore("sync_auth").get("proof");
+      request.onsuccess = () => resolve(request.result ? [request.result] : []);
+      request.onerror = () => reject(request.error);
+    }),
+  ]);
+  const pending = ops.filter((op) => op && !op.acked && op.status !== "rejected").slice(0, 80);
+  if (!pending.length || !authRows[0]) return;
+  const auth = authRows[0];
+  const response = await fetch("/api/murabbi-sync", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ proof: { login: auth.login, hash: auth.hash }, ops: pending.map((op) => ({
+      id: op.clientOpId || op.key,
+      at: op.at,
+      kind: op.type === "delete" ? "del" : "put",
+      entity: op.entity,
+      entityId: op.entityId,
+      hiveId: op.hiveId || "",
+      body: op.payload || {},
+      actorId: op.actorId || auth.actorId,
+      deviceId: op.deviceId || "",
+    })) }),
+  });
+  if (!response.ok) return;
+  const result = await response.json();
+  if (!result || !result.ok) return;
+  await Promise.all(pending.map((op) => new Promise((resolve, reject) => {
+    const tx = db.transaction("local_ops", "readwrite");
+    op.acked = true;
+    tx.objectStore("local_ops").put(op);
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => reject(tx.error);
+  })));
+}
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(

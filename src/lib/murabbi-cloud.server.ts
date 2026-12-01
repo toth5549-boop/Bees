@@ -791,6 +791,12 @@ export function apiaryProofAllows(
   const lock = adminLock(current);
   if (!lock) return true;
   if (proofMatches(lock, proof)) return true;
+  if (proof) {
+    const users = Array.isArray(current.users) ? current.users as Record<string, unknown>[] : [];
+    const login = proof.login.trim().toLowerCase();
+    const matched = users.find((user) => String(user.loginName || "").trim().toLowerCase() === login);
+    if (matched && String(matched.passwordHash || "").toLowerCase() === proof.hash.toLowerCase()) return true;
+  }
   const login = proof && proof.login ? proof.login.trim().toLowerCase() : "";
   if (login && login === lock.login) return true;
   const incomingLock = adminLock(incoming);
