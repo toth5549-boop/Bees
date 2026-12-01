@@ -2014,7 +2014,7 @@
         return;
       }
       if (held) localUser.passwordHash = hashed;
-      finishLogin(localUser, false);
+      finishLogin(localUser, true);
     };
     if (window.murabbiAuth && typeof window.murabbiAuth.login === "function" && (!navigator || navigator.onLine !== false)) {
       const profile = localUser ? {
@@ -2067,9 +2067,14 @@
 
   APP.showLoginGate = function (force) {
     const id = savedSessionId();
-    if (!force && id && (this.state.users || []).some((item) => item.id === id)) {
+    let hasCloudSession = false;
+    if (id) {
+      try { hasCloudSession = Boolean(localStorage.getItem("murabbi_tokens:main:" + id)); } catch (error) { hasCloudSession = false; }
+    }
+    if (!force && id && hasCloudSession && (this.state.users || []).some((item) => item.id === id)) {
       this.state.currentUserId = id;
       rememberSession(id);
+      if (window.MurabbiSync && typeof window.MurabbiSync.syncNow === "function") window.MurabbiSync.syncNow();
       return;
     }
     if (document.getElementById("loginGate")) return;

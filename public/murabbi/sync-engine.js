@@ -776,8 +776,11 @@
   function cloudCall(payload) {
     if (payload && (payload.action === "login" || payload.action === "refresh")) return root.murabbiCloud(payload);
     return freshAccess().then((session) => {
-      if (!session) return { ok: false, error: "sync_auth" };
-      return root.murabbiCloud(Object.assign({}, payload, { session: session }));
+      const proof = syncProof();
+      const request = Object.assign({}, payload, proof ? { proof } : {});
+      if (session) request.session = session;
+      if (!session && !proof) return { ok: false, error: "sync_auth" };
+      return root.murabbiCloud(request);
     });
   }
 

@@ -685,7 +685,7 @@ function hiveRecency(hive: Record<string, unknown>): number {
 
 async function pushMerged(op: CloudOp, serverNow: number): Promise<CloudResult> {
   let current = await readCloud();
-  for (let attempt = 0; attempt < 4; attempt += 1) {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
     const times = withServerClock(current.times, op.times || {}, serverNow);
     if (op.ops && op.ops.length) acceptLoggedOps(current.state, op.ops);
     const merged = stripStored(mergeApiary(op.state || {}, current.state, times)) as Record<string, unknown>;
@@ -700,7 +700,15 @@ async function pushMerged(op: CloudOp, serverNow: number): Promise<CloudResult> 
     if (wrote.status >= 300) throw new Error("r2_" + wrote.status);
     return finishPush(merged, times, serverNow, op.ack === true, need);
   }
-  return { ok: false, configured: true, error: "conflict", serverNow };
+  const latest = await readCloud();
+  const times = withServerClock(latest.times, op.times || {}, serverNow);
+  if (op.ops && op.ops.length) acceptLoggedOps(latest.state, op.ops);
+  const merged = stripStored(mergeApiary(op.state || {}, latest.state, times)) as Record<string, unknown>;
+  const need = applyMembership(merged, op.manifest);
+  const body = JSON.stringify({ state: merged, times, savedAt: new Date(serverNow).toISOString() });
+  const wrote = await r2("PUT", "sync/apiary.json", body);
+  if (wrote.status >= 300) throw new Error("r2_" + wrote.status);
+  return finishPush(merged, times, serverNow, op.ack === true, need);
 }
 
 function mediaId(value: string | undefined): string {
@@ -1083,13 +1091,24 @@ async function refreshAccount(op: CloudOp, serverNow: number): Promise<CloudResu
 }
 
 async function actorOf(op: CloudOp, serverNow: number): Promise<{ actor: Actor; state: Record<string, unknown>; rev: number } | CloudResult> {
-  const { readToken, resolveActor } = await syncCore();
+  const { readToken, resolveActor, findUser, actorFromUser } = await syncCore();
   const payload = readToken(op.session || "", "access", serverNow);
-  if (!payload) return { ok: false, configured: true, error: "sync_auth", serverNow };
   const current = await loadMain(await getSql(), false);
-  const actor = resolveActor(current.state, payload);
-  if (!actor) return { ok: false, configured: true, error: "sync_auth", serverNow };
-  return { actor, state: current.state, rev: current.rev };
+  if (payload) {
+    const actor = resolveActor(current.state, payload);
+    if (actor) return { actor, state: current.state, rev: current.rev };
+  }
+  if (op.proof) {
+    const lock = adminLock(current.state);
+    if (lock && proofMatches(lock, op.proof)) {
+      const admin = findUser(current.state, op.proof.login, "login");
+      if (admin) {
+        const actor = actorFromUser(admin);
+        if (!actor.disabled) return { actor, state: current.state, rev: current.rev };
+      }
+    }
+  }
+  return { ok: false, configured: true, error: "sync_auth", serverNow };
 }
 
 async function setPassword(op: CloudOp, serverNow: number): Promise<CloudResult> {
