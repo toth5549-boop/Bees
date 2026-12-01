@@ -2,9 +2,8 @@ import { createMiddleware } from "@tanstack/react-start";
 
 /**
  * Session gate for منحل server functions.
- * Murabbi Cloud uses its own server-side HMAC/Argon2id authentication in
- * murabbi-sync-core.ts, so a disabled Better Auth flag (VITE_AUTH_ENABLED=false)
- * with DATABASE_URL configured must NOT reject requests with HTTP 500.
+ * Uses the app auth (`requireUserId` + same-site check + preview bearer).
+ * A missing session does not throw: the handler returns `{ error: "unauthorized" }`.
  */
 export const murabbiSession = createMiddleware({ type: "function" })
   .client(async ({ next }) => {
@@ -13,7 +12,7 @@ export const murabbiSession = createMiddleware({ type: "function" })
   })
   .server(async ({ next, context }) => {
     const { assertSameSiteRequest, CrossSiteRequestError } = await import("@/lib/auth/isolation.server");
-    const { requireUserId } = await import("@/lib/auth/verify.server");
+    const { requireUserId, UnauthorizedError } = await import("@/lib/auth/verify.server");
     try {
       assertSameSiteRequest();
     } catch (error) {
@@ -23,7 +22,10 @@ export const murabbiSession = createMiddleware({ type: "function" })
     try {
       const userId = await requireUserId(context.bearerToken);
       return next({ context: { userId } });
-    } catch {
-      return next({ context: { userId: "" } });
+    } catch (error) {
+      if (error instanceof UnauthorizedError || (error instanceof Error && error.message === "Unauthorized")) {
+        return next({ context: { userId: "" } });
+      }
+      throw error;
     }
   });

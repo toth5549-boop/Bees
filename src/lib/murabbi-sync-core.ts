@@ -74,10 +74,6 @@ function secret(): string {
   const bag = globalThis as { __murabbiTokenSecret?: string };
   const fromEnv = (process.env.MURABBI_TOKEN_SECRET || "").trim();
   if (fromEnv) return fromEnv;
-  const dbUrl = (process.env.DATABASE_URL || "").trim();
-  if (dbUrl) {
-    return createHmac("sha256", "murabbi-token-fallback-v1").update(dbUrl).digest("hex");
-  }
   if (!bag.__murabbiTokenSecret) bag.__murabbiTokenSecret = randomBytes(32).toString("hex");
   return bag.__murabbiTokenSecret;
 }
@@ -320,14 +316,6 @@ function parentHiveId(op: IncomingOp): string {
   return String(op.hiveId || (op.body && op.body.hiveId) || "");
 }
 
-const WORKER_PUT_ENTITIES = new Set([
-  "task", "tasks",
-  "message", "messages",
-  "careLog", "careLogs",
-  "notice", "notices",
-  "activity",
-]);
-
 function authorize(state: Record<string, unknown>, op: IncomingOp, actor: Actor): string {
   if (op.actorId !== actor.id) return "forbidden";
   if (op.kind === "restore") {
@@ -348,7 +336,7 @@ function authorize(state: Record<string, unknown>, op: IncomingOp, actor: Actor)
     const existing = hiveById(state, op.entityId);
     const body = op.body || {};
     if (existing && !inScope(actor, existing as { id?: string; site?: string; apiary?: string; stand?: string })) return "forbidden";
-    if (!tomb && !inScope(actor, { id: op.entityId, site: String(body.site || (existing && existing.site) || ""), apiary: String(body.apiary || (existing && existing.apiary) || ""), stand: String(body.stand || (existing && existing.stand) || "") })) {
+    if (!readTombs(state)[op.entityId] && !inScope(actor, { id: op.entityId, site: String(body.site || (existing && existing.site) || ""), apiary: String(body.apiary || (existing && existing.apiary) || ""), stand: String(body.stand || (existing && existing.stand) || "") })) {
       return "forbidden";
     }
     return "";
@@ -359,22 +347,10 @@ function authorize(state: Record<string, unknown>, op: IncomingOp, actor: Actor)
     return "";
   }
   const hiveId = parentHiveId(op);
-  if (!hiveId) {
-    if (actor.role === "admin") return "";
-    if (op.kind === "put" && WORKER_PUT_ENTITIES.has(op.entity)) return "";
-    return "forbidden";
-  }
-  const parentTomb = readTombs(state)[hiveId];
-  if (parentTomb) {
-    if (actor.role === "admin" || tombVisible(actor, parentTomb, hiveId)) return "";
-    return "forbidden";
-  }
+  if (!hiveId) return actor.role === "admin" ? "" : "forbidden";
+  if (readTombs(state)[hiveId] && op.kind === "put") return "";
   const hive = hiveById(state, hiveId);
-  if (!hive) {
-    if (actor.role === "admin") return "";
-    if (op.kind === "put" && inScope(actor, { id: hiveId })) return "";
-    return "forbidden";
-  }
+  if (!hive) return "forbidden";
   if (!inScope(actor, hive as { id?: string; site?: string; apiary?: string; stand?: string })) return "forbidden";
   return "";
 }
@@ -437,7 +413,6 @@ function applyNested(state: Record<string, unknown>, op: IncomingOp, actor: Acto
   const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
   let hive = hives.find((item) => item && String(item.id || "") === hiveId);
   if (!hive) {
-    if (op.kind === "del") return { skipped: true };
     if (!inScope(actor, { id: hiveId })) return { skipped: true };
     hive = { id: hiveId, inspections: [], photos: [], transfers: [] };
     hives.push(hive);
@@ -450,7 +425,7 @@ function applyNested(state: Record<string, unknown>, op: IncomingOp, actor: Acto
     return {};
   }
   const index = rows.findIndex((item) => item && String(item.id || "") === op.entityId);
-  if (index < 0) rows.unshift({ ...body, id: op.entityId });
+  if (index < 0) rows.push({ ...body, id: op.entityId });
   else rows[index] = { ...rows[index], ...body, id: op.entityId };
   hive[bucket] = rows;
   return body;
@@ -615,9 +590,6 @@ export function snapshotView(state: Record<string, unknown>, since: number, acto
     .filter(([id, tomb]) => tombVisible(actor, tomb, id))
     .map(([id]) => id);
   const base = { rev, head, oldest, hiveIds, redIds, hiveCount: hiveIds.length };
-  if (since > head) {
-    return { ...base, gap: true, ops: [] as Record<string, unknown>[], cursor: head };
-  }
   if (since > 0 && log.length > 0 && oldest > since + 1) {
     return { ...base, gap: true, ops: [] as Record<string, unknown>[], cursor: since };
   }
@@ -630,37 +602,18 @@ export function snapshotView(state: Record<string, unknown>, since: number, acto
   return { ...base, gap: false, ops, cursor };
 }
 
-function stripInlineMediaRow(item: unknown): unknown {
-  if (!item || typeof item !== "object") return item;
-  const copy: Record<string, unknown> = { ...(item as Record<string, unknown>) };
-  delete copy.dataUrl;
-  delete copy.audioDataUrl;
-  delete copy.recordedAudioUrl;
-  return copy;
-}
-
 function phoneShell(hive: Record<string, unknown>): Record<string, unknown> {
   const next: Record<string, unknown> = { ...hive };
-  const inspections = Array.isArray(hive.inspections)
-    ? (hive.inspections as Record<string, unknown>[]).map((item) => stripInlineMediaRow(item) as Record<string, unknown>)
-    : [];
-  const photos = Array.isArray(hive.photos)
-    ? (hive.photos as Record<string, unknown>[]).map((item) => stripInlineMediaRow(item) as Record<string, unknown>)
-    : [];
-  const transfers = Array.isArray(hive.transfers)
-    ? (hive.transfers as Record<string, unknown>[]).map((item) => stripInlineMediaRow(item) as Record<string, unknown>)
-    : [];
+  const inspections = Array.isArray(hive.inspections) ? (hive.inspections as Record<string, unknown>[]) : [];
   const latest = inspections[0] || null;
   const visual = latest && typeof latest.visual === "object" && latest.visual ? (latest.visual as Record<string, unknown>) : {};
   if (visual.strength) {
     const evaluation = asRecord(next.evaluation);
     next.evaluation = { ...evaluation, strength: String(visual.strength) };
-  } else if ((next.score == null || next.score === "") && latest && latest.score != null && latest.score !== "") {
-    next.score = latest.score;
   }
-  next.inspections = inspections;
-  next.photos = photos;
-  next.transfers = transfers;
+  delete next.inspections;
+  delete next.photos;
+  delete next.transfers;
   return next;
 }
 

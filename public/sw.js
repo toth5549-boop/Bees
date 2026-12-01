@@ -1,4 +1,4 @@
-const CACHE_VERSION = "v72-1";
+const CACHE_VERSION = "v69";
 const CACHE = "murabbi-shell-" + CACHE_VERSION;
 const BUILD = CACHE_VERSION;
 
