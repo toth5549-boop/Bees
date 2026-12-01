@@ -271,6 +271,14 @@ test("sync keeps running while the screen is in use and remembers its badge", ()
   assert.match(settings, /view_trad_kind/);
 });
 
+test("requested hive IDs are returned instead of an empty want response", () => {
+  const cloud = readFileSync(new URL("../src/lib/murabbi-cloud.server.ts", import.meta.url), "utf8");
+  assert.match(cloud, /want\?: string\[\]/);
+  assert.match(cloud, /function wantedPayload/);
+  assert.match(cloud, /return wantedPayload\(current, op\.want, serverNow\)/);
+  assert.match(cloud, /raw\.want/);
+});
+
 test("catalog sync uses the admin proof or a valid session and runs incremental updates", () => {
   const engine = readFileSync(new URL("../public/murabbi/sync-engine.js", import.meta.url), "utf8");
   assert.match(engine, /function cloudCycle\(/);

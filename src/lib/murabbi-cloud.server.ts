@@ -11,6 +11,7 @@ type CloudOp = {
   proof?: { login: string; hash: string };
   ack?: boolean;
   page?: number;
+  want?: string[];
 };
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
@@ -24,6 +25,7 @@ type CloudResult = {
   error?: string;
   serverNow?: number;
   hiveCount?: number;
+  hives?: JsonValue[];
   hivePages?: number;
   hiveIds?: string[];
 };
@@ -489,7 +491,7 @@ async function pushDb(op: CloudOp, serverNow: number, trusted: boolean): Promise
 
 async function pullDb(op: CloudOp, serverNow: number, trusted: boolean): Promise<CloudResult> {
   const current = await readDb();
-  return pullPayload(current, op.page, serverNow);
+  return wantedPayload(current, op.want, serverNow);
 }
 
 const HIVE_PAGE = 20;
@@ -533,6 +535,20 @@ function pullPayload(snap: { state: Record<string, unknown>; times: Record<strin
     hiveCount: hives.length,
     hiveIds,
     hivePages: Math.max(1, Math.ceil(hives.length / HIVE_PAGE)),
+  };
+}
+
+function wantedPayload(snap: { state: Record<string, unknown>; times: Record<string, number> }, want: string[] | undefined, serverNow: number): CloudResult {
+  if (!want || !want.length) return pullPayload(snap, undefined, serverNow);
+  const wanted = new Set(want);
+  const hives = Array.isArray(snap.state.hives) ? snap.state.hives as Record<string, unknown>[] : [];
+  const selected = hives.filter((hive) => wanted.has(String(hive.id || ""))).map((hive) => ({ ...hive }));
+  return {
+    ok: true,
+    configured: true,
+    hives: selected as unknown as JsonValue[],
+    serverNow,
+    hiveCount: hives.length,
   };
 }
 
@@ -581,6 +597,7 @@ function asOp(input: unknown): CloudOp {
     proof: proofOf(raw.proof),
     ack: raw.ack === true,
     page: typeof raw.page === "number" && Number.isFinite(raw.page) && raw.page >= 0 && raw.page < 10000 ? Math.floor(raw.page) : undefined,
+    want: Array.isArray(raw.want) ? raw.want.map((id) => String(id || "").slice(0, 80)).filter(Boolean).slice(0, 80) : undefined,
   };
 }
 
@@ -619,7 +636,7 @@ async function run(op: CloudOp, trusted: boolean): Promise<CloudResult> {
     }
     if (useR2) {
       const current = await readCloud();
-      if (op.action === "pull" || !op.state) return pullPayload(current, op.page, serverNow);
+      if (op.action === "pull" || !op.state) return wantedPayload(current, op.want, serverNow);
       if (!apiaryProofAllows(trusted, current.state, op.proof, op.state)) {
         return { ok: false, configured: true, error: "sync_auth", serverNow };
       }
