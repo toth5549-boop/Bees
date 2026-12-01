@@ -586,7 +586,7 @@ function asOp(input: unknown): CloudOp {
 
 async function run(op: CloudOp, trusted: boolean): Promise<CloudResult> {
   const serverNow = Date.now();
-  if (dbSource === "pglite") {
+  if (dbSource === "pglite" && !configured()) {
     return { ok: false, configured: false, error: "shared_database_missing", serverNow };
   }
   if (op.error) return { ok: false, configured: true, error: op.error, serverNow };
