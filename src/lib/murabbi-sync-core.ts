@@ -371,7 +371,8 @@ function authorize(state: Record<string, unknown>, op: IncomingOp, actor: Actor)
   }
   const hive = hiveById(state, hiveId);
   if (!hive) {
-    if (op.kind === "del" && actor.role === "admin") return "";
+    if (actor.role === "admin") return "";
+    if (op.kind === "put" && inScope(actor, { id: hiveId })) return "";
     return "forbidden";
   }
   if (!inScope(actor, hive as { id?: string; site?: string; apiary?: string; stand?: string })) return "forbidden";

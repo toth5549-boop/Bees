@@ -1981,30 +1981,79 @@
   }
 
   APP.submitLogin = function () {
-    const name = (document.getElementById("loginUser") || {}).value || "";
+    const name = ((document.getElementById("loginUser") || {}).value || "").trim();
     const password = (document.getElementById("loginPass") || {}).value || "";
-    const user = (this.state.users || []).find((item) => String(item.loginName || "").toLowerCase() === name.trim().toLowerCase());
-    const hashed = passHash(password);
-    const held = !!(user && user.passwordHash === "server-held");
-    if (!user || (!held && hashed !== user.passwordHash)) {
-      this.toast("اسم المستخدم أو كلمة المرور غير صحيحة");
+    if (!name || !password) {
+      this.toast("أدخل اسم المستخدم وكلمة المرور");
       return;
     }
-    if (held) user.passwordHash = hashed;
-    rememberSession(user.id);
-    this.state.currentUserId = user.id;
-    if (user.lang) this.state.lang = user.lang;
-    this.saveState();
-    const cover = document.getElementById("loginGate");
-    if (cover) cover.remove();
-    if (typeof this.applyLanguage === "function") this.applyLanguage();
-    if (typeof this.updateNavStyles === "function") this.updateNavStyles();
-    this._userNav = true;
-    this.render();
-    this.showDeviceLock();
-    if (window.MurabbiSync && typeof window.MurabbiSync.syncNow === "function") {
-      window.MurabbiSync.syncNow();
+    const localUser = (this.state.users || []).find((item) => String(item.loginName || "").trim().toLowerCase() === name.toLowerCase());
+    const finishLogin = (user, syncOk) => {
+      rememberSession(user.id);
+      this.state.currentUserId = user.id;
+      if (user.lang) this.state.lang = user.lang;
+      this.saveState();
+      const cover = document.getElementById("loginGate");
+      if (cover) cover.remove();
+      const linkBar = document.getElementById("murabbiLinkBar");
+      if (linkBar && syncOk) linkBar.remove();
+      if (typeof this.applyLanguage === "function") this.applyLanguage();
+      if (typeof this.updateNavStyles === "function") this.updateNavStyles();
+      this._userNav = true;
+      this.render();
+      this.showDeviceLock();
+      if (syncOk && window.MurabbiSync && typeof window.MurabbiSync.syncNow === "function") {
+        window.MurabbiSync.syncNow();
+      }
+    };
+    const fallbackLocal = () => {
+      const hashed = passHash(password);
+      const held = !!(localUser && localUser.passwordHash === "server-held");
+      if (!localUser || (!held && hashed !== localUser.passwordHash)) {
+        this.toast("اسم المستخدم أو كلمة المرور غير صحيحة");
+        return;
+      }
+      if (held) localUser.passwordHash = hashed;
+      finishLogin(localUser, false);
+    };
+    if (window.murabbiAuth && typeof window.murabbiAuth.login === "function" && (!navigator || navigator.onLine !== false)) {
+      const profile = localUser ? {
+        id: localUser.id,
+        name: localUser.name || name,
+        role: localUser.role || "admin",
+        scopeType: localUser.scopeType || "all",
+        scopeValues: Array.isArray(localUser.scopeValues) ? localUser.scopeValues : [],
+      } : { id: "u_" + Date.now(), name: name, role: "admin", scopeType: "all", scopeValues: [] };
+      window.murabbiAuth.login(name, password, profile).then((res) => {
+        if (res && res.ok && res.actor && res.actor.id) {
+          let matched = (this.state.users || []).find((item) => item && item.id === res.actor.id) || localUser;
+          if (!matched) {
+            matched = {
+              id: res.actor.id,
+              name: name,
+              loginName: name,
+              role: res.actor.role || "worker",
+              scopeType: res.actor.scopeType || "all",
+              scopeValues: Array.isArray(res.actor.scopeValues) ? res.actor.scopeValues : [],
+              passwordHash: passHash(password),
+            };
+            this.state.users = this.state.users || [];
+            this.state.users.push(matched);
+          } else {
+            matched.passwordHash = passHash(password);
+          }
+          finishLogin(matched, true);
+          return;
+        }
+        if (res && res.error === "sync_auth") {
+          this.toast("اسم المستخدم أو كلمة المرور غير صحيحة");
+          return;
+        }
+        fallbackLocal();
+      }).catch(() => fallbackLocal());
+      return;
     }
+    fallbackLocal();
   };
 
   APP.logout = function () {
@@ -2016,9 +2065,9 @@
     this.showLoginGate();
   };
 
-  APP.showLoginGate = function () {
+  APP.showLoginGate = function (force) {
     const id = savedSessionId();
-    if (id && (this.state.users || []).some((item) => item.id === id)) {
+    if (!force && id && (this.state.users || []).some((item) => item.id === id)) {
       this.state.currentUserId = id;
       rememberSession(id);
       return;
@@ -2128,6 +2177,9 @@
     }
     user.loginName = loginName.trim();
     user.passwordHash = passHash(password);
+    if (window.murabbiAuth && typeof window.murabbiAuth.setPassword === "function") {
+      window.murabbiAuth.setPassword(user.id, password, user.loginName).catch(() => {});
+    }
     note("edit", "task", "بيانات الدخول", user.name);
     this.saveState();
     this.render();
@@ -2152,6 +2204,9 @@
       return;
     }
     user.passwordHash = passHash(password);
+    if (window.murabbiAuth && typeof window.murabbiAuth.setPassword === "function") {
+      window.murabbiAuth.setPassword(user.id, password, user.loginName || "").catch(() => {});
+    }
     this.saveState();
     this.toast("تم تغيير الرقم السري");
   };
@@ -2198,6 +2253,17 @@
       access: this.state.settings && this.state.settings.defaultWorkerAccess ? JSON.parse(JSON.stringify(this.state.settings.defaultWorkerAccess)) : undefined,
     };
     this.state.users.push(user);
+    if (window.murabbiAuth && typeof window.murabbiAuth.createUser === "function") {
+      window.murabbiAuth.createUser({
+        id: user.id,
+        name: user.name,
+        loginName: user.loginName,
+        password: password,
+        role: user.role,
+        scopeType: user.scopeType,
+        scopeValues: user.scopeValues,
+      }).catch(() => {});
+    }
     note("add", "task", "مستخدم جديد", name + " • " + loginName);
     this.saveState();
     this.forceCloseModal();
