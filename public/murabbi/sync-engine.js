@@ -776,8 +776,11 @@
   function cloudCall(payload) {
     if (payload && (payload.action === "login" || payload.action === "refresh")) return root.murabbiCloud(payload);
     return freshAccess().then((session) => {
-      if (!session) return { ok: false, error: "sync_auth" };
-      return root.murabbiCloud(Object.assign({}, payload, { session: session }));
+      const proof = syncProof();
+      const request = Object.assign({}, payload, proof ? { proof } : {});
+      if (session) request.session = session;
+      if (!session && !proof) return { ok: false, error: "sync_auth" };
+      return root.murabbiCloud(request);
     });
   }
 
@@ -785,102 +788,11 @@
     if (!root.document) return;
     if (!force && root.__murabbiSyncAsked) return;
     root.__murabbiSyncAsked = true;
-    showLinkBar(force === true);
+    if (root.APP && typeof root.APP.showLoginGate === "function") root.APP.showLoginGate();
   }
 
-  function showLinkBar(focusNow) {
-    const doc = root.document;
-    if (!doc) return;
-    const existing = doc.getElementById("murabbiLinkBar");
-    if (existing) {
-      if (focusNow) {
-        const inp = doc.getElementById("murabbiLinkPass");
-        if (inp) inp.focus();
-      }
-      return;
-    }
-    const app = root.APP;
-    const currentUser = app && typeof app.getCurrentUser === "function" ? app.getCurrentUser() : null;
-    const defaultLogin = (currentUser && currentUser.loginName) || "admin";
-    const safeLogin = String(defaultLogin).split('"').join("&quot;");
-    const bar = doc.createElement("div");
-    bar.id = "murabbiLinkBar";
-    bar.setAttribute("dir", "rtl");
-    bar.setAttribute("style", "background:#ecfdf5;color:#064e3b;padding:10px 12px;font-size:12px;line-height:1.5;border-bottom:2px solid #10b981;position:relative;z-index:9000");
-    bar.innerHTML =
-      '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">' +
-      '<span style="font-weight:800">🔐 لتفعيل المزامنة بين المتصفحات، سجّل الدخول السحابي مرة واحدة:</span>' +
-      '<button type="button" id="murabbiLinkClose" style="background:transparent;border:none;color:#065f46;font-weight:900;font-size:14px;cursor:pointer;padding:2px 6px">✕</button>' +
-      '</div>' +
-      '<div style="display:flex;flex-wrap:wrap;gap:6px">' +
-      '<input id="murabbiLinkUser" type="text" autocomplete="username" value="' + safeLogin + '" placeholder="اسم الدخول (مثل admin)" style="flex:1;min-width:110px;border:1px solid #6ee7b7;border-radius:10px;padding:8px;color:#064e3b;background:#fff;font-weight:800" />' +
-      '<input id="murabbiLinkPass" type="password" autocomplete="current-password" placeholder="كلمة المرور" style="flex:1;min-width:120px;border:1px solid #6ee7b7;border-radius:10px;padding:8px;color:#064e3b;background:#fff;font-weight:800" />' +
-      '<button type="button" id="murabbiLinkGo" style="padding:8px 14px;border-radius:10px;background:#065f46;color:#fff;font-weight:800;border:none;cursor:pointer">ربط ومزامنة</button>' +
-      '</div>' +
-      '<div id="murabbiLinkMsg" style="margin-top:5px;font-size:11px;font-weight:700;color:#b45309"></div>';
-    const header = doc.querySelector("header");
-    if (header && header.parentNode) header.parentNode.insertBefore(bar, header.nextSibling);
-    else doc.body.insertBefore(bar, doc.body.firstChild);
-    const closeBtn = doc.getElementById("murabbiLinkClose");
-    if (closeBtn) closeBtn.onclick = function () { bar.remove(); };
-    const go = doc.getElementById("murabbiLinkGo");
-    const passEl = doc.getElementById("murabbiLinkPass");
-    const userEl = doc.getElementById("murabbiLinkUser");
-    const msgEl = doc.getElementById("murabbiLinkMsg");
-    if (focusNow && passEl) passEl.focus();
-    const runLink = function () {
-      const loginName = ((userEl && userEl.value) || "").trim();
-      const password = (passEl && passEl.value) || "";
-      if (!loginName || !password) {
-        if (msgEl) msgEl.textContent = "أدخل اسم الدخول وكلمة المرور";
-        return;
-      }
-      if (!root.murabbiAuth || typeof root.murabbiAuth.login !== "function") {
-        if (msgEl) msgEl.textContent = "محرك الدخول السحابي غير محمّل";
-        return;
-      }
-      if (go) { go.disabled = true; go.textContent = "جاري الربط…"; }
-      if (msgEl) msgEl.textContent = "";
-      const users = (root.APP && root.APP.state && root.APP.state.users) || [];
-      const localUser = users.find((u) => u && String(u.loginName || "").trim().toLowerCase() === loginName.toLowerCase()) || currentUser || null;
-      const profile = localUser ? {
-        id: localUser.id,
-        name: localUser.name || loginName,
-        role: localUser.role || "admin",
-        scopeType: localUser.scopeType || "all",
-        scopeValues: Array.isArray(localUser.scopeValues) ? localUser.scopeValues : [],
-      } : { id: "u_admin", name: loginName, role: "admin", scopeType: "all", scopeValues: [] };
-      root.murabbiAuth.login(loginName, password, profile).then((res) => {
-        if (go) { go.disabled = false; go.textContent = "ربط ومزامنة"; }
-        if (!res || !res.ok) {
-          if (res && res.configured === false) {
-            if (msgEl) msgEl.textContent = "⚠️ قاعدة البيانات السحابية (DATABASE_URL) غير مضبوطة في الخادم.";
-          } else if (res && res.error === "sync_auth") {
-            if (msgEl) msgEl.textContent = "⚠️ اسم الدخول أو كلمة المرور غير مطابقة للسحابة.";
-          } else {
-            if (msgEl) msgEl.textContent = "⚠️ تعذر الربط: " + ((res && res.error) || "خطأ غير معروف");
-          }
-          return;
-        }
-        if (root.APP && root.APP.state && res.actor && res.actor.id) {
-          root.APP.state.currentUserId = res.actor.id;
-          try {
-            root.sessionStorage && root.sessionStorage.setItem("murabbi_session", res.actor.id);
-            root.localStorage && root.localStorage.setItem("murabbi_session_actor", res.actor.id);
-          } catch (error) {}
-        }
-        root.__murabbiSyncAsked = false;
-        bar.remove();
-        setBadge(true, "تم الربط · جاري المزامنة…");
-        if (root.APP && typeof root.APP.toast === "function") root.APP.toast("✅ تم ربط المزامنة السحابية بنجاح");
-        cloudCycle();
-      }).catch(() => {
-        if (go) { go.disabled = false; go.textContent = "ربط ومزامنة"; }
-        if (msgEl) msgEl.textContent = "⚠️ تعذر الاتصال بالخادم، تحقق من الشبكة.";
-      });
-    };
-    if (go) go.onclick = runLink;
-    if (passEl) passEl.onkeydown = function (e) { if (e && e.key === "Enter") runLink(); };
+  function showLinkBar() {
+    if (root.APP && typeof root.APP.showLoginGate === "function") root.APP.showLoginGate();
   }
 
   function setBadge(on, text) {
@@ -2254,8 +2166,8 @@
       if (!hive || !hive.id) return false;
       const id = String(hive.id);
       if (red[id]) return false;
-      if (DEMO_HIVE[id] && !live[id] && !pending["hive:" + id]) return false;
-      return true;
+      if (live[id]) return true;
+      return !!pending["hive:" + id];
     });
     const changed = next.length !== (state.hives || []).length;
     state.hives = next;
@@ -2358,7 +2270,6 @@
   async function ensureHiveOps(pulled) {
     const app = root.APP;
     if (!app || !app.state) return 0;
-    const isAdminUser = typeof app.isAdmin === "function" ? app.isAdmin() : true;
     if (!serverHasCatalog(pulled)) {
       const hives = (app.state.hives || []).filter((hive) => hive && hive.id);
       if (!hives.length) return 0;
@@ -2369,32 +2280,16 @@
     }
     const remoteLive = new Set((pulled.hiveIds || []).map(String));
     const remoteRed = new Set((pulled.redIds || []).map(String));
-    const settings = app.state.settings || {};
-    const localKilled = new Set(
-      [].concat(settings.redKilledV58 || [], settings.explicitKilledHiveIds || [], settings.deletedHiveIds || []).map(String).filter(Boolean)
-    );
     let rescued = 0;
     (app.state.hives || []).forEach((hive) => {
       const id = hive && hive.id ? String(hive.id) : "";
-      if (!id || remoteLive.has(id) || remoteRed.has(id) || localKilled.has(id) || DEMO_HIVE[id]) return;
-      if (!isAdminUser && !hiveIdIsRecent(id)) return;
+      if (!id || remoteLive.has(id) || remoteRed.has(id) || DEMO_HIVE[id]) return;
+      if (!hiveIdIsRecent(id)) return;
       heads.delete("hive:" + id);
       (hive.inspections || []).forEach((item) => { if (item && item.id) heads.delete("inspection:" + item.id); });
       (hive.photos || []).forEach((item) => { if (item && (item.id || item.mediaId)) heads.delete("photo:" + (item.id || item.mediaId)); });
       rescued += 1;
     });
-    if (isAdminUser) {
-      localKilled.forEach((id) => {
-        if (!remoteLive.has(id) || remoteRed.has(id)) return;
-        const aliveLocally = (app.state.hives || []).some((hive) => hive && String(hive.id) === id);
-        if (aliveLocally) return;
-        settings.redKilledV58 = Array.isArray(settings.redKilledV58) ? settings.redKilledV58 : [];
-        if (settings.redKilledV58.map(String).indexOf(id) < 0) settings.redKilledV58.push(id);
-        heads.set("hive:" + id, { contentHash: "pending-del", baseRevision: 0, localRevision: 0, entity: "hive", entityId: id, queued: 0 });
-        heads.delete("del:hive:" + id);
-        rescued += 1;
-      });
-    }
     if (!rescued) return 0;
     const res = await journal(app.state);
     return (res && res.wrote) || 0;
@@ -2643,9 +2538,7 @@
     writeCursor(nextCursor);
     const behind = typeof pulled.head === "number" && nextCursor < pulled.head;
     const stillMissing = (pulled.hiveIds || []).some((id) => id && !(root.APP.state.hives || []).some((hive) => hive && String(hive.id) === String(id)));
-    if (behind || stillMissing || (pushed && pushed.pending > 0)) scheduleCloud(350);
-    const oldLinkBar = root.document && root.document.getElementById("murabbiLinkBar");
-    if (oldLinkBar) oldLinkBar.remove();
+    if (behind || stillMissing || (pushed && pushed.pending > 0)) scheduleCloud();
     const held = Object.keys(readQuarantine()).length;
     const label = syncLabel(root.APP.state, { hiveIds: pulled.hiveIds || null, hiveCount: pulled.hiveCount });
     setBadge(true, held ? label + " · " + held + " محلية لم تُرفع" : label);
@@ -2741,8 +2634,7 @@
       return;
     }
     if (!activeActor()) {
-      setBadge(false, "اضغط للمزامنة");
-      offerSyncPassword(false);
+      setBadge(false, "يلزم تسجيل الدخول");
       return;
     }
     cloudBusy = true;
@@ -2814,10 +2706,9 @@
     if (root.addEventListener) root.addEventListener("pagehide", () => { isLeader = false; root.__murabbiSyncLeader = false; releaseLeaderLease(); });
   }
 
-  function scheduleCloud(delayMs) {
-    const ms = typeof delayMs === "number" && delayMs >= 0 ? delayMs : 1500;
+  function scheduleCloud() {
     if (cloudTimer) root.clearTimeout(cloudTimer);
-    cloudTimer = root.setTimeout(() => { cloudTimer = 0; cloudCycle(); }, ms);
+    cloudTimer = root.setTimeout(() => { cloudTimer = 0; cloudCycle(); }, 1500);
   }
 
   function hasSession(actorId) {

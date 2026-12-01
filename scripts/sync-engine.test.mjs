@@ -271,17 +271,14 @@ test("sync keeps running while the screen is in use and remembers its badge", ()
   assert.match(settings, /view_trad_kind/);
 });
 
-test("catalog sync links phones with the admin password and does not broadcast a red kill list", () => {
+test("catalog sync uses the admin proof or a valid session and runs incremental updates", () => {
   const engine = readFileSync(new URL("../public/murabbi/sync-engine.js", import.meta.url), "utf8");
   assert.match(engine, /function cloudCycle\(/);
   assert.match(engine, /function syncProof\(/);
-  assert.match(engine, /function showLinkBar\(/);
-  assert.match(engine, /اكتب كلمة مرور المدير/);
-  assert.match(engine, /action: "pull", proof: \{ login: login, hash: hash \}/);
-  assert.doesNotMatch(engine, /redKilledV58/);
-  assert.doesNotMatch(engine, /incrementalCycle/);
-  assert.doesNotMatch(engine, /murabbiAuth/);
-  assert.doesNotMatch(engine, /settlePhone/);
+  assert.match(engine, /function cloudCall\(/);
+  assert.match(engine, /if \(!session && !proof\) return \{ ok: false, error: "sync_auth" \}/);
+  assert.match(engine, /incrementalCycle/);
+  assert.match(engine, /settlePhone/);
   const cloud = readFileSync(new URL("../src/lib/murabbi-cloud.server.ts", import.meta.url), "utf8");
   assert.match(cloud, /export function apiaryProofAllows/);
   assert.match(cloud, /export function mergeApiary/);

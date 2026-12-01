@@ -1,31 +1,16 @@
 import { createHash, createHmac } from "node:crypto";
-import { getSql, withDbTransaction, dbSource, type Sql } from "@/lib/db";
-import type { Actor, IncomingOp } from "@/lib/murabbi-sync-core";
-
-function syncCore() {
-  return import("@/lib/murabbi-sync-core");
-}
+import { dbSource, getSql } from "@/lib/db";
 
 type CloudOp = {
-  action: "pull" | "push" | "putMedia" | "getMedia" | "login" | "refresh" | "setPassword" | "createUser";
+  action: "pull" | "push" | "putMedia" | "getMedia";
   state?: Record<string, unknown>;
   times?: Record<string, number>;
-  ops?: Record<string, unknown>[];
-  manifest?: { hiveIds: string[]; redIds: string[] };
-  since?: number;
-  want?: string[];
   id?: string;
   dataUrl?: string;
   error?: string;
   proof?: { login: string; hash: string };
   ack?: boolean;
   page?: number;
-  session?: string;
-  refresh?: string;
-  loginName?: string;
-  password?: string;
-  userId?: string;
-  profile?: Record<string, unknown>;
 };
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
@@ -41,23 +26,6 @@ type CloudResult = {
   hiveCount?: number;
   hivePages?: number;
   hiveIds?: string[];
-  redIds?: string[];
-  need?: string[];
-  head?: number;
-  cursor?: number;
-  incremental?: boolean;
-  gap?: boolean;
-  ops?: JsonValue[];
-  hives?: JsonValue[];
-  access?: string;
-  refresh?: string;
-  accessExp?: number;
-  refreshExp?: number;
-  actor?: JsonValue;
-  acks?: JsonValue[];
-  rev?: number;
-  oldest?: number;
-  rejectedId?: string;
 };
 
 function asState(value: Record<string, unknown> | undefined): { [key: string]: JsonValue } | undefined {
@@ -261,121 +229,35 @@ function applyTombstones(state: Record<string, unknown>, tomb: string[], deleted
   });
 }
 
-function redHiveKills(settings: Record<string, unknown>): string[] {
-  return Array.isArray(settings.redKilledV58) ? settings.redKilledV58.map(String).filter(Boolean) : [];
-}
-
 function trustedHiveKills(settings: Record<string, unknown>): string[] {
-  if (settings.hiveAmnestyV58 === true || settings.hiveListHealedV56 === true) return Array.from(new Set(redHiveKills(settings)));
   const explicit = Array.isArray(settings.explicitKilledHiveIds) ? settings.explicitKilledHiveIds.map(String).filter(Boolean) : [];
-  return Array.from(new Set(explicit));
-}
-
-function loggedHiveDels(state: Record<string, unknown>): Set<string> {
-  return new Set(Object.keys(redSeqs(state)));
-}
-
-function readConfirmed(state: Record<string, unknown>): Record<string, number> {
-  const raw = state.confirmedHiveDels;
-  const out: Record<string, number> = {};
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
-  Object.entries(raw as Record<string, unknown>).forEach(([id, seq]) => {
-    const key = String(id || "");
-    const n = Number(seq) || 0;
-    if (key && n > 0) out[key] = n;
-  });
-  return out;
-}
-
-function redSeqs(state: Record<string, unknown>): Record<string, number> {
-  const map = readConfirmed(state);
-  changeLogOf(state).forEach((op) => {
-    if (op.kind !== "del" || op.entity !== "hive" || op.red !== true || !op.entityId) return;
-    const id = String(op.entityId);
-    const seq = Number(op.seq) || 0;
-    if (seq > (map[id] || 0)) map[id] = seq;
-    else if (!map[id]) map[id] = 1;
-  });
-  return map;
+  if (settings.hiveListHealedV56 !== true) return Array.from(new Set(explicit));
+  const listed = Array.isArray(settings.deletedHiveIds) ? settings.deletedHiveIds.map(String).filter(Boolean) : [];
+  return Array.from(new Set([...explicit, ...listed]));
 }
 
 function keepExplicitHiveKills(state: Record<string, unknown>) {
   const settings = (state.settings && typeof state.settings === "object" ? { ...(state.settings as Record<string, unknown>) } : {}) as Record<string, unknown>;
-  const seqs = redSeqs(state);
-  state.confirmedHiveDels = seqs;
-  const kills = scrubProbeIds(Object.keys(seqs));
+  const kills = scrubProbeIds(trustedHiveKills(settings));
   settings.explicitKilledHiveIds = kills;
   settings.deletedHiveIds = kills.slice();
-  settings.redKilledV58 = kills.slice();
   const records = Array.isArray(settings.deletedRecords) ? settings.deletedRecords.map(String) : [];
   settings.deletedRecords = records.filter((key) => !key.startsWith("hives:") || kills.includes(key.slice(6)));
   settings.hiveListHealedV56 = true;
-  settings.hiveAmnestyV58 = true;
-  settings.hiveAmnestyV62 = true;
   state.settings = settings;
-}
-
-function applyMembership(state: Record<string, unknown>, manifest?: { hiveIds: string[]; redIds: string[] }): string[] {
-  if (!manifest) return [];
-  const settings = (state.settings && typeof state.settings === "object" ? { ...(state.settings as Record<string, unknown>) } : {}) as Record<string, unknown>;
-  const red = new Set(trustedHiveKills(settings));
-  manifest.redIds.forEach((id) => {
-    const key = String(id || "");
-    if (key) red.add(key);
-  });
-  const redList = scrubProbeIds(Array.from(red));
-  settings.redKilledV58 = redList;
-  settings.deletedHiveIds = redList.slice();
-  settings.explicitKilledHiveIds = redList.slice();
-  settings.hiveAmnestyV58 = true;
-  settings.hiveListHealedV56 = true;
-  state.settings = settings;
-  const records = Array.isArray(settings.deletedRecords) ? settings.deletedRecords.map(String) : [];
-  applyTombstones(state, records, redList);
-  const have = new Set<string>();
-  const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
-  hives.forEach((hive) => {
-    const id = String((hive && hive.id) || "");
-    if (id && !red.has(id)) have.add(id);
-  });
-  const need: string[] = [];
-  manifest.hiveIds.forEach((id) => {
-    const key = String(id || "");
-    if (!key || red.has(key) || have.has(key) || need.length >= 8) return;
-    need.push(key);
-  });
-  return need;
-}
-
-function catalogOf(state: Record<string, unknown>): { hiveIds: string[]; redIds: string[]; hiveCount: number } {
-  const redIds = scrubProbeIds(Object.keys(redSeqs(state)));
-  const gone = new Set(redIds);
-  const hiveIds: string[] = [];
-  const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
-  hives.forEach((hive) => {
-    const id = String((hive && hive.id) || "");
-    if (id && !gone.has(id)) hiveIds.push(id);
-  });
-  return { hiveIds, redIds, hiveCount: hiveIds.length };
 }
 
 export function mergeApiary(local: Record<string, unknown>, remote: Record<string, unknown>, times: Record<string, number>) {
-  const remoteLog = Array.isArray(remote.changeLog) ? remote.changeLog : [];
-  const remoteSeq = Number(remote.changeSeq) || 0;
-  const remoteConfirmed = redSeqs(remote);
   keepExplicitHiveKills(local);
   keepExplicitHiveKills(remote);
   const out: Record<string, unknown> = { ...remote, ...local };
-  out.changeLog = remoteLog;
-  out.changeSeq = remoteSeq;
-  out.confirmedHiveDels = remoteConfirmed;
   LISTS.forEach((name) => {
     if (local[name] || remote[name]) out[name] = mergeList(remote[name], local[name], times);
   });
   const localSettings = (local.settings && typeof local.settings === "object" ? local.settings : {}) as Record<string, unknown>;
   const remoteSettings = (remote.settings && typeof remote.settings === "object" ? remote.settings : {}) as Record<string, unknown>;
   const deletedUserIds = unionIds(remoteSettings.deletedUserIds, localSettings.deletedUserIds);
-  const explicitKilled = scrubProbeIds(Object.keys(redSeqs(out)));
+  const explicitKilled = scrubProbeIds(unionIds(remoteSettings.explicitKilledHiveIds, localSettings.explicitKilledHiveIds));
   const deletedHiveIds = explicitKilled;
   const deletedRecords = scrubProbeRecords(unionIds(remoteSettings.deletedRecords, localSettings.deletedRecords)).filter((key) => !key.startsWith("hives:") || explicitKilled.includes(key.slice(6)));
   harvestDeleted(out, deletedRecords);
@@ -387,11 +269,8 @@ export function mergeApiary(local: Record<string, unknown>, remote: Record<strin
     deletedUserIds,
     explicitKilledHiveIds: explicitKilled,
     deletedHiveIds,
-    redKilledV58: explicitKilled.slice(),
-    hiveAmnestyV58: true,
     deletedRecords,
   };
-  out.confirmedHiveDels = redSeqs(out);
   applyTombstones(out, deletedRecords, deletedHiveIds);
   out.users = stabilizeUsers(out.users, out.settings as Record<string, unknown>);
   return out;
@@ -486,198 +365,6 @@ function stripStored(value: unknown): unknown {
   return copy;
 }
 
-function applyIncomingOps(state: Record<string, unknown>, ops: Record<string, unknown>[]) {
-  const settings = (state.settings && typeof state.settings === "object" ? state.settings : {}) as Record<string, unknown>;
-  state.settings = settings;
-  const current = Array.isArray(state.syncOps) ? (state.syncOps as Record<string, unknown>[]) : [];
-  const seen = new Set(current.map((op) => String(op.id || "")));
-  const loggedRed = loggedHiveDels(state);
-  const red = new Set(loggedRed);
-  ops.forEach((op) => {
-    const id = String(op.id || "");
-    if (!id || seen.has(id)) return;
-    seen.add(id);
-    current.push(op);
-    const kind = op.kind === "del" ? "del" : "put";
-    const entity = String(op.entity || "");
-    const entityId = String(op.entityId || "");
-    if (!entity || !entityId) return;
-    if (kind === "del") {
-      if (entity === "hive") {
-        if (op.red !== true) return;
-        red.add(entityId);
-        const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
-        state.hives = hives.filter((hive) => !hive || String(hive.id || "") !== entityId);
-        return;
-      }
-      const bucket = entity === "inspection" ? "inspections" : entity === "photo" ? "photos" : entity === "transfer" ? "transfers" : "";
-      if (bucket) {
-        const hiveId = String(op.hiveId || "");
-        const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
-        const hive = hives.find((item) => item && String(item.id || "") === hiveId);
-        if (hive && Array.isArray(hive[bucket])) hive[bucket] = (hive[bucket] as Record<string, unknown>[]).filter((item) => !item || String(item.id || "") !== entityId);
-        return;
-      }
-      if (LISTS.includes(entity) && Array.isArray(state[entity])) {
-        state[entity] = (state[entity] as Record<string, unknown>[]).filter((item) => !item || String(item.id || "") !== entityId);
-      }
-      return;
-    }
-    const body = op.body && typeof op.body === "object" ? (op.body as Record<string, unknown>) : {};
-    if (entity === "hive") {
-      if (loggedRed.has(entityId) || red.has(entityId) || readConfirmed(state)[entityId]) return;
-      const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
-      let hive = hives.find((item) => item && String(item.id || "") === entityId);
-      if (!hive) {
-        hive = { ...body, id: entityId, inspections: [], photos: [], transfers: [] };
-        hives.push(hive);
-        state.hives = hives;
-        return;
-      }
-      Object.keys(body).forEach((key) => {
-        if (key === "inspections" || key === "photos" || key === "transfers") return;
-        hive![key] = body[key];
-      });
-      return;
-    }
-    const bucket = entity === "inspection" ? "inspections" : entity === "photo" ? "photos" : entity === "transfer" ? "transfers" : "";
-    if (bucket) {
-      if (red.has(String(op.hiveId || ""))) return;
-      const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
-      let hive = hives.find((item) => item && String(item.id || "") === String(op.hiveId || ""));
-      if (!hive) {
-        hive = { id: String(op.hiveId || ""), inspections: [], photos: [], transfers: [] };
-        hives.push(hive);
-        state.hives = hives;
-      }
-      const rows = Array.isArray(hive[bucket]) ? (hive[bucket] as Record<string, unknown>[]) : [];
-      const index = rows.findIndex((item) => item && String(item.id || "") === entityId);
-      const next = { ...body, id: entityId };
-      if (index < 0) rows.push(next);
-      else rows[index] = { ...rows[index], ...next };
-      hive[bucket] = rows;
-      return;
-    }
-    if (!LISTS.includes(entity)) return;
-    const rows = Array.isArray(state[entity]) ? (state[entity] as Record<string, unknown>[]) : [];
-    const index = rows.findIndex((item) => item && String(item.id || "") === entityId);
-    const next = { ...body, id: entityId };
-    if (index < 0) rows.push(next);
-    else if (entity === "users") rows[index] = mergeUserRecords(rows[index], next);
-    else rows[index] = { ...rows[index], ...next };
-    state[entity] = rows;
-  });
-  settings.redKilledV58 = Array.from(red);
-  settings.deletedHiveIds = Array.from(red);
-  settings.explicitKilledHiveIds = Array.from(red);
-  state.syncOps = current.slice(-4000);
-}
-
-function changeLogOf(state: Record<string, unknown>): Record<string, unknown>[] {
-  return Array.isArray(state.changeLog) ? (state.changeLog as Record<string, unknown>[]) : [];
-}
-
-function acceptLoggedOps(state: Record<string, unknown>, ops: Record<string, unknown>[]): number {
-  const log = changeLogOf(state);
-  const seen = new Set(log.map((op) => String(op.id || "")));
-  const fresh: Record<string, unknown>[] = [];
-  ops.forEach((op) => {
-    const id = String(op.id || "");
-    if (!id || seen.has(id)) return;
-    if (op.kind !== "del" && String(op.entity || "") === "hive" && (loggedHiveDels(state).has(String(op.entityId || "")) || readConfirmed(state)[String(op.entityId || "")])) return;
-    seen.add(id);
-    fresh.push(op);
-  });
-  if (fresh.length) applyIncomingOps(state, fresh);
-  let seq = Number(state.changeSeq) || 0;
-  if (!seq && log.length) seq = Number(log[log.length - 1]?.seq) || log.length;
-  fresh.forEach((op) => {
-    seq += 1;
-    const body = op.body && typeof op.body === "object" ? (stripStored(op.body) as Record<string, unknown>) : {};
-    log.push({
-      seq,
-      id: String(op.id),
-      at: typeof op.at === "number" ? op.at : Date.now(),
-      kind: op.kind === "del" ? "del" : "put",
-      entity: String(op.entity || "").slice(0, 40),
-      entityId: String(op.entityId || "").slice(0, 80),
-      hiveId: String(op.hiveId || "").slice(0, 80),
-      red: op.red === true,
-      deviceId: String(op.deviceId || "").slice(0, 80),
-      userId: String(op.userId || "").slice(0, 80),
-      body,
-    });
-    if (op.kind === "del" && String(op.entity || "") === "hive" && op.red === true) {
-      const seqs = readConfirmed(state);
-      const entityId = String(op.entityId || "");
-      if (entityId && seq > (seqs[entityId] || 0)) {
-        seqs[entityId] = seq;
-        state.confirmedHiveDels = seqs;
-      }
-    }
-  });
-  state.changeLog = log.length > 5000 ? log.slice(log.length - 5000) : log;
-  state.changeSeq = seq;
-  keepExplicitHiveKills(state);
-  return seq;
-}
-
-function pullChanges(snap: { state: Record<string, unknown> }, since: number, serverNow: number): CloudResult {
-  const state = { ...(snap.state || {}) };
-  keepExplicitHiveKills(state);
-  const catalog = catalogOf(state);
-  const log = changeLogOf(state);
-  const head = Number(state.changeSeq) || (log.length ? Number(log[log.length - 1]?.seq) || 0 : 0);
-  const oldest = log.length ? Number(log[0]?.seq) || 1 : 0;
-  if (since > 0 && log.length > 0 && oldest > since + 1) {
-    return { ok: true, configured: true, incremental: true, gap: true, head, cursor: since, serverNow, hiveCount: catalog.hiveCount, hiveIds: catalog.hiveIds, redIds: catalog.redIds };
-  }
-  const batch = log.filter((op) => Number(op.seq) > since).slice(0, 80);
-  if (batch.length) {
-    const first = Number(batch[0]?.seq) || 0;
-    if (first > since + 1) {
-      return { ok: true, configured: true, incremental: true, gap: true, head, cursor: since, serverNow, hiveCount: catalog.hiveCount, hiveIds: catalog.hiveIds, redIds: catalog.redIds };
-    }
-  }
-  const cursor = batch.length ? Number(batch[batch.length - 1]?.seq) || since : since;
-  return {
-    ok: true,
-    configured: true,
-    incremental: true,
-    gap: false,
-    ops: batch as JsonValue[],
-    head,
-    cursor,
-    serverNow,
-    hiveCount: catalog.hiveCount,
-    hiveIds: catalog.hiveIds,
-    redIds: catalog.redIds,
-  };
-}
-
-function pullWanted(snap: { state: Record<string, unknown> }, ids: string[], serverNow: number): CloudResult {
-  const state = { ...(snap.state || {}) };
-  keepExplicitHiveKills(state);
-  const catalog = catalogOf(state);
-  const want = new Set(ids.map(String));
-  const hives = (Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [])
-    .filter((hive) => hive && want.has(String(hive.id || "")))
-    .slice(0, 80)
-    .map((hive) => stripStored(hive) as JsonValue);
-  const head = Number(state.changeSeq) || 0;
-  return {
-    ok: true,
-    configured: true,
-    incremental: true,
-    hives,
-    head,
-    serverNow,
-    hiveCount: catalog.hiveCount,
-    hiveIds: catalog.hiveIds,
-    redIds: catalog.redIds,
-  };
-}
-
 function hiveRecency(hive: Record<string, unknown>): number {
   const match = /^h_(\d{10,16})$/.exec(String(hive.id || ""));
   return match ? Number(match[1]) : 0;
@@ -687,9 +374,7 @@ async function pushMerged(op: CloudOp, serverNow: number): Promise<CloudResult> 
   let current = await readCloud();
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const times = withServerClock(current.times, op.times || {}, serverNow);
-    if (op.ops && op.ops.length) acceptLoggedOps(current.state, op.ops);
     const merged = stripStored(mergeApiary(op.state || {}, current.state, times)) as Record<string, unknown>;
-    const need = applyMembership(merged, op.manifest);
     const body = JSON.stringify({ state: merged, times, savedAt: new Date(serverNow).toISOString() });
     if (body.length > 48_000_000) return { ok: false, configured: true, error: "state_too_large", serverNow };
     const wrote = await r2("PUT", "sync/apiary.json", body, current.etag ? { ifMatch: current.etag } : { ifNoneMatch: "*" });
@@ -698,7 +383,7 @@ async function pushMerged(op: CloudOp, serverNow: number): Promise<CloudResult> 
       continue;
     }
     if (wrote.status >= 300) throw new Error("r2_" + wrote.status);
-    return finishPush(merged, times, serverNow, op.ack === true, need);
+    return finishPush(merged, times, serverNow, op.ack === true);
   }
   return { ok: false, configured: true, error: "conflict", serverNow };
 }
@@ -733,41 +418,26 @@ type StoredSnap = { state: Record<string, unknown>; times: Record<string, number
 
 async function readDb(): Promise<StoredSnap> {
   const sql = await getSql();
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    const rows = await sql.query<{ body: string; rev: number | string }>("select body, rev from murabbi_apiary where id = $1", ["main"]);
-    const row = rows[0];
-    if (!row) return { state: {}, times: {}, rev: 0 };
-    try {
-      const parsed = JSON.parse(row.body || "{}") as { state?: Record<string, unknown>; times?: Record<string, number> };
-      let state = parsed.state || {};
-      let times = parsed.times || {};
-      const raw = row.body || "";
-      const rev = Number(row.rev) || 0;
-      if ((raw.includes("data:image/") || raw.includes("data:audio/")) && rev) {
-        const slim = stripStored({ state, times }) as { state?: Record<string, unknown>; times?: Record<string, number> };
-        const nextState = slim.state || {};
-        const nextTimes = slim.times || {};
-        const body = JSON.stringify({ state: nextState, times: nextTimes, savedAt: new Date().toISOString() });
-        if (body.length < raw.length) {
-          const updated = await sql.query<{ rev: number }>(
-            "update murabbi_apiary set body = $1, rev = rev + 1, updated_at = now() where id = $2 and rev = $3 returning rev",
-            [body, "main", rev],
-          );
-          if (!updated.length) continue;
-          return { state: nextState, times: nextTimes, rev: Number(updated[0].rev) || rev + 1 };
-        }
-      }
-      return { state, times, rev };
-    } catch {
-      return { state: {}, times: {}, rev: Number(row.rev) || 0 };
-    }
-  }
   const rows = await sql.query<{ body: string; rev: number | string }>("select body, rev from murabbi_apiary where id = $1", ["main"]);
   const row = rows[0];
   if (!row) return { state: {}, times: {}, rev: 0 };
   try {
     const parsed = JSON.parse(row.body || "{}") as { state?: Record<string, unknown>; times?: Record<string, number> };
-    return { state: parsed.state || {}, times: parsed.times || {}, rev: Number(row.rev) || 0 };
+    let state = parsed.state || {};
+    let times = parsed.times || {};
+    const raw = row.body || "";
+    if (raw.includes("data:image/") || raw.includes("data:audio/")) {
+      const slim = stripStored({ state, times }) as { state?: Record<string, unknown>; times?: Record<string, number> };
+      state = slim.state || {};
+      times = slim.times || {};
+      const body = JSON.stringify({ state, times, savedAt: new Date().toISOString() });
+      const rev = Number(row.rev) || 0;
+      if (body.length < raw.length && rev) {
+        await sql.query("update murabbi_apiary set body = $1, rev = rev + 1, updated_at = now() where id = $2 and rev = $3", [body, "main", rev]);
+        return { state, times, rev: rev + 1 };
+      }
+    }
+    return { state, times, rev: Number(row.rev) || 0 };
   } catch {
     return { state: {}, times: {}, rev: Number(row.rev) || 0 };
   }
@@ -797,9 +467,7 @@ async function pushDb(op: CloudOp, serverNow: number, trusted: boolean): Promise
       return { ok: false, configured: true, error: "sync_auth", serverNow };
     }
     const times = withServerClock(current.times, op.times || {}, serverNow);
-    if (op.ops && op.ops.length) acceptLoggedOps(current.state, op.ops);
     const merged = stripStored(mergeApiary(op.state || {}, current.state, times)) as Record<string, unknown>;
-    const need = applyMembership(merged, op.manifest);
     const body = JSON.stringify({ state: merged, times, savedAt: new Date(serverNow).toISOString() });
     if (body.length > 48_000_000) return { ok: false, configured: true, error: "state_too_large", serverNow };
     if (!current.rev) {
@@ -807,14 +475,14 @@ async function pushDb(op: CloudOp, serverNow: number, trusted: boolean): Promise
         "insert into murabbi_apiary (id, body, rev) values ($1, $2, 1) on conflict (id) do nothing returning rev",
         ["main", body],
       );
-      if (inserted.length) return finishPush(merged, times, serverNow, op.ack === true, need);
+      if (inserted.length) return finishPush(merged, times, serverNow, op.ack === true);
       continue;
     }
     const updated = await sql.query<{ rev: number }>(
       "update murabbi_apiary set body = $1, rev = rev + 1, updated_at = now() where id = $2 and rev = $3 returning rev",
       [body, "main", current.rev],
     );
-    if (updated.length) return finishPush(merged, times, serverNow, op.ack === true, need);
+    if (updated.length) return finishPush(merged, times, serverNow, op.ack === true);
   }
   return { ok: false, configured: true, error: "conflict", serverNow };
 }
@@ -827,26 +495,21 @@ async function pullDb(op: CloudOp, serverNow: number, trusted: boolean): Promise
 const HIVE_PAGE = 20;
 const PULL_FULL_LIMIT = 1_600_000;
 
-function finishPush(merged: Record<string, unknown>, times: Record<string, number>, serverNow: number, ack: boolean, need: string[] = []): CloudResult {
-  const catalog = catalogOf(merged);
-  const head = Number(merged.changeSeq) || 0;
-  const base: CloudResult = { ok: true, configured: true, times, serverNow, hiveCount: catalog.hiveCount, hiveIds: catalog.hiveIds, redIds: catalog.redIds, need, head };
-  if (ack) return base;
-  return { ...base, state: asState(merged) };
+function finishPush(merged: Record<string, unknown>, times: Record<string, number>, serverNow: number, ack: boolean): CloudResult {
+  const hiveCount = Array.isArray(merged.hives) ? merged.hives.length : 0;
+  if (ack) return { ok: true, configured: true, times, serverNow, hiveCount };
+  return { ok: true, configured: true, state: asState(merged), times, serverNow, hiveCount };
 }
 
 function pullPayload(snap: { state: Record<string, unknown>; times: Record<string, number> }, page: number | undefined, serverNow: number): CloudResult {
   const state = { ...(snap.state || {}) };
   keepExplicitHiveKills(state);
-  const catalog = catalogOf(state);
-  const head = Number(state.changeSeq) || 0;
-  delete state.changeLog;
   const hives = Array.isArray(state.hives) ? (state.hives as Record<string, unknown>[]) : [];
   const ordered = hives.slice().sort((a, b) => hiveRecency(b) - hiveRecency(a));
-  const hiveIds = catalog.hiveIds;
+  const hiveIds = ordered.map((hive) => String(hive.id || "")).filter(Boolean);
   if (typeof page === "number") {
     const start = page * HIVE_PAGE;
-    return { ok: true, configured: true, state: asState({ hives: ordered.slice(start, start + HIVE_PAGE) }), times: snap.times, serverNow, hiveCount: catalog.hiveCount, hiveIds, redIds: catalog.redIds, head };
+    return { ok: true, configured: true, state: asState({ hives: ordered.slice(start, start + HIVE_PAGE) }), times: snap.times, serverNow, hiveCount: hives.length };
   }
   let bytes = 0;
   try {
@@ -855,10 +518,10 @@ function pullPayload(snap: { state: Record<string, unknown>; times: Record<strin
     bytes = PULL_FULL_LIMIT + 1;
   }
   if (bytes <= 700_000 && hives.length <= 24) {
-    return { ok: true, configured: true, state: asState(state), times: snap.times, serverNow, hiveCount: catalog.hiveCount, hiveIds, redIds: catalog.redIds, head };
+    return { ok: true, configured: true, state: asState(state), times: snap.times, serverNow, hiveCount: hives.length, hiveIds };
   }
   const shell: Record<string, unknown> = { ...state, hives: [] };
-  ["activity", "backupLog", "i18nOverrides", "inspectionDrafts", "aiSuggestions", "syncQueue", "syncOps", "changeLog"].forEach((key) => {
+  ["activity", "backupLog", "i18nOverrides", "inspectionDrafts", "aiSuggestions", "syncQueue"].forEach((key) => {
     delete shell[key];
   });
   return {
@@ -867,10 +530,8 @@ function pullPayload(snap: { state: Record<string, unknown>; times: Record<strin
     state: asState(shell),
     times: snap.times,
     serverNow,
-    hiveCount: catalog.hiveCount,
+    hiveCount: hives.length,
     hiveIds,
-    redIds: catalog.redIds,
-    head,
     hivePages: Math.max(1, Math.ceil(hives.length / HIVE_PAGE)),
   };
 }
@@ -893,19 +554,6 @@ async function getMediaDb(id: string, serverNow: number): Promise<CloudResult> {
   return { ok: true, configured: true, dataUrl, serverNow };
 }
 
-function asManifest(value: unknown): { hiveIds: string[]; redIds: string[] } | undefined {
-  if (!value || typeof value !== "object") return undefined;
-  const row = value as Record<string, unknown>;
-  const take = (key: string) => (Array.isArray(row[key]) ? (row[key] as unknown[]) : [])
-    .slice(0, 20000)
-    .map((id) => String(id || "").slice(0, 80))
-    .filter(Boolean);
-  const hiveIds = take("hiveIds");
-  const redIds = take("redIds");
-  if (!hiveIds.length && !redIds.length) return undefined;
-  return { hiveIds, redIds };
-}
-
 function asOp(input: unknown): CloudOp {
   const raw = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
   const times: Record<string, number> = {};
@@ -914,7 +562,7 @@ function asOp(input: unknown): CloudOp {
       if (typeof value === "number" && Number.isFinite(value)) times[key.slice(0, 160)] = value;
     });
   }
-  const action = raw.action === "push" || raw.action === "putMedia" || raw.action === "getMedia" || raw.action === "login" || raw.action === "refresh" || raw.action === "setPassword" || raw.action === "createUser" ? raw.action : "pull";
+  const action = raw.action === "push" || raw.action === "putMedia" || raw.action === "getMedia" ? raw.action : "pull";
   let dataUrl = "";
   let error = "";
   if (typeof raw.dataUrl === "string" && raw.dataUrl) {
@@ -933,328 +581,59 @@ function asOp(input: unknown): CloudOp {
     proof: proofOf(raw.proof),
     ack: raw.ack === true,
     page: typeof raw.page === "number" && Number.isFinite(raw.page) && raw.page >= 0 && raw.page < 10000 ? Math.floor(raw.page) : undefined,
-    since: typeof raw.since === "number" && Number.isFinite(raw.since) && raw.since >= 0 && raw.since < 1e15 ? Math.floor(raw.since) : undefined,
-    want: Array.isArray(raw.want) ? raw.want.map((id) => String(id || "")).filter(Boolean).slice(0, 80) : undefined,
-    session: typeof raw.session === "string" ? raw.session.slice(0, 4000) : "",
-    refresh: typeof raw.refresh === "string" ? raw.refresh.slice(0, 4000) : "",
-    loginName: typeof raw.loginName === "string" ? raw.loginName.trim().slice(0, 80) : typeof raw.login === "string" ? raw.login.trim().slice(0, 80) : "",
-    password: typeof raw.password === "string" ? raw.password.slice(0, 200) : "",
-    userId: typeof raw.userId === "string" ? raw.userId.slice(0, 80) : "",
-    profile: raw.profile && typeof raw.profile === "object" ? (raw.profile as Record<string, unknown>) : undefined,
-    ops: Array.isArray(raw.ops)
-      ? (raw.ops as unknown[]).slice(0, 80).filter((item) => item && typeof item === "object").map((item) => item as Record<string, unknown>)
-      : undefined,
-    manifest: asManifest(raw.manifest),
   };
 }
 
-async function loadMain(sql: Sql, lock: boolean): Promise<{ state: Record<string, unknown>; rev: number }> {
-  const rows = await sql.query<{ body: string; rev: number | string }>(
-    lock
-      ? "select body, rev from murabbi_apiary where id = $1 for update"
-      : "select body, rev from murabbi_apiary where id = $1",
-    [ "main" ],
-  );
-  const row = rows[0];
-  if (!row) return { state: {}, rev: 0 };
-  try {
-    const parsed = JSON.parse(row.body || "{}") as { state?: Record<string, unknown> };
-    return { state: parsed.state || {}, rev: Number(row.rev) || 0 };
-  } catch {
-    return { state: {}, rev: Number(row.rev) || 0 };
-  }
-}
-
-async function saveMain(sql: Sql, state: Record<string, unknown>, rev: number, serverNow: number): Promise<number> {
-  const body = JSON.stringify({ state, savedAt: new Date(serverNow).toISOString() });
-  if (!rev) {
-    const inserted = await sql.query<{ rev: number }>(
-      "insert into murabbi_apiary (id, body, rev) values ($1, $2, 1) on conflict (id) do nothing returning rev",
-      ["main", body],
-    );
-    if (!inserted.length) throw new Error("conflict");
-    return Number(inserted[0].rev) || 1;
-  }
-  const updated = await sql.query<{ rev: number }>(
-    "update murabbi_apiary set body = $1, rev = rev + 1, updated_at = now() where id = $2 and rev = $3 returning rev",
-    [body, "main", rev],
-  );
-  if (!updated.length) throw new Error("conflict");
-  return Number(updated[0].rev) || rev + 1;
-}
-
-function publicActor(actor: Actor): JsonValue {
-  return { id: actor.id, role: actor.role, scopeType: actor.scopeType, scopeValues: actor.scopeValues };
-}
-
-function asIncoming(raw: Record<string, unknown>): IncomingOp {
-  const kind = raw.kind === "del" || raw.kind === "restore" ? raw.kind : "put";
-  return {
-    id: String(raw.id || "").slice(0, 80),
-    actorId: String(raw.actorId || "").slice(0, 80),
-    deviceId: String(raw.deviceId || "").slice(0, 80),
-    kind,
-    entity: String(raw.entity || "").slice(0, 40),
-    entityId: String(raw.entityId || "").slice(0, 80),
-    hiveId: String(raw.hiveId || "").slice(0, 80),
-    body: raw.body && typeof raw.body === "object" ? (raw.body as Record<string, unknown>) : {},
-    purpose: typeof raw.purpose === "string" ? raw.purpose.slice(0, 40) : "",
-  };
-}
-
-async function loginAccount(op: CloudOp, serverNow: number): Promise<CloudResult> {
-  const { findUser, verifyPassword, passwordIsArgon2, hashPassword, actorFromUser, issueTokens, claimEmptyRealm } = await syncCore();
-  if (!op.loginName || !op.password) return { ok: false, configured: true, error: "sync_auth", serverNow };
-  return withDbTransaction(async (sql) => {
-    const current = await loadMain(sql, true);
-    let user = findUser(current.state, op.loginName || "", "login");
-    if (!user && String(op.loginName || "").trim().toLowerCase() === "admin") {
-      const usersList = Array.isArray(current.state.users) ? (current.state.users as Record<string, unknown>[]) : [];
-      const fallbackAdmin = usersList.find((u) => u && u.role === "admin" && !u.loginName);
-      if (fallbackAdmin) {
-        fallbackAdmin.loginName = "admin";
-        user = fallbackAdmin;
-      }
-    }
-    const settings = (current.state.settings && typeof current.state.settings === "object" ? current.state.settings : {}) as Record<string, unknown>;
-    const deleted = Array.isArray(settings.deletedUserIds) ? settings.deletedUserIds.map(String) : [];
-    if (user && (user.disabled === true || deleted.includes(String(user.id || "")))) return { ok: false, configured: true, error: "sync_auth", serverNow };
-    if (!user) {
-      const users = Array.isArray(current.state.users) ? current.state.users : [];
-      const profile = op.profile || {};
-      const id = String(profile.id || "").slice(0, 80);
-      if (users.length || !id) return { ok: false, configured: true, error: "sync_auth", serverNow };
-      const hashed = await hashPassword(op.password || "");
-      const claimed = claimEmptyRealm(current.state, {
-        id,
-        loginName: op.loginName || "",
-        name: String(profile.name || op.loginName || "").slice(0, 80),
-        role: String(profile.role || "admin"),
-        scopeType: String(profile.scopeType || "all"),
-        scopeValues: Array.isArray(profile.scopeValues) ? profile.scopeValues.map((item) => String(item)) : [],
-      }, hashed);
-      if (!claimed.ok) return { ok: false, configured: true, error: "sync_auth", serverNow };
-      const created = findUser(claimed.state, op.loginName || "", "login");
-      if (!created) return { ok: false, configured: true, error: "sync_auth", serverNow };
-      const rev = await saveMain(sql, claimed.state, current.rev, serverNow);
-      const actor = actorFromUser(created);
-      const tokens = issueTokens(actor, serverNow);
-      return { ok: true, configured: true, serverNow, rev, access: tokens.access, refresh: tokens.refresh, accessExp: tokens.accessExp, refreshExp: tokens.refreshExp, actor: publicActor(actor) };
-    }
-    const stored = String(user.passwordHash || "");
-    const defaultAdminMatch = !stored && String(user.id || "") === "u_admin" && (op.password || "") === "1234";
-    const matches = defaultAdminMatch || (await verifyPassword(op.password || "", stored));
-    if (!matches) return { ok: false, configured: true, error: "sync_auth", serverNow };
-    let changed = false;
-    if (!passwordIsArgon2(stored)) {
-      user.passwordHash = await hashPassword(op.password || "");
-      user.credentialEpoch = (Number(user.credentialEpoch) || 0) + 1;
-      changed = true;
-    }
-    const actor = actorFromUser(user);
-    if (changed) await saveMain(sql, current.state, current.rev, serverNow);
-    const tokens = issueTokens(actor, serverNow);
-    return { ok: true, configured: true, serverNow, access: tokens.access, refresh: tokens.refresh, accessExp: tokens.accessExp, refreshExp: tokens.refreshExp, actor: publicActor(actor) };
-  });
-}
-
-async function refreshAccount(op: CloudOp, serverNow: number): Promise<CloudResult> {
-  const { readToken, resolveActor, issueTokens } = await syncCore();
-  const payload = readToken(op.refresh || "", "refresh", serverNow);
-  if (!payload) return { ok: false, configured: true, error: "sync_auth", serverNow };
-  const current = await loadMain(await getSql(), false);
-  const actor = resolveActor(current.state, payload);
-  if (!actor) return { ok: false, configured: true, error: "sync_auth", serverNow };
-  const tokens = issueTokens(actor, serverNow, payload.origin);
-  return { ok: true, configured: true, serverNow, access: tokens.access, refresh: tokens.refresh, accessExp: tokens.accessExp, refreshExp: tokens.refreshExp, actor: publicActor(actor) };
-}
-
-async function actorOf(op: CloudOp, serverNow: number): Promise<{ actor: Actor; state: Record<string, unknown>; rev: number } | CloudResult> {
-  const { readToken, resolveActor } = await syncCore();
-  const payload = readToken(op.session || "", "access", serverNow);
-  if (!payload) return { ok: false, configured: true, error: "sync_auth", serverNow };
-  const current = await loadMain(await getSql(), false);
-  const actor = resolveActor(current.state, payload);
-  if (!actor) return { ok: false, configured: true, error: "sync_auth", serverNow };
-  return { actor, state: current.state, rev: current.rev };
-}
-
-async function setPassword(op: CloudOp, serverNow: number): Promise<CloudResult> {
-  const { hashPassword, resolveActor, readToken, findUser, commitOps } = await syncCore();
-  const gate = await actorOf(op, serverNow);
-  if ("ok" in gate) return gate;
-  if (!op.password || op.password.length < 4 || !op.userId) return { ok: false, configured: true, error: "bad_op", serverNow };
-  if (gate.actor.id !== op.userId && gate.actor.role !== "admin") return { ok: false, configured: true, error: "forbidden", serverNow };
-  const hashed = await hashPassword(op.password);
-  return withDbTransaction(async (sql) => {
-    const current = await loadMain(sql, true);
-    const actor = resolveActor(current.state, readToken(op.session || "", "access", serverNow)!);
-    if (!actor || (actor.id !== op.userId && actor.role !== "admin")) return { ok: false, configured: true, error: "forbidden", serverNow };
-    const user = findUser(current.state, op.userId || "", "id");
-    if (!user) return { ok: false, configured: true, error: "forbidden", serverNow };
-    const epoch = (Number(user.credentialEpoch) || 0) + 1;
-    user.passwordHash = hashed;
-    user.credentialEpoch = epoch;
-    if (op.loginName && actor.role === "admin") user.loginName = op.loginName;
-    const committed = commitOps(current.state, [{
-      id: `pw:${op.userId}:${epoch}`,
-      actorId: actor.id,
-      deviceId: "server",
-      kind: "put",
-      entity: "user",
-      entityId: String(op.userId),
-      body: {},
-    }], actor, serverNow);
-    if (committed.error) return { ok: false, configured: true, error: committed.error, serverNow };
-    committed.state.users = current.state.users;
-    const rev = await saveMain(sql, committed.state, current.rev, serverNow);
-    return { ok: true, configured: true, serverNow, rev, acks: committed.acks as JsonValue[] };
-  });
-}
-
-async function createAccount(op: CloudOp, serverNow: number): Promise<CloudResult> {
-  const { hashPassword, readToken, resolveActor, findUser, commitOps } = await syncCore();
-  const gate = await actorOf(op, serverNow);
-  if ("ok" in gate) return gate;
-  if (gate.actor.role !== "admin") return { ok: false, configured: true, error: "forbidden", serverNow };
-  const profile = op.profile || {};
-  const loginName = String(profile.loginName || op.loginName || "").trim();
-  const password = String(profile.password || op.password || "");
-  const name = String(profile.name || "").trim();
-  if (!loginName || password.length < 4 || !name) return { ok: false, configured: true, error: "bad_op", serverNow };
-  const hashed = await hashPassword(password);
-  return withDbTransaction(async (sql) => {
-    const current = await loadMain(sql, true);
-    const token = readToken(op.session || "", "access", serverNow);
-    const actor = token ? resolveActor(current.state, token) : null;
-    if (!actor || actor.role !== "admin") return { ok: false, configured: true, error: "forbidden", serverNow };
-    if (findUser(current.state, loginName, "login")) return { ok: false, configured: true, error: "conflict", serverNow };
-    const userId = String(profile.id || "").slice(0, 80) || `u_${serverNow}`;
-    const committed = commitOps(
-      { ...current.state },
-      [{
-        id: `user:${userId}`,
-        actorId: actor.id,
-        deviceId: "server",
-        kind: "put",
-        entity: "user",
-        entityId: userId,
-        body: {
-          id: userId,
-          name,
-          loginName,
-          role: profile.role === "regional" ? "regional" : "worker",
-          scopeType: String(profile.scopeType || "all"),
-          scopeValues: Array.isArray(profile.scopeValues) ? profile.scopeValues : [],
-        },
-      }],
-      actor,
-      serverNow,
-    );
-    if (committed.error) return { ok: false, configured: true, error: committed.error, serverNow };
-    const users = Array.isArray(committed.state.users) ? (committed.state.users as Record<string, unknown>[]) : [];
-    const created = users.find((user) => user && String(user.id || "") === userId);
-    if (created) {
-      created.passwordHash = hashed;
-      created.credentialEpoch = 1;
-    }
-    const savedRev = await saveMain(sql, committed.state, current.rev, serverNow);
-    return { ok: true, configured: true, serverNow, rev: savedRev, actor: { id: userId } as JsonValue };
-  });
-}
-
-async function pullAccount(op: CloudOp, serverNow: number): Promise<CloudResult> {
-  const { resolveActor, readToken, snapshotView, wantedHives } = await syncCore();
-  const gate = await actorOf(op, serverNow);
-  if ("ok" in gate) return gate;
-  const current = await loadMain(await getSql(), false);
-  const actor = resolveActor(current.state, readToken(op.session || "", "access", serverNow)!);
-  if (!actor) return { ok: false, configured: true, error: "sync_auth", serverNow };
-  if (op.want && op.want.length) {
-    const view = snapshotView(current.state, 0, actor, current.rev);
-    return { ok: true, configured: true, serverNow, incremental: true, hives: wantedHives(current.state, op.want, actor) as JsonValue[], rev: current.rev, head: view.head, hiveIds: view.hiveIds, redIds: view.redIds, hiveCount: view.hiveCount };
-  }
-  const since = typeof op.since === "number" ? op.since : 0;
-  const view = snapshotView(current.state, since, actor, current.rev);
-  return {
-    ok: true,
-    configured: true,
-    serverNow,
-    incremental: true,
-    gap: view.gap,
-    ops: view.ops as JsonValue[],
-    head: view.head,
-    oldest: view.oldest,
-    cursor: view.cursor,
-    rev: view.rev,
-    hiveIds: view.hiveIds,
-    redIds: view.redIds,
-    hiveCount: view.hiveCount,
-  };
-}
-
-async function pushAccount(op: CloudOp, serverNow: number): Promise<CloudResult> {
-  const { readToken, resolveActor, commitOps, snapshotView } = await syncCore();
-  const gate = await actorOf(op, serverNow);
-  if ("ok" in gate) return gate;
-  const incoming = (op.ops || []).map((item) => asIncoming(item));
-  if (!incoming.length) return { ok: true, configured: true, serverNow, acks: [], head: gate.rev };
-  for (let attempt = 0; attempt < 6; attempt += 1) {
-    try {
-      return await withDbTransaction(async (sql) => {
-        const current = await loadMain(sql, true);
-        const token = readToken(op.session || "", "access", serverNow);
-        const actor = token ? resolveActor(current.state, token) : null;
-        if (!actor) return { ok: false, configured: true, error: "sync_auth", serverNow };
-        const committed = commitOps(current.state, incoming, actor, serverNow);
-        if (committed.error) return { ok: false, configured: true, error: committed.error, rejectedId: committed.rejectedId, serverNow };
-        const changed = committed.acks.some((ack) => !ack.replay);
-        const rev = changed ? await saveMain(sql, committed.state, current.rev, serverNow) : current.rev;
-        const view = snapshotView(committed.state, 0, actor, rev);
-        return { ok: true, configured: true, serverNow, rev, head: view.head, hiveCount: view.hiveCount, hiveIds: view.hiveIds, redIds: view.redIds, acks: committed.acks as JsonValue[] };
-      });
-    } catch (error) {
-      if (error instanceof Error && error.message === "conflict") continue;
-      throw error;
-    }
-  }
-  return { ok: false, configured: true, error: "conflict", serverNow };
-}
-
-async function run(op: CloudOp, _trusted: boolean): Promise<CloudResult> {
+async function run(op: CloudOp, trusted: boolean): Promise<CloudResult> {
   const serverNow = Date.now();
   if (dbSource === "pglite") {
-    return {
-      ok: false,
-      configured: false,
-      error: "shared_database_missing",
-      serverNow,
-    };
+    return { ok: false, configured: false, error: "shared_database_missing", serverNow };
   }
   if (op.error) return { ok: false, configured: true, error: op.error, serverNow };
   try {
-    if (op.action === "login") return loginAccount(op, serverNow);
-    if (op.action === "refresh") return refreshAccount(op, serverNow);
-    if (op.action === "setPassword") return setPassword(op, serverNow);
-    if (op.action === "createUser") return createAccount(op, serverNow);
+    const useR2 = configured();
     if (op.action === "putMedia" || op.action === "getMedia") {
-      const gate = await actorOf(op, serverNow);
-      if ("ok" in gate) return gate;
+      const snap = useR2 ? await readCloud() : await readDb();
+      if (adminLock(snap.state) && !apiaryProofAllows(trusted, snap.state, op.proof)) {
+        return { ok: false, configured: true, error: "sync_auth", serverNow };
+      }
       if (op.action === "putMedia") {
         if (!op.id || !op.dataUrl) return { ok: false, configured: true, error: "bad_media", serverNow };
+        if (useR2) {
+          const saved = await r2("PUT", "media/" + op.id, op.dataUrl);
+          if (saved.status >= 300) return { ok: false, configured: true, error: "r2_" + saved.status, serverNow };
+          return { ok: true, configured: true, serverNow };
+        }
         return putMediaDb(op.id, op.dataUrl, serverNow);
       }
       if (!op.id) return { ok: false, configured: true, error: "bad_media", serverNow };
+      if (useR2) {
+        const loaded = await r2("GET", "media/" + op.id);
+        if (loaded.status === 404) return { ok: false, configured: true, error: "missing", serverNow };
+        if (loaded.status >= 300 || !(loaded.text.startsWith("data:image/") || loaded.text.startsWith("data:audio/"))) {
+          return { ok: false, configured: true, error: "r2_" + loaded.status, serverNow };
+        }
+        return { ok: true, configured: true, dataUrl: loaded.text, serverNow };
+      }
       return getMediaDb(op.id, serverNow);
     }
-    if (op.action === "push") return pushAccount(op, serverNow);
-    return pullAccount(op, serverNow);
+    if (useR2) {
+      const current = await readCloud();
+      if (op.action === "pull" || !op.state) return pullPayload(current, op.page, serverNow);
+      if (!apiaryProofAllows(trusted, current.state, op.proof, op.state)) {
+        return { ok: false, configured: true, error: "sync_auth", serverNow };
+      }
+      return pushMerged(op, serverNow);
+    }
+    if (op.action === "pull" || !op.state) return pullDb(op, serverNow, trusted);
+    return pushDb(op, serverNow, trusted);
   } catch (error) {
     console.error("[murabbi-cloud]", error);
     return { ok: false, configured: true, error: error instanceof Error ? error.message.slice(0, 80) : "cloud_failed", serverNow };
   }
 }
 
-export function runCloud(input: unknown) {
+/** Phones authenticate with the admin password proof. Never treat a platform session as the apiary owner. */
+export function runCloud(input: unknown): Promise<CloudResult> {
   return run(asOp(input), false);
 }
