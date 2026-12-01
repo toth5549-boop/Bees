@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.Murabbi" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:statusBarColor">#064e3b</item>
+        <item name="android:navigationBarColor">#064e3b</item>
+    </style>
+</resources>

@@ -389,6 +389,7 @@
         origin: "user",
       };
       op.fingerprint = await fingerprintOf(op);
+      enqueueAndroidOperation(op);
       ops.push(op);
       heads.set(key, { contentHash, clientOpId, baseRevision: link.baseRevision, localRevision: link.localRevision, entity: row.entity, entityId: row.id, queued: 1 });
     }
@@ -451,6 +452,7 @@
         deviceId: deviceId(),
         origin: "user",
       };
+      enqueueAndroidOperation(op);
       ops.push(op);
       heads.set(delKey, { contentHash: "1" });
       heads.delete(key);
@@ -774,6 +776,27 @@
     return { actorId: String(user.id || actorId), login: String(user.loginName || "admin").trim(), hash: String(user.passwordHash) };
   }
 
+  function enqueueAndroidOperation(op) {
+    try {
+      if (!root.AndroidSync || typeof root.AndroidSync.enqueueOperation !== "function") return false;
+      root.AndroidSync.enqueueOperation(JSON.stringify({
+        id: op.clientOpId || op.key,
+        at: op.at || Date.now(),
+        kind: op.type === "delete" ? "del" : "put",
+        entity: op.entity,
+        entityId: String(op.entityId || ""),
+        hiveId: op.hiveId || "",
+        body: op.payload || {},
+        actorId: op.actorId || activeActor() || "",
+        deviceId: op.deviceId || deviceId(),
+      }));
+      return true;
+    } catch (error) {
+      noteLag("android-op");
+      return false;
+    }
+  }
+
   function registerBackgroundSync() {
     if (!root.navigator || !root.navigator.serviceWorker) return Promise.resolve(false);
     if (!root.navigator.serviceWorker.ready) return Promise.resolve(false);
@@ -787,12 +810,29 @@
     });
   }
 
+  function rememberAndroidAuth(proof) {
+    try {
+      if (root.AndroidSync && typeof root.AndroidSync.saveAuth === "function") {
+        root.AndroidSync.saveAuth(proof.login || "admin", proof.hash || "", proof.actorId || activeActor() || "");
+      }
+      if (root.AndroidSync && typeof root.AndroidSync.registerPeriodic === "function") {
+        root.AndroidSync.registerPeriodic();
+      }
+      if (typeof root.AndroidSync.syncNow === "function") {
+        root.AndroidSync.syncNow();
+      }
+    } catch (error) {
+      noteLag("android-auth");
+    }
+  }
+
   async function rememberSyncAuth() {
     const proof = syncProof();
     if (!proof) return false;
     try {
       const db = await openDb();
       await putStore(db, "sync_auth", { key: "proof", ...proof });
+      rememberAndroidAuth(proof);
       await registerBackgroundSync();
       return true;
     } catch (error) {
