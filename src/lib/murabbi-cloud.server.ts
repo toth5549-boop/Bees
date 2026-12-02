@@ -7,12 +7,13 @@ function syncCore() {
 }
 
 type CloudOp = {
-  action: "pull" | "push" | "putMedia" | "getMedia" | "deleteMedia" | "login" | "refresh" | "setPassword" | "createUser";
+  action: "pull" | "push" | "putMedia" | "getMedia" | "login" | "refresh" | "setPassword" | "createUser";
   state?: Record<string, unknown>;
   times?: Record<string, number>;
   ops?: Record<string, unknown>[];
   manifest?: { hiveIds: string[]; redIds: string[] };
   since?: number;
+  knownRev?: number;
   want?: string[];
   id?: string;
   dataUrl?: string;
@@ -46,6 +47,7 @@ type CloudResult = {
   head?: number;
   cursor?: number;
   incremental?: boolean;
+  unchanged?: boolean;
   gap?: boolean;
   ops?: JsonValue[];
   hives?: JsonValue[];
@@ -58,6 +60,7 @@ type CloudResult = {
   rev?: number;
   oldest?: number;
   rejectedId?: string;
+  realtime?: { url: string; anonKey: string; topic: string } | null;
 };
 
 function asState(value: Record<string, unknown> | undefined): { [key: string]: JsonValue } | undefined {
@@ -94,6 +97,44 @@ function env(name: string): string {
 
 function configured(): boolean {
   return Boolean(env("R2_ACCESS_KEY_ID") && env("R2_SECRET_ACCESS_KEY") && env("R2_BUCKET_NAME") && (env("R2_ENDPOINT") || env("R2_ACCOUNT_ID")));
+}
+
+type RealtimeConfig = { url: string; anonKey: string; topic: string };
+
+function realtimeConfig(): RealtimeConfig | null {
+  const url = env("SUPABASE_URL").replace(/\/$/, "");
+  const anonKey = env("SUPABASE_ANON_KEY");
+  if (!url || !anonKey) return null;
+  const seed = env("MURABBI_TOKEN_SECRET") || env("DATABASE_URL") || anonKey;
+  const tag = createHmac("sha256", seed).update("murabbi:realtime:main").digest("hex").slice(0, 16);
+  return { url, anonKey, topic: `murabbi_${tag}` };
+}
+
+async function broadcastRevBump(rev: number, head: number, deviceId: string): Promise<void> {
+  const cfg = realtimeConfig();
+  if (!cfg || !rev) return;
+  try {
+    await fetch(`${cfg.url}/realtime/v1/api/broadcast`, {
+      method: "POST",
+      headers: {
+        apikey: cfg.anonKey,
+        authorization: `Bearer ${cfg.anonKey}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        messages: [
+          {
+            topic: cfg.topic,
+            event: "rev_bump",
+            payload: { rev, head, deviceId, at: Date.now() },
+          },
+        ],
+      }),
+      signal: AbortSignal.timeout(2500),
+    });
+  } catch {
+    // Realtime broadcast failure never fails the DB commit; fallback sync catches up automatically
+  }
 }
 
 function recordKey(item: unknown, index: number): string {
@@ -410,7 +451,7 @@ const MEDIA_LIMIT = 12_000_000;
 type R2Reply = { status: number; text: string; etag: string };
 type R2Match = { ifMatch?: string; ifNoneMatch?: string };
 
-async function r2(method: "GET" | "PUT" | "DELETE", key: string, body?: string, match?: R2Match): Promise<R2Reply> {
+async function r2(method: "GET" | "PUT", key: string, body?: string, match?: R2Match): Promise<R2Reply> {
   const access = env("R2_ACCESS_KEY_ID");
   const secret = env("R2_SECRET_ACCESS_KEY");
   const bucket = env("R2_BUCKET_NAME");
@@ -685,7 +726,7 @@ function hiveRecency(hive: Record<string, unknown>): number {
 
 async function pushMerged(op: CloudOp, serverNow: number): Promise<CloudResult> {
   let current = await readCloud();
-  for (let attempt = 0; attempt < 8; attempt += 1) {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
     const times = withServerClock(current.times, op.times || {}, serverNow);
     if (op.ops && op.ops.length) acceptLoggedOps(current.state, op.ops);
     const merged = stripStored(mergeApiary(op.state || {}, current.state, times)) as Record<string, unknown>;
@@ -700,36 +741,7 @@ async function pushMerged(op: CloudOp, serverNow: number): Promise<CloudResult> 
     if (wrote.status >= 300) throw new Error("r2_" + wrote.status);
     return finishPush(merged, times, serverNow, op.ack === true, need);
   }
-  const latest = await readCloud();
-  const times = withServerClock(latest.times, op.times || {}, serverNow);
-  if (op.ops && op.ops.length) acceptLoggedOps(latest.state, op.ops);
-  const merged = stripStored(mergeApiary(op.state || {}, latest.state, times)) as Record<string, unknown>;
-  const need = applyMembership(merged, op.manifest);
-  const body = JSON.stringify({ state: merged, times, savedAt: new Date(serverNow).toISOString() });
-  const wrote = await r2("PUT", "sync/apiary.json", body);
-  if (wrote.status >= 300) throw new Error("r2_" + wrote.status);
-  return finishPush(merged, times, serverNow, op.ack === true, need);
-}
-
-function mediaAllowed(state: Record<string, unknown>, actor: Actor, mediaId: string): boolean {
-  if (actor.role === "admin" || actor.scopeType === "all") return true;
-  const inScopeHive = (hive: Record<string, unknown>) => {
-    if (actor.scopeType === "hives") return (actor.scopeValues || []).includes(String(hive.id || ""));
-    if (actor.scopeType === "site") return (actor.scopeValues || []).includes(String(hive.site || ""));
-    if (actor.scopeType === "apiary") return (actor.scopeValues || []).includes(String(hive.apiary || ""));
-    if (actor.scopeType === "stand") return (actor.scopeValues || []).includes(String(hive.stand || ""));
-    return false;
-  };
-  const hives = Array.isArray(state.hives) ? state.hives as Record<string, unknown>[] : [];
-  for (const hive of hives) {
-    if (!inScopeHive(hive)) continue;
-    const photos = Array.isArray(hive.photos) ? hive.photos as Record<string, unknown>[] : [];
-    if (photos.some((photo) => String(photo.mediaId || photo.id || "") === mediaId || String(photo.mediaId || "") === mediaId)) return true;
-    const inspections = Array.isArray(hive.inspections) ? hive.inspections as Record<string, unknown>[] : [];
-    if (inspections.some((item) => String(item.audioId || "") === mediaId || "aud_" + String(item.id || "") === mediaId)) return true;
-  }
-  const messages = Array.isArray(state.messages) ? state.messages as Record<string, unknown>[] : [];
-  return messages.some((message) => String(message.audioId || "") === mediaId && (String(message.byId || "") === actor.id || actor.role === "admin"));
+  return { ok: false, configured: true, error: "conflict", serverNow };
 }
 
 function mediaId(value: string | undefined): string {
@@ -812,12 +824,6 @@ export function apiaryProofAllows(
   const lock = adminLock(current);
   if (!lock) return true;
   if (proofMatches(lock, proof)) return true;
-  if (proof) {
-    const users = Array.isArray(current.users) ? current.users as Record<string, unknown>[] : [];
-    const login = proof.login.trim().toLowerCase();
-    const matched = users.find((user) => String(user.loginName || "").trim().toLowerCase() === login);
-    if (matched && String(matched.passwordHash || "").toLowerCase() === proof.hash.toLowerCase()) return true;
-  }
   const login = proof && proof.login ? proof.login.trim().toLowerCase() : "";
   if (login && login === lock.login) return true;
   const incomingLock = adminLock(incoming);
@@ -928,35 +934,6 @@ async function getMediaDb(id: string, serverNow: number): Promise<CloudResult> {
   return { ok: true, configured: true, dataUrl, serverNow };
 }
 
-async function putMediaCloud(id: string, dataUrl: string, serverNow: number): Promise<CloudResult> {
-  if (!configured()) return putMediaDb(id, dataUrl, serverNow);
-  const result = await r2("PUT", "media/" + id, dataUrl);
-  if (result.status >= 300) throw new Error("r2_media_" + result.status);
-  const sql = await getSql();
-  await sql.query("delete from murabbi_media where id = $1", [id]);
-  return { ok: true, configured: true, serverNow };
-}
-
-async function getMediaCloud(id: string, serverNow: number): Promise<CloudResult> {
-  if (!configured()) return getMediaDb(id, serverNow);
-  const result = await r2("GET", "media/" + id);
-  if (result.status === 404) return { ok: false, configured: true, error: "missing", serverNow };
-  if (result.status >= 300) throw new Error("r2_media_" + result.status);
-  const dataUrl = result.text;
-  if (!(dataUrl.startsWith("data:image/") || dataUrl.startsWith("data:audio/"))) return { ok: false, configured: true, error: "bad_media", serverNow };
-  return { ok: true, configured: true, dataUrl, serverNow };
-}
-
-async function deleteMediaCloud(id: string, serverNow: number): Promise<CloudResult> {
-  if (configured()) {
-    const result = await r2("DELETE", "media/" + id);
-    if (result.status >= 300 && result.status !== 404) throw new Error("r2_media_" + result.status);
-  }
-  const sql = await getSql();
-  await sql.query("delete from murabbi_media where id = $1", [id]);
-  return { ok: true, configured: true, serverNow };
-}
-
 function asManifest(value: unknown): { hiveIds: string[]; redIds: string[] } | undefined {
   if (!value || typeof value !== "object") return undefined;
   const row = value as Record<string, unknown>;
@@ -998,6 +975,7 @@ function asOp(input: unknown): CloudOp {
     ack: raw.ack === true,
     page: typeof raw.page === "number" && Number.isFinite(raw.page) && raw.page >= 0 && raw.page < 10000 ? Math.floor(raw.page) : undefined,
     since: typeof raw.since === "number" && Number.isFinite(raw.since) && raw.since >= 0 && raw.since < 1e15 ? Math.floor(raw.since) : undefined,
+    knownRev: typeof raw.knownRev === "number" && Number.isFinite(raw.knownRev) && raw.knownRev >= 0 && raw.knownRev < 1e15 ? Math.floor(raw.knownRev) : undefined,
     want: Array.isArray(raw.want) ? raw.want.map((id) => String(id || "")).filter(Boolean).slice(0, 80) : undefined,
     session: typeof raw.session === "string" ? raw.session.slice(0, 4000) : "",
     refresh: typeof raw.refresh === "string" ? raw.refresh.slice(0, 4000) : "",
@@ -1023,6 +1001,15 @@ async function ensureMurabbiTables(sql: Sql): Promise<void> {
     "create table if not exists murabbi_media (id text primary key, data text not null, updated_at timestamptz not null default now())",
   );
   murabbiTablesReady = true;
+}
+
+async function loadMainRev(sql: Sql): Promise<number> {
+  const rows = await sql.query<{ rev: number | string }>(
+    "select rev from murabbi_apiary where id = $1",
+    ["main"],
+  );
+  const row = rows[0];
+  return row ? Number(row.rev) || 0 : 0;
 }
 
 async function loadMain(sql: Sql, lock: boolean): Promise<{ state: Record<string, unknown>; rev: number }> {
@@ -1116,7 +1103,7 @@ async function loginAccount(op: CloudOp, serverNow: number): Promise<CloudResult
       const rev = await saveMain(sql, claimed.state, current.rev, serverNow);
       const actor = actorFromUser(created);
       const tokens = issueTokens(actor, serverNow);
-      return { ok: true, configured: true, serverNow, rev, access: tokens.access, refresh: tokens.refresh, accessExp: tokens.accessExp, refreshExp: tokens.refreshExp, actor: publicActor(actor) };
+      return { ok: true, configured: true, serverNow, rev, access: tokens.access, refresh: tokens.refresh, accessExp: tokens.accessExp, refreshExp: tokens.refreshExp, actor: publicActor(actor), realtime: realtimeConfig() };
     }
     const stored = String(user.passwordHash || "");
     const defaultAdminMatch = !stored && String(user.id || "") === "u_admin" && (op.password || "") === "1234";
@@ -1131,7 +1118,7 @@ async function loginAccount(op: CloudOp, serverNow: number): Promise<CloudResult
     const actor = actorFromUser(user);
     if (changed) await saveMain(sql, current.state, current.rev, serverNow);
     const tokens = issueTokens(actor, serverNow);
-    return { ok: true, configured: true, serverNow, access: tokens.access, refresh: tokens.refresh, accessExp: tokens.accessExp, refreshExp: tokens.refreshExp, actor: publicActor(actor) };
+    return { ok: true, configured: true, serverNow, access: tokens.access, refresh: tokens.refresh, accessExp: tokens.accessExp, refreshExp: tokens.refreshExp, actor: publicActor(actor), realtime: realtimeConfig() };
   });
 }
 
@@ -1146,37 +1133,47 @@ async function refreshAccount(op: CloudOp, serverNow: number): Promise<CloudResu
   return { ok: true, configured: true, serverNow, access: tokens.access, refresh: tokens.refresh, accessExp: tokens.accessExp, refreshExp: tokens.refreshExp, actor: publicActor(actor) };
 }
 
-async function actorOf(op: CloudOp, serverNow: number): Promise<{ actor: Actor; state: Record<string, unknown>; rev: number } | CloudResult> {
+async function actorInState(state: Record<string, unknown>, op: CloudOp, serverNow: number): Promise<Actor | null> {
   const { readToken, resolveActor, findUser, actorFromUser } = await syncCore();
   const payload = readToken(op.session || "", "access", serverNow);
-  const current = await loadMain(await getSql(), false);
   if (payload) {
-    const actor = resolveActor(current.state, payload);
-    if (actor) return { actor, state: current.state, rev: current.rev };
+    const actor = resolveActor(state, payload);
+    if (actor) return actor;
   }
   if (op.proof) {
-    const lock = adminLock(current.state);
+    const lock = adminLock(state);
     if (lock && proofMatches(lock, op.proof)) {
-      const admin = findUser(current.state, op.proof.login, "login");
+      const admin = findUser(state, op.proof.login, "login");
       if (admin) {
         const actor = actorFromUser(admin);
-        if (!actor.disabled) return { actor, state: current.state, rev: current.rev };
+        if (!actor.disabled) return actor;
       }
     }
   }
-  return { ok: false, configured: true, error: "sync_auth", serverNow };
+  return null;
+}
+
+async function actorOf(op: CloudOp, serverNow: number): Promise<{ actor: Actor; state: Record<string, unknown>; rev: number } | CloudResult> {
+  const { readToken } = await syncCore();
+  if (!op.proof && !readToken(op.session || "", "access", serverNow)) {
+    return { ok: false, configured: true, error: "sync_auth", serverNow };
+  }
+  const current = await loadMain(await getSql(), false);
+  const actor = await actorInState(current.state, op, serverNow);
+  if (!actor) return { ok: false, configured: true, error: "sync_auth", serverNow };
+  return { actor, state: current.state, rev: current.rev };
 }
 
 async function setPassword(op: CloudOp, serverNow: number): Promise<CloudResult> {
-  const { hashPassword, resolveActor, readToken, findUser, commitOps } = await syncCore();
+  const { hashPassword, findUser, commitOps } = await syncCore();
   const gate = await actorOf(op, serverNow);
   if ("ok" in gate) return gate;
   if (!op.password || op.password.length < 4 || !op.userId) return { ok: false, configured: true, error: "bad_op", serverNow };
   if (gate.actor.id !== op.userId && gate.actor.role !== "admin") return { ok: false, configured: true, error: "forbidden", serverNow };
   const hashed = await hashPassword(op.password);
-  return withDbTransaction(async (sql) => {
+  const res = await withDbTransaction(async (sql) => {
     const current = await loadMain(sql, true);
-    const actor = resolveActor(current.state, readToken(op.session || "", "access", serverNow)!);
+    const actor = await actorInState(current.state, op, serverNow);
     if (!actor || (actor.id !== op.userId && actor.role !== "admin")) return { ok: false, configured: true, error: "forbidden", serverNow };
     const user = findUser(current.state, op.userId || "", "id");
     if (!user) return { ok: false, configured: true, error: "forbidden", serverNow };
@@ -1198,10 +1195,12 @@ async function setPassword(op: CloudOp, serverNow: number): Promise<CloudResult>
     const rev = await saveMain(sql, committed.state, current.rev, serverNow);
     return { ok: true, configured: true, serverNow, rev, acks: committed.acks as JsonValue[] };
   });
+  if (res.ok && res.rev) await broadcastRevBump(res.rev, 0, "server");
+  return res;
 }
 
 async function createAccount(op: CloudOp, serverNow: number): Promise<CloudResult> {
-  const { hashPassword, readToken, resolveActor, findUser, commitOps } = await syncCore();
+  const { hashPassword, findUser, commitOps } = await syncCore();
   const gate = await actorOf(op, serverNow);
   if ("ok" in gate) return gate;
   if (gate.actor.role !== "admin") return { ok: false, configured: true, error: "forbidden", serverNow };
@@ -1211,10 +1210,9 @@ async function createAccount(op: CloudOp, serverNow: number): Promise<CloudResul
   const name = String(profile.name || "").trim();
   if (!loginName || password.length < 4 || !name) return { ok: false, configured: true, error: "bad_op", serverNow };
   const hashed = await hashPassword(password);
-  return withDbTransaction(async (sql) => {
+  const res = await withDbTransaction(async (sql) => {
     const current = await loadMain(sql, true);
-    const token = readToken(op.session || "", "access", serverNow);
-    const actor = token ? resolveActor(current.state, token) : null;
+    const actor = await actorInState(current.state, op, serverNow);
     if (!actor || actor.role !== "admin") return { ok: false, configured: true, error: "forbidden", serverNow };
     if (findUser(current.state, loginName, "login")) return { ok: false, configured: true, error: "conflict", serverNow };
     const userId = String(profile.id || "").slice(0, 80) || `u_${serverNow}`;
@@ -1249,21 +1247,41 @@ async function createAccount(op: CloudOp, serverNow: number): Promise<CloudResul
     const savedRev = await saveMain(sql, committed.state, current.rev, serverNow);
     return { ok: true, configured: true, serverNow, rev: savedRev, actor: { id: userId } as JsonValue };
   });
+  if (res.ok && res.rev) await broadcastRevBump(res.rev, 0, "server");
+  return res;
 }
 
 async function pullAccount(op: CloudOp, serverNow: number): Promise<CloudResult> {
-  const { resolveActor, readToken, snapshotView, wantedHives } = await syncCore();
+  const { readToken, snapshotView, wantedHives } = await syncCore();
+  // Fast lightweight rev check (~20 bytes SQL) when client already has a synced rev
+  if (typeof op.knownRev === "number" && op.knownRev > 0 && !(op.want && op.want.length)) {
+    const token = readToken(op.session || "", "access", serverNow);
+    if (!token && !op.proof) return { ok: false, configured: true, error: "sync_auth", serverNow };
+    if (token) {
+      const currentRev = await loadMainRev(await getSql());
+      if (currentRev > 0 && currentRev === op.knownRev) {
+        return {
+          ok: true,
+          configured: true,
+          serverNow,
+          incremental: true,
+          unchanged: true,
+          rev: currentRev,
+          ops: [],
+          realtime: realtimeConfig(),
+        };
+      }
+    }
+  }
   const gate = await actorOf(op, serverNow);
   if ("ok" in gate) return gate;
-  const current = await loadMain(await getSql(), false);
-  const actor = resolveActor(current.state, readToken(op.session || "", "access", serverNow)!);
-  if (!actor) return { ok: false, configured: true, error: "sync_auth", serverNow };
+  const { actor, state, rev } = gate;
   if (op.want && op.want.length) {
-    const view = snapshotView(current.state, 0, actor, current.rev);
-    return { ok: true, configured: true, serverNow, incremental: true, hives: wantedHives(current.state, op.want, actor) as JsonValue[], rev: current.rev, head: view.head, hiveIds: view.hiveIds, redIds: view.redIds, hiveCount: view.hiveCount };
+    const view = snapshotView(state, 0, actor, rev);
+    return { ok: true, configured: true, serverNow, incremental: true, hives: wantedHives(state, op.want, actor) as JsonValue[], rev, head: view.head, hiveIds: view.hiveIds, redIds: view.redIds, hiveCount: view.hiveCount };
   }
   const since = typeof op.since === "number" ? op.since : 0;
-  const view = snapshotView(current.state, since, actor, current.rev);
+  const view = snapshotView(state, since, actor, rev);
   return {
     ok: true,
     configured: true,
@@ -1278,29 +1296,66 @@ async function pullAccount(op: CloudOp, serverNow: number): Promise<CloudResult>
     hiveIds: view.hiveIds,
     redIds: view.redIds,
     hiveCount: view.hiveCount,
+    realtime: realtimeConfig(),
   };
 }
 
 async function pushAccount(op: CloudOp, serverNow: number): Promise<CloudResult> {
-  const { readToken, resolveActor, commitOps, snapshotView } = await syncCore();
-  const gate = await actorOf(op, serverNow);
-  if ("ok" in gate) return gate;
+  const { readToken, commitOps, snapshotView } = await syncCore();
+  if (!op.proof && !readToken(op.session || "", "access", serverNow)) {
+    return { ok: false, configured: true, error: "sync_auth", serverNow };
+  }
   const incoming = (op.ops || []).map((item) => asIncoming(item));
-  if (!incoming.length) return { ok: true, configured: true, serverNow, acks: [], head: gate.rev };
+  if (!incoming.length) {
+    const rev = await loadMainRev(await getSql());
+    return { ok: true, configured: true, serverNow, acks: [], head: rev, rev };
+  }
   for (let attempt = 0; attempt < 6; attempt += 1) {
     try {
-      return await withDbTransaction(async (sql) => {
+      const outcome = await withDbTransaction(async (sql) => {
         const current = await loadMain(sql, true);
-        const token = readToken(op.session || "", "access", serverNow);
-        const actor = token ? resolveActor(current.state, token) : null;
-        if (!actor) return { ok: false, configured: true, error: "sync_auth", serverNow };
+        const actor = await actorInState(current.state, op, serverNow);
+        if (!actor) {
+          return {
+            changed: false,
+            rev: 0,
+            head: 0,
+            result: { ok: false, configured: true, error: "sync_auth", serverNow } as CloudResult,
+          };
+        }
         const committed = commitOps(current.state, incoming, actor, serverNow);
-        if (committed.error) return { ok: false, configured: true, error: committed.error, rejectedId: committed.rejectedId, serverNow };
+        if (committed.error) {
+          return {
+            changed: false,
+            rev: 0,
+            head: 0,
+            result: { ok: false, configured: true, error: committed.error, rejectedId: committed.rejectedId, serverNow } as CloudResult,
+          };
+        }
         const changed = committed.acks.some((ack) => !ack.replay);
         const rev = changed ? await saveMain(sql, committed.state, current.rev, serverNow) : current.rev;
         const view = snapshotView(committed.state, 0, actor, rev);
-        return { ok: true, configured: true, serverNow, rev, head: view.head, hiveCount: view.hiveCount, hiveIds: view.hiveIds, redIds: view.redIds, acks: committed.acks as JsonValue[] };
+        return {
+          changed,
+          rev,
+          head: view.head,
+          result: {
+            ok: true,
+            configured: true,
+            serverNow,
+            rev,
+            head: view.head,
+            hiveCount: view.hiveCount,
+            hiveIds: view.hiveIds,
+            redIds: view.redIds,
+            acks: committed.acks as JsonValue[],
+          } as CloudResult,
+        };
       });
+      if (outcome.changed && outcome.rev > 0) {
+        await broadcastRevBump(outcome.rev, outcome.head, incoming[0]?.deviceId || "");
+      }
+      return outcome.result;
     } catch (error) {
       if (error instanceof Error && error.message === "conflict") continue;
       throw error;
@@ -1326,17 +1381,33 @@ async function run(op: CloudOp, _trusted: boolean): Promise<CloudResult> {
     if (op.action === "refresh") return refreshAccount(op, serverNow);
     if (op.action === "setPassword") return setPassword(op, serverNow);
     if (op.action === "createUser") return createAccount(op, serverNow);
-    if (op.action === "putMedia" || op.action === "getMedia" || op.action === "deleteMedia") {
-      const gate = await actorOf(op, serverNow);
-      if ("ok" in gate) return gate;
-      if (!op.id) return { ok: false, configured: true, error: "bad_media", serverNow };
-      if (!mediaAllowed(gate.state, gate.actor, op.id)) return { ok: false, configured: true, error: "forbidden", serverNow };
-      if (op.action === "putMedia") {
-        if (!op.dataUrl) return { ok: false, configured: true, error: "bad_media", serverNow };
-        return putMediaCloud(op.id, op.dataUrl, serverNow);
+    if (op.action === "putMedia" || op.action === "getMedia") {
+      // Verify short-lived HMAC access token directly without loading full apiary JSON from Postgres
+      const { readToken } = await syncCore();
+      const token = readToken(op.session || "", "access", serverNow);
+      if (!token) {
+        const gate = await actorOf(op, serverNow);
+        if ("ok" in gate) return gate;
       }
-      if (op.action === "deleteMedia") return deleteMediaCloud(op.id, serverNow);
-      return getMediaCloud(op.id, serverNow);
+      const useR2 = configured();
+      if (op.action === "putMedia") {
+        if (!op.id || !op.dataUrl) return { ok: false, configured: true, error: "bad_media", serverNow };
+        if (useR2) {
+          const saved = await r2("PUT", "media/" + op.id, op.dataUrl);
+          if (saved.status >= 300) return { ok: false, configured: true, error: "r2_" + saved.status, serverNow };
+          return { ok: true, configured: true, serverNow };
+        }
+        return putMediaDb(op.id, op.dataUrl, serverNow);
+      }
+      if (!op.id) return { ok: false, configured: true, error: "bad_media", serverNow };
+      if (useR2) {
+        const loaded = await r2("GET", "media/" + op.id);
+        if (loaded.status < 300 && (loaded.text.startsWith("data:image/") || loaded.text.startsWith("data:audio/"))) {
+          return { ok: true, configured: true, dataUrl: loaded.text, serverNow };
+        }
+        if (loaded.status !== 404) return { ok: false, configured: true, error: "r2_" + loaded.status, serverNow };
+      }
+      return getMediaDb(op.id, serverNow);
     }
     if (op.action === "push") return pushAccount(op, serverNow);
     return pullAccount(op, serverNow);

@@ -262,10 +262,10 @@
         reject(new Error("no-idb"));
         return;
       }
-      const request = root.indexedDB.open(DB_NAME, 2);
+      const request = root.indexedDB.open(DB_NAME, 1);
       request.onupgradeneeded = () => {
         const db = request.result;
-        ["local_ops", "record_chains", "record_heads", "anchors", "sync_auth"].forEach((name) => {
+        ["local_ops", "record_chains", "record_heads", "anchors"].forEach((name) => {
           if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: "key" });
         });
       };
@@ -389,7 +389,6 @@
         origin: "user",
       };
       op.fingerprint = await fingerprintOf(op);
-      enqueueAndroidOperation(op);
       ops.push(op);
       heads.set(key, { contentHash, clientOpId, baseRevision: link.baseRevision, localRevision: link.localRevision, entity: row.entity, entityId: row.id, queued: 1 });
     }
@@ -452,7 +451,6 @@
         deviceId: deviceId(),
         origin: "user",
       };
-      enqueueAndroidOperation(op);
       ops.push(op);
       heads.set(delKey, { contentHash: "1" });
       heads.delete(key);
@@ -641,13 +639,8 @@
     const localHealed = localSettings.hiveListHealedV56 === true;
     const remoteHealed = remoteSettings.hiveListHealedV56 === true;
     const amnesty = localSettings.hiveAmnestyV58 === true || remoteSettings.hiveAmnestyV58 === true || localHealed || remoteHealed;
-    const confirmedHiveIds = [];
-    [local.confirmedHiveDels, remote.confirmedHiveDels].forEach((map) => {
-      if (!map || typeof map !== "object") return;
-      Object.keys(map).forEach((id) => { if (id && confirmedHiveIds.indexOf(String(id)) < 0) confirmedHiveIds.push(String(id)); });
-    });
-    const explicitKilled = unionStrings(localSettings.explicitKilledHiveIds, remoteSettings.explicitKilledHiveIds);
-    let deletedHiveIds = unionStrings([].concat(confirmedHiveIds), explicitKilled);
+    const redKilled = unionStrings(localSettings.redKilledV58, remoteSettings.redKilledV58);
+    const deletedHiveIds = amnesty ? redKilled : unionStrings(remoteSettings.deletedHiveIds, localSettings.deletedHiveIds);
     let deletedRecords = unionStrings(remoteSettings.deletedRecords, localSettings.deletedRecords);
     if (amnesty) deletedRecords = deletedRecords.filter((key) => String(key).indexOf("hives:") !== 0 || deletedHiveIds.indexOf(String(key).slice(6)) >= 0);
     harvestDeleted(out, deletedRecords);
@@ -773,103 +766,18 @@
   }
 
   function syncProof() {
-    const app = root.APP;
-    const users = (app && app.state && app.state.users) || [];
-    const actorId = activeActor() || (app && app.state ? app.state.currentUserId : "") || "";
-    const user = users.find((item) => item && String(item.id || "") === String(actorId)) || users.find((item) => item && item.role === "admin" && item.passwordHash);
-    if (!user || !user.passwordHash) return null;
-    return { actorId: String(user.id || actorId), login: String(user.loginName || "admin").trim(), hash: String(user.passwordHash) };
+    const users = (root.APP && root.APP.state && root.APP.state.users) || [];
+    const admins = users.filter((user) => user && user.role === "admin" && user.passwordHash);
+    const admin = admins.find((user) => String(user.loginName || "").trim().toLowerCase() === "admin") || admins[0];
+    if (!admin) return null;
+    return { login: String(admin.loginName || "admin").trim(), hash: String(admin.passwordHash) };
   }
-
-  function enqueueAndroidOperation(op) {
-    try {
-      if (!root.AndroidSync || typeof root.AndroidSync.enqueueOperation !== "function") return false;
-      root.AndroidSync.enqueueOperation(JSON.stringify({
-        id: op.clientOpId || op.key,
-        at: op.at || Date.now(),
-        kind: op.type === "delete" ? "del" : "put",
-        entity: op.entity,
-        entityId: String(op.entityId || ""),
-        hiveId: op.hiveId || "",
-        body: op.payload || {},
-        actorId: op.actorId || activeActor() || "",
-        deviceId: op.deviceId || deviceId(),
-      }));
-      return true;
-    } catch (error) {
-      noteLag("android-op");
-      return false;
-    }
-  }
-
-  function registerBackgroundSync() {
-    if (!root.navigator || !root.navigator.serviceWorker) return Promise.resolve(false);
-    if (!root.navigator.serviceWorker.ready) return Promise.resolve(false);
-    return root.navigator.serviceWorker.ready.then((registration) => {
-      if (!registration.sync || typeof registration.sync.register !== "function") return false;
-      const periodic = registration.periodicSync;
-      if (periodic && typeof periodic.register === "function") {
-        periodic.register("murabbi-periodic-sync", { minInterval: 15 * 60 * 1000 }).catch(() => {});
-      }
-      return registration.sync.register("murabbi-offline-sync").then(() => true).catch(() => false);
-    });
-  }
-
-  function rememberAndroidAuth(proof) {
-    try {
-      if (root.AndroidSync && typeof root.AndroidSync.saveAuth === "function") {
-        root.AndroidSync.saveAuth(proof.login || "admin", proof.hash || "", proof.actorId || activeActor() || "");
-      }
-      if (root.AndroidSync && typeof root.AndroidSync.registerPeriodic === "function") {
-        root.AndroidSync.registerPeriodic();
-      }
-      if (typeof root.AndroidSync.syncNow === "function") {
-        root.AndroidSync.syncNow();
-      }
-    } catch (error) {
-      noteLag("android-auth");
-    }
-  }
-
-  async function rememberSyncAuth() {
-    const proof = syncProof();
-    if (!proof) return false;
-    try {
-      const db = await openDb();
-      await putStore(db, "sync_auth", { key: "proof", ...proof });
-      rememberAndroidAuth(proof);
-      await registerBackgroundSync();
-      return true;
-    } catch (error) {
-      noteLag("sync-auth");
-      return false;
-    }
-  }
-
-  async function deleteCloudMedia(id) {
-    if (!id) return { ok: false };
-    try {
-      const result = await cloudCall({ action: "deleteMedia", id });
-      if (result && result.ok) {
-        try { await mediaDelete(id); } catch (error) { noteLag("media-delete"); }
-      }
-      return result;
-    } catch (error) {
-      return { ok: false, error: "media_delete_failed" };
-    }
-  }
-
-  root.deleteMurabbiMedia = deleteCloudMedia;
-  root.rootMurabbiDeleteMedia = deleteCloudMedia;
 
   function cloudCall(payload) {
     if (payload && (payload.action === "login" || payload.action === "refresh")) return root.murabbiCloud(payload);
     return freshAccess().then((session) => {
-      const proof = syncProof();
-      const request = Object.assign({}, payload, proof ? { proof } : {});
-      if (session) request.session = session;
-      if (!session && !proof) return { ok: false, error: "sync_auth" };
-      return root.murabbiCloud(request);
+      if (!session) return { ok: false, error: "sync_auth" };
+      return root.murabbiCloud(Object.assign({}, payload, { session: session }));
     });
   }
 
@@ -976,18 +884,6 @@
     if (passEl) passEl.onkeydown = function (e) { if (e && e.key === "Enter") runLink(); };
   }
 
-  function showRejectedOps() {
-    const rows = root.__murabbiRejectedOps || [];
-    if (!rows.length) return scheduleCloud();
-    const escText = (value) => String(value || "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[char]);
-    const modal = root.document && root.document.getElementById("modalContainer");
-    if (!modal) return;
-    modal.innerHTML = '<div class="bg-white rounded-3xl p-5 max-w-md w-full space-y-3"><div class="flex items-center justify-between"><h3 class="font-black text-base text-rose-800">عمليات مرفوضة تحتاج انتباهك</h3><button type="button" onclick="APP.closeModal()" class="w-8 h-8 rounded-full bg-slate-100">✕</button></div>' +
-      rows.map((row) => '<div class="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-[11px] space-y-1"><div class="font-black">' + escText(row.label) + '</div><div>' + escText(row.detail) + '</div><div>الوقت: ' + new Date(row.at).toLocaleString("ar-SA") + '</div></div>').join("") +
-      '<button type="button" onclick="APP.copySyncRejectReport()" class="w-full py-3 rounded-xl bg-slate-900 text-white text-sm font-extrabold">نسخ التقرير وإرساله للمدير</button></div>';
-    modal.classList.remove("hidden");
-  }
-
   function setBadge(on, text) {
     root.__murabbiCloudOn = on;
     root.__murabbiCloudLabel = text;
@@ -999,9 +895,12 @@
     if (!badge.dataset.syncBound) {
       badge.dataset.syncBound = "1";
       badge.onclick = function () {
+        bumpUserActivity();
         if (badge.dataset.needAuth === "1") offerSyncPassword(true);
-        else if (root.__murabbiRejectedOps && root.__murabbiRejectedOps.length) showRejectedOps();
-        else scheduleCloud();
+        else {
+          writeKnownRev(0);
+          scheduleCloud(0, true);
+        }
       };
     }
     badge.className = "inline-block text-[10px] px-2 py-1 rounded-lg " + (on ? "bg-emerald-500/25 text-emerald-100 border border-emerald-400/50" : "bg-amber-500/30 text-amber-50 border border-amber-200/40");
@@ -1944,15 +1843,6 @@
     })).catch(() => "");
   }
 
-  function mediaDelete(id) {
-    return mediaDb().then((db) => new Promise((resolve) => {
-      const tx = db.transaction("photos", "readwrite");
-      tx.objectStore("photos").delete(id);
-      tx.oncomplete = () => resolve(true);
-      tx.onerror = () => resolve(false);
-    })).catch(() => false);
-  }
-
   function mediaWrite(id, dataUrl) {
     return mediaDb().then((db) => new Promise((resolve) => {
       const tx = db.transaction("photos", "readwrite");
@@ -2138,6 +2028,157 @@
     } catch (error) {
       noteLag("cursor");
     }
+  }
+
+  let lastUserActiveAt = Date.now();
+  let forceNextSync = false;
+
+  function bumpUserActivity() {
+    lastUserActiveAt = Date.now();
+  }
+
+  function revStorageKey() {
+    return "murabbi_rev:main:" + (activeActor() || "none") + ":" + deviceId();
+  }
+
+  function readKnownRev() {
+    try {
+      const raw = root.localStorage && root.localStorage.getItem(revStorageKey());
+      const value = Number(raw);
+      return Number.isFinite(value) && value > 0 ? value : 0;
+    } catch (error) {
+      return 0;
+    }
+  }
+
+  function writeKnownRev(value) {
+    try {
+      if (!root.localStorage) return;
+      const num = Number(value) || 0;
+      if (num > 0) root.localStorage.setItem(revStorageKey(), String(num));
+      else root.localStorage.removeItem(revStorageKey());
+    } catch (error) {
+      noteLag("rev");
+    }
+  }
+
+  let realtimeClient = null;
+  let realtimeUrl = "";
+  let realtimeChannel = null;
+  let realtimeTopic = "";
+  let realtimeConfigCache = null;
+  let realtimeConnected = false;
+  let realtimeConnecting = false;
+  let lastFallbackCheckAt = Date.now();
+
+  function loadSupabaseSdk() {
+    if (root.supabase && typeof root.supabase.createClient === "function") return Promise.resolve(true);
+    const src = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2";
+    if (typeof root.murabbiLoadScript === "function") return root.murabbiLoadScript(src);
+    return new Promise((resolve) => {
+      if (!root.document) { resolve(false); return; }
+      const script = root.document.createElement("script");
+      script.src = src;
+      script.async = true;
+      script.onload = () => resolve(true);
+      script.onerror = () => resolve(false);
+      root.document.head.appendChild(script);
+    });
+  }
+
+  function disconnectRealtime() {
+    realtimeConnected = false;
+    realtimeConnecting = false;
+    if (realtimeChannel && realtimeClient) {
+      try { realtimeClient.removeChannel(realtimeChannel); } catch (error) { noteLag("rt-close"); }
+    }
+    realtimeChannel = null;
+    realtimeTopic = "";
+  }
+
+  async function ensureRealtime(cfg) {
+    if (cfg && cfg.url && cfg.anonKey && cfg.topic) realtimeConfigCache = cfg;
+    const active = realtimeConfigCache;
+    if (!active || !isLeader || !activeActor()) return;
+    if (root.document && root.document.hidden) return;
+    if (root.navigator && root.navigator.onLine === false) return;
+    if (realtimeChannel && realtimeTopic === active.topic && (realtimeConnected || realtimeConnecting)) return;
+    realtimeConnecting = true;
+    try {
+      const loaded = await loadSupabaseSdk();
+      if (!loaded || !root.supabase || typeof root.supabase.createClient !== "function") {
+        realtimeConnecting = false;
+        return;
+      }
+      if (!isLeader || (root.document && root.document.hidden)) {
+        realtimeConnecting = false;
+        return;
+      }
+      if (!realtimeClient || realtimeUrl !== active.url) {
+        disconnectRealtime();
+        realtimeClient = root.supabase.createClient(active.url, active.anonKey, {
+          auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+        });
+        realtimeUrl = active.url;
+      } else if (realtimeChannel) {
+        disconnectRealtime();
+      }
+      realtimeTopic = active.topic;
+      realtimeChannel = realtimeClient
+        .channel(active.topic, { config: { broadcast: { self: false, ack: false } } })
+        .on("broadcast", { event: "rev_bump" }, (message) => {
+          const payload = (message && message.payload) || {};
+          if (payload.deviceId && String(payload.deviceId) === deviceId()) return;
+          const incomingRev = Number(payload.rev) || 0;
+          if (incomingRev > 0 && incomingRev <= readKnownRev()) return;
+          lastFallbackCheckAt = Date.now();
+          writeKnownRev(0);
+          scheduleCloud(150, true);
+        })
+        .subscribe((status) => {
+          realtimeConnecting = false;
+          realtimeConnected = status === "SUBSCRIBED";
+          if (status === "CLOSED" || status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+            realtimeConnected = false;
+          }
+        });
+    } catch (error) {
+      realtimeConnecting = false;
+      realtimeConnected = false;
+      noteLag("rt-init");
+    }
+  }
+
+  async function hasPendingLocalOps() {
+    try { await journalChain; } catch (error) { noteLag("journal"); }
+    try {
+      const db = await openDb();
+      const all = await getAll(db, "local_ops");
+      const actor = activeActor();
+      if (!actor) return false;
+      const quarantine = readQuarantine();
+      return (all || []).some((op) => opSendable(op, actor, quarantine));
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function hasPendingMedia(app) {
+    if (!app || !app.state) return false;
+    const hives = app.state.hives || [];
+    for (let i = 0; i < hives.length; i += 1) {
+      const photos = (hives[i] && hives[i].photos) || [];
+      for (let j = 0; j < photos.length; j += 1) {
+        if (photoNeedsUpload(photos[j]) || photoNeedsDownload(photos[j])) return true;
+      }
+    }
+    const clips = audioClips(app);
+    for (let i = 0; i < clips.length; i += 1) {
+      const clip = clips[i];
+      if (!clip) continue;
+      if ((clip.audioDataUrl && !clip.audioCloud) || (clip.audioCloud && !clip.audioDataUrl && clip.audioId)) return true;
+    }
+    return false;
   }
 
   function noteBaseline(pulled) {
@@ -2565,17 +2606,7 @@
         if (rejected) {
           rejected.acked = true;
           rejected.status = "rejected";
-          rejected.rejectError = result.error || "rejected";
-          rejected.rejectedAt = Date.now();
           await putStore(db, "local_ops", rejected);
-          const hiveId = String(rejected.hiveId || rejected.entityId || "");
-          const label = rejected.rejectError === "hive_deleted"
-            ? "تم رفض العملية: الخلية محذوفة من النظام"
-            : "تم رفض العملية: " + rejected.rejectError;
-          const detail = "معرف العملية: " + String(rejected.clientOpId || "") + " • الخلية: " + hiveId;
-          root.__murabbiRejectedOps = Array.isArray(root.__murabbiRejectedOps) ? root.__murabbiRejectedOps : [];
-          root.__murabbiRejectedOps.unshift({ at: Date.now(), opId: rejected.clientOpId, hiveId, error: rejected.rejectError, label, detail });
-          if (root.APP && typeof root.APP.toast === "function") root.APP.toast("⛔ " + label + " — اضغط شارة المزامنة للتفاصيل");
         }
       }
       return result || { ok: false };
@@ -2666,9 +2697,9 @@
     const needAll = forceAll ? allIds : allIds.filter((id) => !have[id]);
     if (!needAll.length) return { ok: true, changed: false };
     let changed = false;
-    const target = forceAll ? needAll : needAll.slice(0, 80);
-    for (let i = 0; i < target.length; i += 80) {
-      const slice = target.slice(i, i + 80);
+    const target = forceAll ? needAll : needAll.slice(0, 50);
+    for (let i = 0; i < target.length; i += 25) {
+      const slice = target.slice(i, i + 25);
       let got = null;
       try { got = await withTimeout(cloudCall({ action: "pull", want: slice }), 20000); } catch (error) { got = null; }
       if (!got || !got.ok) return { ok: false, changed: changed };
@@ -2696,12 +2727,15 @@
   async function incrementalCycle() {
     if (!root.murabbiCloud || !root.APP || !root.APP.state) return;
     absorbSharedState();
-    setBadge(true, "أحدّث العمليات…");
     let cursor = readCursor();
     if (cursor == null) cursor = 0;
+    const pendingLocal = await hasPendingLocalOps();
+    const knownRev = (!pendingLocal && cursor > 0) ? readKnownRev() : 0;
+    if (!knownRev) setBadge(true, "أحدّث العمليات…");
     let pulled = null;
     try {
-      pulled = await withTimeout(cloudCall({ action: "pull", since: cursor }), 20000);
+      const pullReq = knownRev > 0 ? { action: "pull", since: cursor, knownRev: knownRev } : { action: "pull", since: cursor };
+      pulled = await withTimeout(cloudCall(pullReq), 20000);
     } catch (error) {
       pulled = null;
     }
@@ -2710,22 +2744,39 @@
       return;
     }
     if (pulled && pulled.error === "sync_auth") {
+      writeKnownRev(0);
       setBadge(false, "اضغط للمزامنة");
       offerSyncPassword(false);
       return;
     }
     if (!pulled || !pulled.ok) {
       setBadge(false, "تعذر السحابة");
-      scheduleCloud();
+      scheduleCloud(10000);
       return;
     }
     if (typeof pulled.serverNow === "number") root.__murabbiServerNow = Math.max(root.__murabbiServerNow || 0, pulled.serverNow);
+    lastFallbackCheckAt = Date.now();
+    if (pulled.realtime) ensureRealtime(pulled.realtime);
+    // Fast path: server rev did not change and no local pending ops -> zero body read!
+    if (pulled.unchanged === true && !pendingLocal) {
+      const oldLinkBar = root.document && root.document.getElementById("murabbiLinkBar");
+      if (oldLinkBar) oldLinkBar.remove();
+      const heldFast = Object.keys(readQuarantine()).length;
+      const fastLabel = sameApiaryLabel(root.APP.state);
+      setBadge(true, heldFast ? fastLabel + " · " + heldFast + " محلية لم تُرفع" : fastLabel);
+      if (hasPendingMedia(root.APP) && Date.now() - lastMediaSync > 30000) {
+        lastMediaSync = Date.now();
+        syncPhotos().catch(() => noteLag("photos"));
+        syncAudio().catch(() => noteLag("audio"));
+      }
+      return;
+    }
     let uiChanged = false;
     if (serverHasCatalog(pulled)) {
       const redRes = applyRemoteReds(pulled.redIds || [], pulled.head);
       if (!redRes.ok) {
         setBadge(false, "تعذر حفظ العمليات");
-        scheduleCloud();
+        scheduleCloud(5000);
         return;
       }
       if (redRes.changed) uiChanged = true;
@@ -2739,31 +2790,35 @@
       pushed = { ok: false };
     }
     if (pushed && pushed.error === "sync_auth") {
+      writeKnownRev(0);
       setBadge(false, "اضغط للمزامنة");
       offerSyncPassword(false);
       return;
     }
     if (pushed && pushed.ok === false) {
       setBadge(false, "أعيد الرفع…");
-      scheduleCloud();
+      scheduleCloud(5000);
       return;
     }
-    try {
-      pulled = await withTimeout(cloudCall({ action: "pull", since: cursor }), 20000);
-    } catch (error) {
-      pulled = null;
-    }
-    if (!pulled || !pulled.ok) {
-      setBadge(false, "تعذر السحابة");
-      scheduleCloud();
-      return;
+    // Only pull a second time if we actually pushed new ops (avoids doubling DB reads when idle!)
+    if (pushed && pushed.sent > 0) {
+      try {
+        pulled = await withTimeout(cloudCall({ action: "pull", since: cursor }), 20000);
+      } catch (error) {
+        pulled = null;
+      }
+      if (!pulled || !pulled.ok) {
+        setBadge(false, "تعذر السحابة");
+        scheduleCloud(5000);
+        return;
+      }
     }
     const redRes2 = applyRemoteReds(pulled.redIds || [], pulled.head);
     const savedOps = pulled.gap ? true : applyLoggedOps(pulled.ops || []);
     const bodyRes = await fetchMissingHives(pulled, Boolean(pulled.gap));
     if (!redRes2.ok || savedOps === false || !bodyRes.ok) {
       setBadge(false, "تعذر حفظ العمليات");
-      scheduleCloud();
+      scheduleCloud(5000);
       return;
     }
     if (redRes2.changed || bodyRes.changed || (pulled.ops || []).length) uiChanged = true;
@@ -2776,7 +2831,13 @@
     writeCursor(nextCursor);
     const behind = typeof pulled.head === "number" && nextCursor < pulled.head;
     const stillMissing = (pulled.hiveIds || []).some((id) => id && !(root.APP.state.hives || []).some((hive) => hive && String(hive.id) === String(id)));
-    if (behind || stillMissing || (pushed && pushed.pending > 0)) scheduleCloud(350);
+    const morePending = Boolean(pushed && pushed.pending > 0);
+    if (behind || stillMissing || morePending) {
+      writeKnownRev(0);
+      scheduleCloud(350, true);
+    } else if (typeof pulled.rev === "number" && pulled.rev > 0) {
+      writeKnownRev(pulled.rev);
+    }
     const oldLinkBar = root.document && root.document.getElementById("murabbiLinkBar");
     if (oldLinkBar) oldLinkBar.remove();
     const held = Object.keys(readQuarantine()).length;
@@ -2784,7 +2845,7 @@
     setBadge(true, held ? label + " · " + held + " محلية لم تُرفع" : label);
     if (uiChanged) showCloudChanges();
     const now = Date.now();
-    if (now - lastMediaSync > 30000) {
+    if (hasPendingMedia(root.APP) && now - lastMediaSync > 20000) {
       lastMediaSync = now;
       syncPhotos().catch(() => noteLag("photos"));
       syncAudio().catch(() => noteLag("audio"));
@@ -2864,11 +2925,14 @@
   }
 
   async function cloudCycle() {
+    const forced = forceNextSync;
+    forceNextSync = false;
     if (syncHalt) {
       setBadge(false, "توقف التحقق من التسلسل");
       return;
     }
     if (!isLeader || cloudBusy || !root.murabbiCloud || !root.APP || !root.APP.state) return;
+    if (!forced && root.document && root.document.hidden) return;
     if (root.navigator && root.navigator.onLine === false) {
       setBadge(false, "بلا شبكة");
       return;
@@ -2905,6 +2969,7 @@
           });
         } finally {
           root.clearInterval(beat);
+          disconnectRealtime();
           isLeader = false;
           root.__murabbiSyncLeader = false;
           releaseLeaderLease();
@@ -2930,6 +2995,7 @@
     const tick = () => {
       if (syncHalt) return;
       if (!leaderLeaseFree()) {
+        disconnectRealtime();
         isLeader = false;
         root.__murabbiSyncLeader = false;
         setBadge(true, "تبويب آخر يزامن");
@@ -2944,10 +3010,11 @@
     };
     tick();
     if (root.setInterval) root.setInterval(tick, 1500);
-    if (root.addEventListener) root.addEventListener("pagehide", () => { isLeader = false; root.__murabbiSyncLeader = false; releaseLeaderLease(); });
+    if (root.addEventListener) root.addEventListener("pagehide", () => { disconnectRealtime(); isLeader = false; root.__murabbiSyncLeader = false; releaseLeaderLease(); });
   }
 
-  function scheduleCloud(delayMs) {
+  function scheduleCloud(delayMs, force) {
+    if (force) forceNextSync = true;
     const ms = typeof delayMs === "number" && delayMs >= 0 ? delayMs : 1500;
     if (cloudTimer) root.clearTimeout(cloudTimer);
     cloudTimer = root.setTimeout(() => { cloudTimer = 0; cloudCycle(); }, ms);
@@ -2972,8 +3039,6 @@
       setBadge(false, "يلزم الدخول للمزامنة");
       return { ok: false, reason: "sync_auth" };
     }
-    rememberSyncAuth();
-    registerBackgroundSync();
     try { await journal(app.state); } catch (error) { noteLag("journal"); }
     scheduleCloud();
     return { ok: true, reason: "scheduled" };
@@ -2993,24 +3058,7 @@
       return result || state;
     };
   }
-  root.MurabbiSync = Object.assign(api, { journal, recoverMirror, syncNow: reconcileNow, hasSession, storageMode, pushPending, mergeApiary, photoNeedsUpload, photoNeedsDownload, deleteMedia: deleteCloudMedia, lag, heads, stabilizeUsers, hiveFloodPlan, opSendable, slimPhoneCopy, alignHivesToServer, projectHiveLight });
-  if (root.AndroidSync && typeof root.AndroidSync.rejectReport === "function") {
-    try {
-      const nativeReject = JSON.parse(root.AndroidSync.rejectReport() || "{}");
-      if (nativeReject.opId) {
-        root.__murabbiRejectedOps = root.__murabbiRejectedOps || [];
-        root.__murabbiRejectedOps.unshift({ at: nativeReject.at || Date.now(), opId: nativeReject.opId, hiveId: "", error: nativeReject.reason || "rejected", label: "تم رفض عملية محفوظة في التطبيق", detail: "معرف العملية: " + nativeReject.opId });
-      }
-    } catch (error) { noteLag("native-reject"); }
-  }
-  root.APP = root.APP || {};
-  if (!root.APP.copySyncRejectReport) {
-    root.APP.copySyncRejectReport = function () {
-      const rows = root.__murabbiRejectedOps || [];
-      const text = "تقرير عمليات المزامنة المرفوضة\n" + rows.map((row) => row.at + " | " + row.label + " | " + row.detail).join("\n");
-      if (root.navigator && root.navigator.clipboard) root.navigator.clipboard.writeText(text).then(() => root.APP.toast("✅ تم نسخ التقرير")).catch(() => {});
-    };
-  }
+  root.MurabbiSync = Object.assign(api, { journal, recoverMirror, syncNow: reconcileNow, hasSession, cloudCall, storageMode, pushPending, mergeApiary, photoNeedsUpload, photoNeedsDownload, lag, heads, stabilizeUsers, hiveFloodPlan, opSendable, slimPhoneCopy, alignHivesToServer, projectHiveLight });
   root.murabbiAuth = {
     login: function (loginName, password, profile) {
       freezeLegacy();
@@ -3020,6 +3068,7 @@
         if (!result || !result.ok || !result.actor || !result.actor.id) return result;
         try { root.localStorage.setItem("murabbi_active_actor", result.actor.id); } catch (error) { noteLag("actor"); }
         writeTokens(result.actor.id, result);
+        if (result.realtime) ensureRealtime(result.realtime);
         return result;
       });
     },
@@ -3144,7 +3193,14 @@
         });
       });
       if (hiveRemoved) {
-        // لا يُنشأ tombstone هنا؛ اختفاء الخلية محلياً وحده لا يعني حذفاً صريحاً.
+        add("hives:" + hiveId);
+        const red = Array.isArray(settings.redKilledV58) ? settings.redKilledV58.map(String) : [];
+        if (!red.includes(String(hiveId))) red.push(String(hiveId));
+        settings.redKilledV58 = red;
+        settings.deletedHiveIds = red.slice();
+        settings.explicitKilledHiveIds = red.slice();
+        settings.hiveAmnestyV58 = true;
+        settings.hiveListHealedV56 = true;
       }
     });
     if (added) settings.deletedRecords = tomb;
@@ -3162,22 +3218,19 @@
     return kept;
   }
 
-  function persistHiveChunks(state) {
-    if (!root.localStorage || !state) return;
+  function clearHiveChunks() {
+    if (!root.localStorage) return;
     try {
-      const hives = stripMedia(Array.isArray(state.hives) ? state.hives : []);
-      const size = 25;
-      let n = 0;
-      for (let i = 0; i < hives.length; i += size) {
-        root.localStorage.setItem("murabbi_hive_chunk_" + n, JSON.stringify(hives.slice(i, i + size)));
-        n += 1;
-      }
       const prev = Number(root.localStorage.getItem("murabbi_hive_chunks") || 0);
-      for (let i = n; i < prev; i += 1) root.localStorage.removeItem("murabbi_hive_chunk_" + i);
-      root.localStorage.setItem("murabbi_hive_chunks", String(n));
+      for (let i = 0; i < prev && i < 400; i += 1) root.localStorage.removeItem("murabbi_hive_chunk_" + i);
+      root.localStorage.removeItem("murabbi_hive_chunks");
     } catch (error) {
       noteLag("chunks");
     }
+  }
+
+  function persistHiveChunks() {
+    clearHiveChunks();
   }
 
   function loadHiveChunks() {
@@ -3231,6 +3284,9 @@
       app.logout = function () {
         const actor = activeActor();
         try {
+          writeKnownRev(0);
+          realtimeConfigCache = null;
+          disconnectRealtime();
           if (actor && root.localStorage) root.localStorage.removeItem(tokenKey(actor));
           if (root.localStorage) root.localStorage.removeItem("murabbi_active_actor");
         } catch (error) { noteLag("logout"); }
@@ -3255,13 +3311,12 @@
         persistHiveChunks(this.state);
         this._idSnap = snapshotIds(this.state);
         if (!this._cloudWrite) {
+          bumpUserActivity();
           this._listsSorted = false;
           this._localRev = (this._localRev || 0) + 1;
           const snapshot = this.state;
-          rememberSyncAuth();
-          registerBackgroundSync();
           Promise.resolve().then(() => journal(snapshot)).catch(() => noteLag("journal"));
-          scheduleCloud();
+          scheduleCloud(1200, true);
         }
       }
       return result;
@@ -3326,6 +3381,7 @@
               try { this.render(); } catch (error) { noteLag("chunks"); }
             }
           }
+          clearHiveChunks();
         }
         this._idSnap = snapshotIds(this.state || {});
         try {
@@ -3358,12 +3414,38 @@
           });
         }
         Promise.resolve().then(() => recoverMirror()).then(() => beginElection()).catch(() => noteLag("recover"));
-        if (root.setInterval) root.setInterval(() => scheduleCloud(), 8000);
-        if (root.addEventListener) root.addEventListener("online", () => scheduleCloud());
+        if (root.document && !root.__murabbiActivityTrack) {
+          root.__murabbiActivityTrack = true;
+          ["pointerdown", "keydown", "input", "touchstart"].forEach((ev) => {
+            root.document.addEventListener(ev, bumpUserActivity, { capture: true, passive: true });
+          });
+        }
+        if (root.setInterval) {
+          root.setInterval(() => {
+            if (root.document && root.document.hidden) return;
+            if (Date.now() - lastUserActiveAt > 5 * 60 * 1000) return;
+            const minGap = realtimeConnected ? 5 * 60 * 1000 : 60 * 1000;
+            if (Date.now() - lastFallbackCheckAt < minGap) return;
+            scheduleCloud(0, false);
+          }, 60000);
+        }
+        if (root.addEventListener) {
+          root.addEventListener("online", () => {
+            bumpUserActivity();
+            if (realtimeConfigCache) ensureRealtime(realtimeConfigCache);
+            scheduleCloud(300, true);
+          });
+        }
         if (root.document && !root.__murabbiVisSync) {
           root.__murabbiVisSync = true;
           root.document.addEventListener("visibilitychange", () => {
-            if (root.document.visibilityState === "visible") scheduleCloud();
+            if (root.document.visibilityState === "visible") {
+              bumpUserActivity();
+              if (realtimeConfigCache) ensureRealtime(realtimeConfigCache);
+              scheduleCloud(300, true);
+            } else {
+              disconnectRealtime();
+            }
           });
         }
         return result;

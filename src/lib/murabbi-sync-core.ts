@@ -9,6 +9,8 @@ const ARGON_MEMORY = 19456;
 const ARGON_ITERATIONS = 2;
 const ARGON_PARALLEL = 1;
 const LOG_LIMIT = 5000;
+const CONFIRMED_OPS_LIMIT = 8000;
+const CONFIRMED_OPS_KEEP = 6000;
 
 export type Actor = {
   id: string;
@@ -366,7 +368,6 @@ function authorize(state: Record<string, unknown>, op: IncomingOp, actor: Actor)
   }
   const parentTomb = readTombs(state)[hiveId];
   if (parentTomb) {
-    if (op.kind === "put" && op.entity !== "hive") return "hive_deleted";
     if (actor.role === "admin" || tombVisible(actor, parentTomb, hiveId)) return "";
     return "forbidden";
   }
@@ -563,7 +564,19 @@ export function commitOps(state: Record<string, unknown>, ops: IncomingOp[], act
     });
     acks.push({ id: op.id, seq, confirmedAt: now, superseded });
   }
-  next.confirmedOps = confirmed;
+  const confirmedKeys = Object.keys(confirmed);
+  if (confirmedKeys.length > CONFIRMED_OPS_LIMIT) {
+    const trimmed: Record<string, ConfirmedOp> = {};
+    confirmedKeys
+      .sort((a, b) => (confirmed[a]?.seq || 0) - (confirmed[b]?.seq || 0))
+      .slice(confirmedKeys.length - CONFIRMED_OPS_KEEP)
+      .forEach((key) => {
+        trimmed[key] = confirmed[key];
+      });
+    next.confirmedOps = trimmed;
+  } else {
+    next.confirmedOps = confirmed;
+  }
   next.changeLog = log.length > LOG_LIMIT ? log.slice(log.length - LOG_LIMIT) : log;
   next.changeSeq = seq;
   return { state: next, acks };

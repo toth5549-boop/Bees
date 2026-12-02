@@ -10,7 +10,6 @@
     ["messages", "الرسائل"],
     ["expenses", "المصروفات"],
     ["reports", "التقارير"],
-    ["settings", "الإعدادات والحساب"],
   ];
   const ACTION_GROUPS = [
     {
@@ -21,8 +20,6 @@
         ["hive_inspect", "تسجيل فحص"],
         ["hive_boost", "دعم وسحب براويز"],
         ["hive_add", "إضافة خلية"],
-        ["hive_edit", "تعديل بيانات الخلية"],
-        ["hive_delete", "حذف الخلية نهائياً"],
         ["hive_migrate", "ترحيل"],
         ["hive_ocr", "قارئ الكاميرا"],
         ["hive_classify", "تعديل نوع الصندوق"],
@@ -58,8 +55,6 @@
         ["inspect_voice", "ملاحظة صوتية"],
         ["inspect_photo", "صور الفحص"],
         ["inspect_notes", "ملاحظات الفحص"],
-        ["inspect_edit", "تعديل الفحص"],
-        ["inspect_delete", "حذف الفحص"],
         ["inspect_ai", "تقييم الذكاء الاصطناعي"],
         ["inspect_fill", "مليانة أو فارغة"],
         ["inspect_strength", "قوة الطائفة"],
@@ -78,8 +73,6 @@
       items: [
         ["task_create", "إنشاء مهمة"],
         ["task_complete", "تعليم المهمة منجزة"],
-        ["task_edit", "تعديل المهمة"],
-        ["task_delete", "حذف المهمة"],
       ],
     },
     {
@@ -99,8 +92,6 @@
       title: "المال والتقارير",
       items: [
         ["expense_add", "إضافة مصروف أو دفعة"],
-        ["expense_edit", "تعديل المصروف أو الدفعة"],
-        ["expense_delete", "حذف المصروف أو الدفعة"],
         ["report_ai", "استوديو الذكاء"],
         ["prod_export", "تصدير كشف الشركاء"],
       ],
@@ -183,11 +174,9 @@
     },
   ];
   const VIEW_KEYS = VIEW_GROUPS.flatMap((group) => group.items.map((item) => item[0]));
-  const FIELD_PAGES = ["home", "hives", "tasks", "messages", "expenses", "reports"];
+  const FIELD_PAGES = ["home", "hives", "tasks", "messages"];
   const FIELD_ACTIONS = [
-    "hive_open", "hive_inspect", "hive_boost", "hive_ocr", "hive_add", "hive_edit", "hive_delete", "hive_migrate", "hive_classify",
-    "inspect_edit", "inspect_delete", "task_create", "task_edit", "task_delete", "task_complete",
-    "expense_add", "expense_edit", "expense_delete", "prod_export", "report_ai",
+    "hive_open", "hive_inspect", "hive_boost", "hive_ocr", "task_complete",
     "msg_send", "msg_assignment", "msg_voice",
     "inspect_queen", "inspect_varroa", "inspect_voice", "inspect_photo", "inspect_notes",
     "inspect_strength", "inspect_brood", "inspect_bees", "inspect_honey", "inspect_pollen", "inspect_fill",
@@ -425,7 +414,10 @@
     if (!this._accessDraft) this._accessDraft = {};
     if (!this._accessDraft[workerId]) this._accessDraft[workerId] = accessFor(this, user);
     const draft = JSON.parse(JSON.stringify(this._accessDraft[workerId]));
-    if (!draft.pages) draft.pages = {};
+    if (!draft.pages || !Object.values(draft.pages).some(Boolean)) {
+      draft.pages = draft.pages || {};
+      draft.pages.home = true;
+    }
     user.access = draft;
     user.accessUpdatedAt = new Date().toISOString();
     user.updatedAt = user.accessUpdatedAt;
@@ -1011,8 +1003,7 @@
       `<label class="flex items-center gap-2 text-xs font-bold"><input type="checkbox" class="accent-emerald-700" ${missingOnly ? "checked" : ""} onchange="APP.lexiconMissingOnly=this.checked; APP.render()" /> إظهار غير المكتمل فقط</label>` +
       `<div class="flex gap-1.5 overflow-x-auto">${langButtons}</div>` +
       `<div class="grid grid-cols-2 gap-2"><button type="button" onclick="APP.translateLexicon(false)" class="py-2.5 rounded-xl bg-sky-700 text-white text-xs font-extrabold">ترجمة الناقص</button>` +
-      `<button type="button" onclick="APP.translateLexicon(true)" class="py-2.5 rounded-xl bg-white border text-xs font-extrabold">إعادة ترجمة اللغة</button>` +
-      `<button type="button" onclick="APP.translateAllLanguages()" class="col-span-2 py-2.5 rounded-xl bg-emerald-700 text-white text-xs font-extrabold">ترجمة كل اللغات وتأكيدها</button></div>` +
+      `<button type="button" onclick="APP.translateLexicon(true)" class="py-2.5 rounded-xl bg-white border text-xs font-extrabold">إعادة ترجمة اللغة</button></div>` +
       `<div id="lexiconStatus" class="text-[11px] font-bold text-sky-900"></div></div>` +
       `<form onsubmit="APP.addLanguage(event)" class="bg-white rounded-2xl border p-3 space-y-2"><h3 class="font-extrabold text-sm">ابحث وأضف لغة</h3>` +
       `<p class="text-[11px] text-slate-500">الأساسية: العربية والإنجليزية والأمهرية. اكتب اسم اللغة ليُبحث عنها في الإنترنت ثم أضفها. عند اختيارها تُترجم صفحات التطبيق.</p>` +
@@ -1099,23 +1090,8 @@
     this.toast("راجِع الترجمة ثم احفظ");
   };
 
-  APP.translateAllLanguages = async function () {
-    const langs = (this.state.languages || []).filter((lang) => lang.code !== "ar");
-    if (!langs.length) {
-      this.toast("لا توجد لغات غير العربية");
-      return;
-    }
-    if (!window.confirm("ترجمة كل الكلمات إلى " + langs.length + " لغات؟ قد تستغرق العملية وقتاً.")) return;
-    for (const lang of langs) {
-      this.lexiconTarget = lang.code;
-      await this.translateLexicon(true);
-    }
-    this.toast("تمت ترجمة كل اللغات المتاحة");
-  };
-
   APP.translateLexicon = async function (overwrite) {
     if (this._lexiconBusy) return;
-    if (!window.confirm(overwrite ? "إعادة ترجمة كل الكلمات لهذه اللغة؟" : "ترجمة الكلمات الناقصة لهذه اللغة؟")) return;
     ensureLexicon(this.state);
     const lang = this.lexiconTarget || "en";
     if (lang === "ar") return;
@@ -1478,13 +1454,6 @@
   guard("openOcrScannerModal", "hive_ocr");
   guard("openBoostWithdrawModal", "hive_boost");
   guard("openAddHiveModal", "hive_add");
-  guard("saveNewHive", "hive_add");
-  guard("deleteHiveForever", "hive_delete");
-  guard("saveHiveClassification", "hive_classify");
-  guard("saveInspectionForm", "hive_inspect");
-  guard("openCreateTaskModal", "task_create");
-  guard("openAddExpenseModal", "expense_add");
-  guard("openAddPaymentModal", "expense_add");
   guard("openMigrationWizardModal", "hive_migrate");
   guard("openCreateTaskModal", "task_create");
   guard("markTaskHiveExecuted", "task_complete");
@@ -1643,7 +1612,9 @@
     if (typeof app.hydratePhotos === "function") {
       try { await app.hydratePhotos(); } catch (error) { /* تبقى الملفات الموجودة */ }
     }
-    const cloud = window.murabbiCloud;
+    const cloud = (window.MurabbiSync && typeof window.MurabbiSync.cloudCall === "function")
+      ? window.MurabbiSync.cloudCall
+      : window.murabbiCloud;
     if (typeof cloud !== "function") return;
     const photos = [];
     (app.state.hives || []).forEach((hive) => (hive.photos || []).forEach((photo) => photos.push(photo)));
